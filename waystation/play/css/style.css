@@ -98,6 +98,7 @@
    Art (A6.3): img.art(.round .unfound) everywhere a render goes; .ro-ic img · #rank-badge.rank-badge (.rank-ring.has-badge) · .plate.art-plate
      .mod-hero[data-fam] > img + .mod-hero-cap(.name .card-side) + .mod-desc · .level-strip(.level-main .level-name) · .ship-art · .co-art · .dest-art
      svg image.node-img · .sector-hero(.sector-hero-cap) · .ach-ic(.bronze|.silver|.gold|.none) · .sil-art(.sil-lock) · sheet registry: .reg-detail(.reg-art .reg-main .reg-lore)
+     Look inside (ui/interiors.js): .actions.mod-look > .btn[data-act=interior] under .mod-hero · sheet interior: .iv[data-module][data-level] > .sheet-kicker .sheet-title.iv-title(.lvl) .iv-stage(canvas.iv-canvas .iv-wait) .iv-decks(.iv-deck[data-tone]) .iv-next .iv-hint
      .toast-ic.has-img > .toast-img · .cele-img(.round) · title: #title::before (key art, --keyart) #title-loading.title-loading(#title-loading-text) .resume-rank-row > #resume-badge.resume-badge
    Phone (A4, section 30b; ≤760px or coarse pointer ≤1023px): body[data-phone] body[data-peek]
      #statusbar keeps .ro.credits .ro.am .rank + #sb-menu.sb-btn.phone-only (> .dot)   #rail is the dock: four .rail-btn[data-panel] + .rail-btn[data-more].phone-only
@@ -1491,6 +1492,31 @@ img.art { display: block; object-fit: contain; flex: none; user-select: none; -w
 .reg-main .sheet-lead { margin-bottom: 12px; }
 .reg-main .kv { margin-top: 4px; grid-template-columns: max-content 1fr; }
 .reg-main .kv > span:nth-child(even) { white-space: normal; text-align: right; }
+/* 2026-11-17 Look inside (ui/interiors.js): a module's cutaway in a wide sheet. Everything the sheet holds sits under .iv.
+   The stage takes the shape of the deck stack (its aspect-ratio is set inline) and is the one row that gives up height
+   when the window is short: the sheet is a column and its content and .iv pass their rows straight to it (display:
+   contents), so a sheet too short even for the stage's least height scrolls instead of overlapping. The canvas is drawn
+   by ui/interior-view.js. */
+.sheet-box[data-sheet="interior"] { display: flex; flex-direction: column; max-height: 94vh; }
+.sheet-box[data-sheet="interior"] > .sheet-content, .iv { display: contents; }
+.sheet-box[data-sheet="interior"] .sheet-actions { flex: none; margin-top: 12px; }
+.iv > * { flex: none; }
+.iv .sheet-kicker { margin-bottom: 8px; }
+.iv-title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 4px; margin-bottom: 12px; padding-right: 36px; }
+.iv-title .lvl { margin-left: 8px; }
+.iv-title .lvl-n { font-size: 13px; }
+.iv > .iv-stage { position: relative; flex: 0 1 auto; width: 100%; min-height: 260px; overflow: hidden; background: radial-gradient(ellipse at 50% 45%, var(--space-2), var(--space-0) 80%); border: 1px solid var(--edge); border-radius: 3px; }
+.iv-canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+.iv-canvas:active { cursor: grabbing; }
+.iv-wait { position: absolute; inset: 0; display: grid; place-items: center; padding: 12px; text-align: center; font: 600 15px/1.3 var(--font-cond); letter-spacing: .1em; text-transform: uppercase; color: var(--ink-2); pointer-events: none; }
+.iv-decks { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 12px; }
+.iv-deck { display: inline-flex; align-items: center; gap: 8px; font: 600 15px/20px var(--font-cond); letter-spacing: .06em; text-transform: uppercase; color: var(--lv, var(--silver)); }
+.iv-deck::before { content: ''; flex: none; width: 8px; height: 8px; transform: rotate(45deg); background: var(--lv, var(--silver)); }
+.iv-deck[data-tone="bronze"] { --lv: var(--bronze); } .iv-deck[data-tone="silver"] { --lv: var(--silver); } .iv-deck[data-tone="gold"] { --lv: var(--tier-gold); }
+.iv-next, .iv-hint { margin-top: 6px; font: 400 13px/1.45 var(--font-body); color: var(--ink-2); }
+.iv-hint { display: flex; flex-wrap: wrap; gap: 2px 16px; }
+.iv-hint b { font-weight: 500; color: var(--ink); }
+.mod-look { margin: 0 0 10px; }
 /* glass-3 surfaces (sheets, modals, tooltips, the tour callout, celebration bands) carry a one-step brighter secondary ink so body copy stays at 7:1 on the darker glass */
 .sheet-box, #modal .box, #tooltip, .tour-callout, .cele-band { --ink-2: #A8ACB5; }
 /* store: the Antimatter and credits renders */
@@ -1732,6 +1758,13 @@ img.art { display: block; object-fit: contain; flex: none; user-select: none; -w
   .sheet-lead { font-size: var(--fs-body); margin-bottom: 14px; }
   .sheet-actions { flex-wrap: wrap; margin-top: 16px; }
   .sheet-actions .btn { flex: 1 1 auto; }
+  /* Look inside: the sheet keeps the phone height; the cutaway takes what the title, the deck line and Close leave */
+  .sheet-box[data-sheet="interior"] { max-height: calc(100dvh - var(--sb-h) - 10px); }
+  .sheet-box[data-sheet="interior"] .sheet-actions { margin-top: 10px; }
+  .iv-title { margin-bottom: 10px; padding-right: 44px; }
+  .iv > .iv-stage { min-height: 180px; }
+  .iv-decks { gap: 2px 14px; margin-top: 10px; }
+  .iv-hint { gap: 0 14px; }
   .day-strip { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .day-cell { min-height: 96px; }
   .key-grid { grid-template-columns: 1fr; }
@@ -1794,6 +1827,17 @@ img.art { display: block; object-fit: contain; flex: none; user-select: none; -w
   .sheet-box, .sheet-box.wide { max-width: 760px; margin: 0 auto; }
   .day-strip { grid-template-columns: repeat(7, minmax(0, 1fr)); }
   .day-cell { min-height: 0; padding: 8px 4px; gap: 6px; }
+  /* Look inside on a phone held sideways: the sheet takes the width (the auto margins above would shrink it to its
+     text) and keeps its height for the cutaway: no hint line, and the X closes it */
+  .sheet-box[data-sheet="interior"] { width: 100%; }
+  .sheet-box[data-sheet="interior"] .sheet-actions, .iv-hint { display: none; }
+}
+/* Look inside in a short window (a small phone with its browser bars up, a phone held sideways, a low laptop window): the
+   kicker goes and the cutaway may be lower, so the title, the deck line and Close stay in view */
+@media (max-height: 640px) {
+  .iv .sheet-kicker { display: none; }
+  .iv-title { margin-bottom: 8px; }
+  .iv > .iv-stage { min-height: 120px; }
 }
 /* the menu and More sheets (phone only; hud.js builds the rows) */
 .menu-ro { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0 0 12px; }

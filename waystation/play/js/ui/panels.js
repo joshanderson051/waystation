@@ -636,10 +636,12 @@ const Panels = {
       F.setSub(`Grid ${Fmt.grid(sel.r, sel.c)} ${MID} ${esc(famOf(m.id))} ${MID} <button type="button" class="linkish" data-act="back">${GLYPH.arrow} Station overview</button>`);
       // A6.3: the 512 render as a 160px hero with the name over its lower edge; the static card is the fallback
       const heroImg = Art.img('modules', lvlArtId(m.id, lvl), 150, { alt: d.name, eager: true });   /*lv:hero*/
+      // Look inside (ui/interiors.js): the module's cutaway at this level, for the modules that have one
+      const look = typeof Interiors !== 'undefined' && Interiors.has(m.id) ? `<div class="actions mod-look"><button type="button" class="btn" data-act="interior" data-interior="${esc(m.id)}" data-lvl="${lvl}">${icon('eye', 14)}<span>Look inside</span></button></div>` : '';
       let h = heroImg
-        ? `<div class="mod-hero" data-fam="${famOf(m.id)}">${heroImg}<div class="mod-hero-cap"><div class="name">${esc(d.name)} ${lvlTicks(lvl)}</div><div class="card-side"><div class="cost">${Fmt.n(Sim.costOf(m.id, s))}</div>${pips(d.power)}</div></div></div><p class="mod-desc">${esc(d.desc)}</p>`
+        ? `<div class="mod-hero" data-fam="${famOf(m.id)}">${heroImg}<div class="mod-hero-cap"><div class="name">${esc(d.name)} ${lvlTicks(lvl)}</div><div class="card-side"><div class="cost">${Fmt.n(Sim.costOf(m.id, s))}</div>${pips(d.power)}</div></div></div>${look}<p class="mod-desc">${esc(d.desc)}</p>`
         : `<div class="card bcard static" data-mod="${m.id}" data-fam="${famOf(m.id)}"><i class="spine"></i>${plate(m.id, 24)}<div class="card-main"><div class="name">${esc(d.name)} ${lvlTicks(lvl)}</div><div class="desc wrap">${esc(d.desc)}</div></div>` +
-          `<div class="card-side"><div class="cost">${Fmt.n(Sim.costOf(m.id, s))}</div>${pips(d.power)}</div></div>`;
+          `<div class="card-side"><div class="cost">${Fmt.n(Sim.costOf(m.id, s))}</div>${pips(d.power)}</div></div>${look}`;
       // tell state line
       if (d.docks && m.id !== 'hub') {
         h += Sim.dockUsable(sel.r, sel.c) ? `<p class="status good">${GLYPH.up} Berth clear</p>` : `<p class="status bad">${GLYPH.down} Berth blocked: no empty side for ships to pull up to</p>`;
@@ -689,6 +691,7 @@ const Panels = {
       else if (act === 'expand') ctx.ui.plotConfirm();
       else if (act === 'skip-plot') ctx.ui.skipPlot();
       else if (act === 'back') ctx.ui.deselect();
+      else if (act === 'interior') Interiors.open(b.dataset.interior, +b.dataset.lvl);
       else if (!sel) return;
       else if (act === 'collect') ctx.ui.collect(sel.r, sel.c);
       else if (act === 'skip') ctx.ui.skipBuild(sel.r, sel.c);
