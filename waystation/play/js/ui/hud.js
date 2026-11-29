@@ -1019,7 +1019,8 @@ const UI = {
     h += row('pause', s.speed ? 'pause' : 'play', s.speed ? 'Pause the station' : 'Resume the station', s.speed ? '' : '<span class="chip warn" data-shape="sq">Paused</span>');
     if (cloud && !cloud.hidden) { const CLOUD_WORD = { 'signed-out': `Sign up +${this.ACCOUNT_BONUS}`, synced: 'Synced', dirty: 'Pending', syncing: 'Syncing', offline: 'Offline', error: 'Error' }; h += row('cloud', 'cloud', 'Cloud save', esc(CLOUD_WORD[cloud.dataset.state] || '')); }
     h += row('panel:map', 'map', 'Galaxy map', esc(sectorName));
-    h += `<a class="menu-row" href="../manual/" target="_blank" rel="noopener"><span class="menu-ic">${icon('registry', 18)}</span><span class="menu-lbl">Manual</span><span class="menu-chev">${icon('chevron-right', 14)}</span></a>`;
+    // The manual describes signing in and the Store, and the App Store app has neither yet (store.js shell 'ios'): no way to it there.
+    if (!(typeof Store !== 'undefined' && Store && Store.shell === 'ios')) h += `<a class="menu-row" href="../manual/" target="_blank" rel="noopener"><span class="menu-ic">${icon('registry', 18)}</span><span class="menu-lbl">Manual</span><span class="menu-chev">${icon('chevron-right', 14)}</span></a>`;
     if (HUB_URL) h += `<a class="menu-row menu-hub" href="${esc(hubHref())}"><span class="menu-ic">${hubMark(18)}</span><span class="menu-lbl">All games</span><span class="menu-meta">Build the Ages</span><span class="menu-chev">${icon('chevron-right', 14)}</span></a>`;
     h += `</div>`;
     const nu = $('#nextup .nu-rows');
