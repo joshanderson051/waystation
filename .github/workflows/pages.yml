@@ -34,5 +34,9 @@ jobs:
         with:
           path: dist
           include-hidden-files: true
+      # On 2026-11-29 the deploy step listed no upload when it ran straight after the upload step (three runs in a
+      # row), although the upload was there. A short wait gives GitHub's listing time to show it.
+      - name: Wait for the upload to be listed
+        run: sleep 30
       - id: deployment
         uses: actions/deploy-pages@v5
