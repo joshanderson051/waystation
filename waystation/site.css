@@ -79,6 +79,10 @@ img { max-width: 100%; }
 /* ---- top rail ---- */
 .rail { position: sticky; top: 0; z-index: 10; height: 52px; background: var(--glass); border-bottom: 1px solid var(--edge); -webkit-backdrop-filter: blur(var(--blur)); backdrop-filter: blur(var(--blur)); }
 .rail .wrap { display: flex; align-items: center; gap: 14px; height: 100%; }
+/* the way back to every game, as each Build the Ages world draws it */
+.hublink { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 32px; min-width: 32px; padding-right: 14px; border-right: 1px solid var(--edge); color: var(--ink-2); text-decoration: none; font: 500 11px/1 var(--font-mono); letter-spacing: .1em; text-transform: uppercase; white-space: nowrap; }
+.hublink svg { color: var(--amber-hi); flex: none; }
+.hublink:hover { color: var(--ink); }
 .brand { display: flex; flex-direction: column; gap: 3px; text-decoration: none; }
 .brand .micro { color: var(--ink-3); }
 .rail-nav { margin-left: auto; display: flex; align-items: center; gap: 4px; }
@@ -228,6 +232,8 @@ img { max-width: 100%; }
   .roster, .tiers { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .rail-nav .link { display: none; }
   .brand .micro { display: none; }
+  .hublink span { display: none; }
+  .hublink { padding-right: 10px; }
   .foot .right { margin-left: 0; }
   .am-facts { grid-template-columns: 1fr; }
 }

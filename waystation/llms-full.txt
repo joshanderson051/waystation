@@ -861,7 +861,7 @@ If you played the first version of the game in this browser, that station was br
 
 ### Moving from the old address
 
-The game used to live at joshanderson051.github.io/waystation; it is now at portsolace.com, and the old address forwards here. A browser keeps each address's saves apart, so a station saved there without an account does not show up here on its own. Choose Bring your station from the old address on the title screen or in Settings &rsaquo; Account: the browser stops at the old address for a moment, picks up the save and brings it back. If this browser already holds a different station you are shown both names and asked which to keep. A station saved to an account only needs a sign-in.
+The game used to live at an older github.io address; it is now at portsolace.com, and the old address forwards here. A browser keeps each address's saves apart, so a station saved there without an account does not show up here on its own. Choose Bring your station from the old address on the title screen or in Settings &rsaquo; Account: the browser stops at the old address for a moment, picks up the save and brings it back. If this browser already holds a different station you are shown both names and asked which to keep. A station saved to an account only needs a sign-in.
 
 ### Cloud saves
 
