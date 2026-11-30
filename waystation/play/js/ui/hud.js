@@ -191,13 +191,16 @@ const MOVE_BRIDGE = 'https://joshanderson051.github.io/move/';
 const MOVE_HOSTS = ['portsolace.com', 'www.portsolace.com', 'localhost', '127.0.0.1'];
 // Build the Ages: the hub's address when this game is one of its worlds, for the way back to every game (top bar, title
 // screen, menu, Settings). Port Solace gets <meta name="bta-hub"> only where space.buildtheages.com serves it (the bta-space
-// Worker adds it); a Build the Ages game carries it in GAME_INFO.hub. Null on portsolace.com, which shows no hub link.
+// Worker adds it); a Build the Ages game carries it in GAME_INFO.hub. Everywhere else, portsolace.com included, it is the
+// hub's public address: Port Solace is one Build the Ages world like the others. (account.js reads the tag on its own, so the
+// sign-in hand-off still runs only where the tag is.)
+const HUB_HOME = 'https://buildtheages.com/';
 const HUB_URL = (() => {
   try {
     const m = document.querySelector('meta[name="bta-hub"]');
-    const v = String((typeof GAME_INFO !== 'undefined' && GAME_INFO && GAME_INFO.hub) || (m && m.getAttribute('content')) || '');
-    return /^https:\/\/[^\s"'<>`]+$/.test(v) ? v : null;
-  } catch (e) { return null; }
+    const v = String((typeof GAME_INFO !== 'undefined' && GAME_INFO && GAME_INFO.hub) || (m && m.getAttribute('content')) || HUB_HOME);
+    return /^https:\/\/[^\s"'<>`]+$/.test(v) ? v : HUB_HOME;
+  } catch (e) { return HUB_HOME; }
 })();
 // The way back to the hub, keeping a store app's ?app=<shell> (store.js): sessionStorage belongs to one address, so the
 // hub only learns it is inside a store app from the link. Read when a link is drawn (store.js loads after this file).

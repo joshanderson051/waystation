@@ -1,13 +1,13 @@
-# Port Solace
+# Port Solace (Build the Ages)
 
-A browser space-station builder. You command a way station on the edge of interstellar space:
+One of the Build the Ages games (<https://buildtheages.com/>): a browser space-station builder. You command a way station on the edge of interstellar space:
 dock freighters, trade their cargo, keep the power on, tap your modules' banks, send expeditions
 to chart new sectors, and grow one docking collar into a galactic gate. Then do it again in the
 next star system. Live at <https://portsolace.com/>.
 
-The game was first released as Waystation. The folder, the GitHub repository and the Cloudflare Worker
-names (`waystation-account`, `waystation-push`, `waystation-store`, their `*.workers.dev` URLs) keep the old name on
-purpose: renaming them would break live payments, password resets and push subscriptions.
+The folder, the GitHub repository and the Cloudflare Worker names (`waystation-account`, `waystation-push`,
+`waystation-store`, their `*.workers.dev` URLs) carry a retired name on purpose; never use it in anything players see.
+They keep it because renaming them would break live payments, password resets and push subscriptions.
 
 ## Layout
 

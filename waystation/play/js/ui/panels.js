@@ -1294,7 +1294,7 @@ const Panels = {
       }
       // M3: players from the old address (before portsolace.com) bring their station over; only where the game now lives
       if (ctx.ui.canMoveStation && ctx.ui.canMoveStation()) h += '<div class="actions"><button type="button" class="btn ghost" data-act="move-station">' + icon('import', 14) + '<span>Bring your station from the old address</span></button></div>' +
-        '<p class="fine">Played before the move to portsolace.com? A station saved in this browser at the old address (joshanderson051.github.io/waystation) comes over in one step.</p>';
+        '<p class="fine">Played before the move to portsolace.com? A station saved in this browser at the old github.io address comes over in one step.</p>';
       // A5 livery shelf: the preview strip, swatch cards (click applies, spends a token, or points at the Store) and the token hint
       h += shelf('Livery', esc(ctx.meta.livery().name), { hue: 'var(--rose)', attrs: ' id="livery-shelf"' });
       h += liveryRows();

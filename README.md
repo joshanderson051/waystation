@@ -1,6 +1,6 @@
-# Port Solace
+# Port Solace (Build the Ages)
 
-A browser-based space station builder, live at <https://portsolace.com/>. The game, its landing page and the production assets live in
+Port Solace is one of the Build the Ages games (<https://buildtheages.com/>): a browser-based space station builder, live at <https://portsolace.com/>. The game, its landing page and the production assets live in
 [`waystation/`](waystation/README.md); that folder is what gets published.
 
 - `waystation/index.html` is the landing page, `waystation/play/` is the game.
@@ -11,8 +11,8 @@ A browser-based space station builder, live at <https://portsolace.com/>. The ga
 
 Local play: `node waystation/serve.js`, then open <http://localhost:8787/>.
 
-The game was first released as Waystation. The repository (`joshanderson051/waystation`), its `waystation/` folder and the
-Cloudflare Worker names and `*.workers.dev` URLs keep the old name on purpose: renaming them would break live payments,
+The repository (`joshanderson051/waystation`), its `waystation/` folder and the Cloudflare Worker names and
+`*.workers.dev` URLs carry a retired name on purpose; never use it in anything players see. They keep it because renaming them would break live payments,
 password resets and push subscriptions.
 
 ## Domains
