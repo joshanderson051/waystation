@@ -28,7 +28,10 @@ const Admin = (() => {
     const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
     return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
   }
-  const unlocked = () => { try { return sessionStorage.getItem(KEY) === '1'; } catch (e) { return false; } };
+  // The App Store app carries no testing console: Apple allows no hidden or test features in an app. There the console
+  // counts as not configured (Settings shows no Admin shelf), cannot be opened and never counts as unlocked.
+  const inAppStoreApp = () => typeof Store !== 'undefined' && !!Store && Store.shell === 'ios';
+  const unlocked = () => { if (inAppStoreApp()) return false; try { return sessionStorage.getItem(KEY) === '1'; } catch (e) { return false; } };
   const setUnlocked = v => { try { if (v) sessionStorage.setItem(KEY, '1'); else sessionStorage.removeItem(KEY); } catch (e) { /* ignore */ } };
   const toast = (m, k) => { if (typeof UI !== 'undefined' && has(UI, 'toast')) UI.toast(m, k); };
   const refresh = () => { if (typeof UI !== 'undefined' && has(UI, 'refresh')) UI.refresh(); };
@@ -36,6 +39,7 @@ const Admin = (() => {
 
   // ---------------------------------------------------------- open: gate or console
   function open() {
+    if (inAppStoreApp()) return;
     if (typeof Overlays === 'undefined' || typeof Meta === 'undefined' || !Meta.profile) return;
     if (!metaHash()) { toast('Admin is not configured on this build', 'warn'); return; }
     if (unlocked()) consoleModal(); else gateModal();
@@ -157,5 +161,5 @@ const Admin = (() => {
     if (e.ctrlKey && e.shiftKey && !e.altKey && (e.key === 'A' || e.key === 'a')) { e.preventDefault(); open(); }
   });
 
-  return { open, unlocked, lock: () => setUnlocked(false), configured: () => !!metaHash() };
+  return { open, unlocked, lock: () => setUnlocked(false), configured: () => !inAppStoreApp() && !!metaHash() };
 })();
