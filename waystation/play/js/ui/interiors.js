@@ -8,6 +8,11 @@
 //                            written by tools/interior-art.js. Fetched the first time a module is selected (has()).
 //   js/ui/interior-view.js   window.InteriorView, the animation: a plain 2D canvas with its own frame loop. Fetched the
 //                            first time a sheet opens. Its pictures never pass through the engine's texture cache.
+// A third is asked for by the viewer itself, and only when a person on show has a model ("model": true in their rig):
+//   js/ui/interior-3d.js     window.Interior3D, the people as real three-dimensional figures (three.js). Build the Ages'
+//                            built file, copied unchanged (its source is there: tools/interior-3d). Each such person's
+//                            crew/<person id>/person.glb and the shared crew/actions.glb arrive after the rooms have
+//                            opened. Anyone without a model, and everyone where WebGL is missing, is the jointed puppet.
 // Everything here is read from the data file: a module gets its button the day the tool is run with its pictures.
 //
 // Exports (global): Interiors { has(moduleId), open(moduleId, level), close(), view }
@@ -17,6 +22,7 @@
 const Interiors = {
   DATA_SRC: 'js/interiors-data.js',
   VIEW_SRC: 'js/ui/interior-view.js',
+  LIB3D_SRC: 'js/ui/interior-3d.js',   // the people as real figures (three.js); asked for only where a person has a model
   ART: 'assets/art/',          // decks under interiors/<module id>/, people under crew/<person id>/
   TEXT_PX: 12,                 // no label on the canvas is drawn smaller than this on screen
   view: null,                  // the running InteriorView; null while its pictures load and after the sheet closes
@@ -85,7 +91,7 @@ const Interiors = {
 
     const suffix = small ? `-${D.small || 768}` : '', crew = {};
     const cfg = {
-      base: this.ART, width: W, crew,
+      base: this.ART, width: W, crew, lib3d: this.LIB3D_SRC, actions: 'crew/actions.glb',
       decks: decks.map(d => Object.assign({}, d, { src: `interiors/${d.src}${suffix}.webp`, gloss: low ? 0 : d.gloss, cast: (d.cast || []).filter(c => c && D.crew[c.who]) })),
     };
     for (const d of cfg.decks) for (const c of d.cast) crew[c.who] = { path: `crew/${c.who}/`, rig: D.crew[c.who] };   // only the people this module casts

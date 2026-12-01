@@ -8,6 +8,8 @@
 //   run:               node tools/interior-check.js [baseUrl] [outDir] [module id] [views]
 //     baseUrl default http://localhost:8981/waystation/   outDir default play/dev/shots   module default clinic
 //     views default desktop,phone (1360x820 and 390x780)
+// A person who has a model ("model": true in the data) is a real three-dimensional figure: the sheet is waited for
+// until every model has arrived (view.pending 0), and such a person counts as drawn when their figure is on the stage.
 // Exits 1 when a step fails or the page logs an error.
 const puppeteer = require('puppeteer-core');
 const fs = require('fs'), path = require('path');
@@ -25,7 +27,8 @@ async function run(browser, V) {
   const ctx = await browser.createBrowserContext(), page = await ctx.newPage();   // its own storage: one tab owns the save
   await page.setViewport({ width: V.w, height: V.h, deviceScaleFactor: V.dpr, isMobile: V.mobile, hasTouch: V.mobile });
   page.on('pageerror', e => errs.push('PAGEERROR ' + e.message));
-  page.on('console', m => { if (m.type() === 'error' || m.type() === 'warning') errs.push(m.type().toUpperCase() + ' ' + m.text()); });
+  // the real figures are drawn with WebGL, and headless Chrome's own remarks about reading a WebGL canvas back are not the game's
+  page.on('console', m => { if (m.type() === 'error' || (m.type() === 'warning' && !/GPU stall|WebGL|GroupMarkerNotSet/i.test(m.text()))) errs.push(m.type().toUpperCase() + ' ' + m.text()); });
   page.on('requestfailed', r => errs.push('REQFAIL ' + r.url() + ' ' + (r.failure() ? r.failure().errorText : '')));
   page.on('response', r => { if (r.status() >= 400) errs.push('HTTP ' + r.status() + ' ' + r.url()); });
   page.on('request', r => reqs.push(r.url().replace(PAGE, '')));
@@ -103,7 +106,7 @@ async function run(browser, V) {
   baseWin.w = await listeners('window'); baseWin.d = await listeners('document');
 
   // ---- 5. each level: the sheet, the canvas, the people
-  const open = async () => { await press('#panel [data-act="interior"]'); await page.waitForFunction(() => Interiors.view && Interiors.view.t > 0.3, { timeout: 20000 }); };
+  const open = async () => { await press('#panel [data-act="interior"]'); await page.waitForFunction(() => Interiors.view && Interiors.view.t > 0.3 && !(Interiors.view.pending > 0), { timeout: 30000 }); };   // the rooms open first, the people's models arrive after
   const closed = () => ev(() => ({ sheet: document.body.getAttribute('data-sheet'), open: document.getElementById('sheet').classList.contains('open'), view: Interiors.view === null, run: Interiors._run === null, canvas: document.querySelectorAll('.iv-canvas').length }));
   const isClosed = c => c.sheet === null && !c.open && c.view && c.run && c.canvas === 0;
   // what the canvas shows, read from a small copy of it
@@ -112,7 +115,7 @@ async function run(browser, V) {
     const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(v.canvas, 0, 0, N, N);
     const d = g.getImageData(0, 0, N, N).data, seen = new Set(); let opaque = 0;
     for (let o = 0; o < d.length; o += 4) { if (d[o + 3] > 200) opaque++; seen.add((d[o] >> 4) << 8 | (d[o + 1] >> 4) << 4 | d[o + 2] >> 4); }
-    return { opaque: +(opaque / (N * N)).toFixed(2), colours: seen.size, px: Array.from(d), people: v.people.map(p => ({ x: p.x, state: p.state })) };
+    return { opaque: +(opaque / (N * N)).toFixed(2), colours: seen.size, px: Array.from(d), people: v.people.map(p => ({ x: p.x, state: p.state, drawn: p.state !== 'away' && (p.actor ? p.actor.group.visible : !!p.sol) && p.alpha > 0.01, real: !!p.actor })) };
   });
   const data = await ev(id => { const b = Interiors.data().buildings[id]; return { small: Interiors.data().small, decks: b.decks.map(d => ({ src: d.src, name: d.name, cast: d.cast.map(c => c.who) })) }; }, MOD);
   let old = null;
@@ -143,14 +146,14 @@ async function run(browser, V) {
     step(`level ${n}: ${want ? 'the next level as one quiet line' : 'no next-level line at the top level'}`, info.next === want, info.next || '(none)');
     const pics = reqs.slice(before).filter(u => /art\/interiors\//.test(u)), suffix = V.mobile ? `-${data.small}` : '';
     const wantPics = data.decks.slice(0, k).map(d => `assets/art/interiors/${d.src}${suffix}.webp`), cast = new Set(data.decks.slice(0, k).flatMap(d => d.cast));
-    const crewAsked = new Set(reqs.filter(u => /art\/crew\//.test(u)).map(u => u.split('/')[3]));
+    const crewAsked = new Set(reqs.filter(u => /art\/crew\//.test(u)).map(u => u.split('/')[3]).filter(w => w !== 'actions.glb'));   // actions.glb: the standing and talking every real figure shares
     step(`level ${n}: asks for ${V.mobile ? 'the 768 wide' : 'the full'} pictures of its own decks only, and the people cast on them`, wantPics.every(u => reqs.includes(u)) && pics.every(u => wantPics.includes(u)) && info.picture === (V.mobile ? data.small : 1536) && [...crewAsked].every(w => cast.has(w)) && [...cast].every(w => crewAsked.has(w)), { pics, crew: [...crewAsked] });
     const a = await look(); await settle(2000); const b = await look();
     let moved = a.people.filter((p, i) => Math.abs(p.x - b.people[i].x) > 2).length, waited = 2;
     if (!moved) { await settle(4000); const c = await look(); moved = a.people.filter((p, i) => Math.abs(p.x - c.people[i].x) > 2).length; waited = 6; }
     const changed = a.px.reduce((k, v, i) => k + (v !== b.px[i] ? 1 : 0), 0);
     step(`level ${n}: the canvas is drawn (not blank), one canvas pixel to a screen pixel, the whole stack in view`, a.opaque > 0.25 && a.colours > 40 && info.sharp, { opaque: a.opaque, colours: a.colours, canvas: info.canvas, zoom: info.zoom });
-    step(`level ${n}: people are on the decks and walking`, a.people.length > 0 && a.people.length === data.decks.slice(0, k).reduce((t, d) => t + d.cast.length, 0) && moved > 0 && changed > 0, { people: a.people.length, moved, overSeconds: waited, pixelsChanged: changed });
+    step(`level ${n}: people are on the decks, drawn and walking`, a.people.length > 0 && a.people.length === data.decks.slice(0, k).reduce((t, d) => t + d.cast.length, 0) && (a.people.some(p => p.drawn) || b.people.some(p => p.drawn)) && moved > 0 && changed > 0, { people: a.people.length, drawn: Math.max(a.people.filter(p => p.drawn).length, b.people.filter(p => p.drawn).length), real: a.people.filter(p => p.real).length, moved, overSeconds: waited, pixelsChanged: changed });
     step(`level ${n}: text at least ${V.minText} px, labels on the canvas never under ${info.text} px`, info.smallest.px >= V.minText && info.text >= 12 && /Barlow Condensed/.test(info.font), info.smallest);
     step(`level ${n}: the sheet fits the window, nothing runs off the side`, info.pageWide <= info.win[0] + 1 && info.boxScrollW <= 1 && info.off === 0 && info.boxTop >= 0 && info.box[1] <= info.win[1], { win: info.win, box: info.box, boxTop: info.boxTop, scrollX: info.boxScrollW, scrollY: info.boxScrollH, off: info.off });
     await shot(`level-${n}`);

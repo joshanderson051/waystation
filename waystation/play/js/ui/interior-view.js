@@ -127,10 +127,14 @@
     }
   }
 
+  // People are drawn a little under their measured height (they are not what the picture is about), and a turn
+  // takes this long.
+  const SMALL = 0.93, TURN = 0.24, FRONT = 0.2, ROUND = 0.3;   // FRONT: side to front, or front to side, with a picture from the front; ROUND: the same with the three-quarter picture between them
+
   // One person on a deck's walkway.
   class Person {
     constructor(puppet, deck, o) {
-      Object.assign(this, { puppet, deck, role: o.role || '', x: o.x, z: o.z, zT: o.z, dir: o.dir || 1, face: o.dir || 1, w: 0, phase: Math.random(), cycle: 1.1, pace: (o.pace || 1) * rnd(1.02, 1.2), stride: (o.stride || 1) * rnd(0.9, 1.02), seed: Math.random() * 100, state: 'idle', timer: rnd(0.3, 2.2), g: null, gw: 0, alpha: 1, cool: 0, bubble: 0, prev: null, lift: 0, tall: o.tall || 1 });
+      Object.assign(this, { puppet, deck, role: o.role || '', x: o.x, z: o.z, zT: o.z, dir: o.dir || 1, face: o.dir || 1, w: 0, phase: Math.random(), cycle: 1.1, pace: (o.pace || 1) * rnd(1.02, 1.2), stride: (o.stride || 1) * rnd(0.9, 1.02), seed: Math.random() * 100, state: 'idle', timer: rnd(0.3, 2.2), g: null, gw: 0, alpha: 1, cool: 0, bubble: 0, prev: null, lift: 0, tall: (o.tall || 1) * SMALL, turn: 0, fr: 0 });
     }
     get ground() { return lerp(this.deck.far, this.deck.near, this.z); }
     get h() { return lerp(this.deck.hFar, this.deck.hNear, this.z) * this.tall; }
@@ -163,15 +167,28 @@
     }
     step(dt, t, still) {
       this.cool = Math.max(0, this.cool - dt); this.bubble = Math.max(0, this.bubble - dt);
-      if (this.state === 'away') { this.timer -= dt; if (this.timer <= 0) { this.x = pick(this.deck.hatch); this.z = rnd(0.05, 0.3); this.alpha = 0; this.prev = null; let x; do { x = pick(this.deck.stops); } while (Math.abs(x - this.x) < 200); this.go(x); } return; }
+      if (this.state === 'away') { this.timer -= dt; if (this.timer <= 0) { this.x = pick(this.deck.hatch); this.z = rnd(0.05, 0.3); this.alpha = 0; this.prev = null; let x; do { x = pick(this.deck.stops); } while (Math.abs(x - this.x) < 200); this.go(x); this.face = this.dir; this.turn = 0; this.fr = 0; } return; }
       let want = 0;
       if (this.state === 'walk' && !still) {
-        want = 1;
-        if ((this.tx - this.x) * this.dir <= 4) { if (this.leaving) { this.state = 'away'; this.timer = rnd(2.5, 7); this.alpha = 0; return; } this.rest(rnd(2.2, 5.5), pick(['wrist', 'look', 'look', null, 'wrist'])); want = 0; }
+        want = this.turn || this.fr > 0.02 || this.face !== this.dir ? 0 : 1;   // nobody sets off before they have turned
+        if ((this.tx - this.x) * this.dir <= 4) { if (this.leaving) { this.state = 'away'; this.timer = rnd(2.5, 7); this.alpha = 0; return; } this.rest(rnd(2.2, 5.5), pick(this.puppet.quarter ? ['wrist', 'look', 'face', 'three', 'three', 'three', null, 'face'] : this.puppet.front ? ['wrist', 'look', 'face', 'face', null, 'face'] : ['wrist', 'look', 'look', null, 'wrist'])); want = 0; }
       } else if (this.state === 'idle') { this.timer -= dt; if (this.timer <= 0 && !still) this.choose(); }
       this.w += (want - this.w) * (1 - Math.exp(-dt / 0.16));
       this.gw += ((this.state === 'idle' && this.g && this.w < 0.25 ? 1 : 0) - this.gw) * (1 - Math.exp(-dt / 0.22));
-      this.face += (this.dir - this.face) * (1 - Math.exp(-dt / 0.07));
+      // Turning round. A flat picture spun about its middle goes thin as paper, so nobody is spun: the figure
+      // facing the new way comes up over the one facing the old way, which then goes, and the body is a touch
+      // broader in between, as a person seen from the front is. With Reduced motion the figure simply faces the new way.
+      // A person who has a picture from the front turns through it, as a body does: side, front, the other side. The
+      // same picture is how they stand when they stop to face the room ('face').
+      // With a three-quarter picture as well the body is seen coming round in steps, each one a whole solid figure:
+      // side, three-quarter, front, three-quarter the other way, side. fr is how far round the person is (0 side,
+      // 0.5 three-quarter, 1 front); stopping, they may stand at the three-quarter ('three').
+      if (this.puppet.front) {
+        const Q = this.puppet.quarter, T = Q ? ROUND : FRONT, stood = this.state === 'idle' && this.w < 0.15 && this.timer > T;
+        const to = this.face !== this.dir ? 1 : stood && this.g === 'face' ? 1 : stood && Q && this.g === 'three' ? 0.5 : 0;
+        this.fr = still ? to : this.fr + clamp(to - this.fr, -dt / T, dt / T);
+        if (this.face !== this.dir && this.fr >= 1) this.face = this.dir;
+      } else if (this.face !== this.dir) { this.turn = still ? 1 : this.turn + dt / TURN; if (this.turn >= 1) { this.face = this.dir; this.turn = 0; } }
       if (this.w > 0.03) this.phase = (this.phase + dt * (0.3 + 0.7 * this.w) / this.cycle) % 1;
       this.z += clamp(this.zT - this.z, -0.22 * dt, 0.22 * dt) * (this.w > 0.3 ? 1 : 0);
       const k = this.h / this.puppet.height, sol = this.sol = this.puppet.solve(this.pose(t)), c = sol.contacts;
@@ -189,17 +206,68 @@
     }
     draw(ctx, zoom) {
       if (this.state === 'away' || !this.sol || this.alpha < 0.01) return;
-      const k = this.h / this.puppet.height, gy = this.deck.y + this.ground, fx = Math.sign(this.face) * Math.max(0.12, Math.abs(this.face));
+      const k = this.h / this.puppet.height, gy = this.deck.y + this.ground, u = this.turn, e = u * u * (3 - 2 * u), wide = 1 + 0.07 * Math.sin(Math.PI * e);
       ctx.save();
       ctx.globalAlpha = this.alpha;
       const sh = ctx.createRadialGradient(this.x, gy, 0, this.x, gy, this.h * 0.2); sh.addColorStop(0, 'rgba(6,10,20,0.42)'); sh.addColorStop(1, 'rgba(6,10,20,0)');
       ctx.save(); ctx.translate(this.x, gy); ctx.scale(1, 0.22); ctx.translate(-this.x, -gy); ctx.fillStyle = sh; ctx.beginPath(); ctx.arc(this.x, gy, this.h * 0.2, 0, TAU); ctx.fill(); ctx.restore();
-      const body = flip => { ctx.save(); ctx.translate(this.x, gy); if (flip) ctx.scale(1, -0.8); ctx.translate(0, -this.lift * k); ctx.scale(fx * k, k); this.puppet.draw(ctx, this.sol, k * zoom); ctx.restore(); };
-      if (this.deck.gloss) { ctx.globalAlpha = this.alpha * this.deck.gloss; body(true); ctx.globalAlpha = this.alpha; }
-      body(false);
+      const one = (flip, fx, a) => { if (a < 0.004) return; ctx.save(); ctx.globalAlpha = a; ctx.translate(this.x, gy); if (flip) ctx.scale(1, -0.8); ctx.translate(0, -this.lift * k); ctx.scale(fx * wide * k, k); this.puppet.draw(ctx, this.sol, k * zoom); ctx.restore(); };
+      const fr = this.fr, fe = fr * fr * (3 - 2 * fr), F = this.puppet.front;
+      const whole = (img, fx) => (flip, a) => { if (a < 0.004) return; const h = this.h, w = h * img.width / img.height; ctx.save(); ctx.globalAlpha = a; ctx.translate(this.x, gy); if (flip) ctx.scale(1, -0.8); ctx.scale(fx, 1); ctx.drawImage(img, -w / 2, -h, w, h); ctx.restore(); };
+      const front = F && whole(F, 1), Q = this.puppet.quarter, side = (flip, a) => one(flip, this.face, a);
+      const body = (flip, a) => {
+        if (fr > 0 && Q) {
+          // each figure is held whole; the change from one to the next is short, and the one coming is laid solid
+          // over the one going before that one leaves, so the room is never seen through a body
+          const far = fr >= 0.5, v = clamp(((far ? fr - 0.5 : fr) * 2 - 0.3) / 0.4, 0, 1), b = v * v * (3 - 2 * v), q = whole(Q, this.face);
+          (far ? q : side)(flip, a * Math.min(1, 2 - 2 * b)); return (far ? front : q)(flip, a * Math.min(1, 2 * b));
+        }
+        if (fr > 0) { one(flip, this.face, a * Math.min(1, 2 - 2 * fe)); return front(flip, a * Math.min(1, 2 * fe)); }
+        if (!u) return one(flip, this.face, a); one(flip, this.face, a * Math.min(1, 2 - 2 * e)); one(flip, -this.face, a * Math.min(1, 2 * e));
+      };
+      if (this.deck.gloss) body(true, this.alpha * this.deck.gloss);
+      body(false, this.alpha);
       ctx.restore();
     }
     hit(wx, wy) { const gy = this.deck.y + this.ground; return this.state !== 'away' && Math.abs(wx - this.x) < this.h * 0.2 && wy < gy + 6 && wy > gy - this.h * 1.04; }
+  }
+
+  // A person drawn as a real three-dimensional figure (js/ui/interior-3d.js) instead of a puppet. The walkway, the
+  // errands, the greetings and the fading at the doors are the puppet's; the body is a model that walks, stands, talks
+  // and waves, and that turns as a body does: yaw 0 faces the viewer, a quarter turn either way faces along the walk.
+  const QUARTER = Math.PI / 2, SWING = 5.4;   // SWING: how fast a person turns, radians a second
+  class Person3D extends Person {
+    constructor(actor, deck, o) { super({ height: 1.7, front: null, robe: false }, deck, o); this.actor = actor; this.yaw = this.dir * 1.05; this.amp = o.robe ? 0.6 : 0.92; }   // amp: how much of the clip's long stride; a long garment takes shorter steps
+    aim() {
+      if (this.state === 'walk') return this.dir * QUARTER;
+      const g = this.g; return g === 'face' || g === 'wave' ? this.dir * 0.12 : g === 'three' ? this.dir * 0.7 : g === 'talk' ? this.dir * 1.3 : this.dir * 1.05;
+    }
+    step(dt, t, still) {
+      this.cool = Math.max(0, this.cool - dt); this.bubble = Math.max(0, this.bubble - dt);
+      if (this.state === 'away') { this.timer -= dt; if (this.timer <= 0) { this.x = pick(this.deck.hatch); this.z = rnd(0.05, 0.3); this.alpha = 0; let x; do { x = pick(this.deck.stops); } while (Math.abs(x - this.x) < 200); this.go(x); this.yaw = this.dir * QUARTER; } return; }
+      const to = this.aim(); let want = 0;
+      if (this.state === 'walk' && !still) {
+        want = Math.abs(to - this.yaw) < 0.5 ? 1 : 0;   // nobody sets off before they have turned
+        if ((this.tx - this.x) * this.dir <= 4) { if (this.leaving) { this.state = 'away'; this.timer = rnd(2.5, 7); this.alpha = 0; return; } this.rest(rnd(2.6, 6), pick(['face', 'three', 'three', null, null, 'face'])); want = 0; }
+      } else if (this.state === 'idle') { this.timer -= dt; if (this.timer <= 0 && !still) this.choose(); }
+      this.w += (want - this.w) * (1 - Math.exp(-dt / 0.2));
+      this.gw += ((this.state === 'idle' && this.g && this.w < 0.25 ? 1 : 0) - this.gw) * (1 - Math.exp(-dt / 0.25));
+      this.yaw = still ? to : this.yaw + clamp(to - this.yaw, -SWING * dt, SWING * dt);
+      const a = this.actor, period = a.period / this.cycle;
+      if (this.w > 0.02) { const adv = dt * (0.35 + 0.65 * this.w) / period; this.phase = (this.phase + adv) % 1; this.x += this.dir * adv * a.stride * (this.h / 1.7) * this.amp * Math.min(1, this.w * 1.6); }
+      this.z += clamp(this.zT - this.z, -0.22 * dt, 0.22 * dt) * (this.w > 0.3 ? 1 : 0);
+      const d = this.deck, edge = Math.min(Math.abs(this.x - d.hatch[0]), Math.abs(this.x - d.hatch[1]));
+      this.alpha += (((this.leaving || this.z < 0.27) && edge < 60 ? clamp(edge / 60, 0, 1) : 1) - this.alpha) * (1 - Math.exp(-dt / 0.12));
+      a.pose({ walk: clamp(this.w, 0, 1) * this.amp, talk: this.g === 'talk' ? this.gw : 0, wave: this.g === 'wave' ? this.gw : 0, phase: this.phase, dt: still ? 0 : dt });
+    }
+    // the shadow on the floor is drawn here, on the flat canvas under the figures; the figure itself is placed for the stage
+    draw(ctx) {
+      const gone = this.state === 'away' || this.alpha < 0.01, gy = this.deck.y + this.ground;
+      this.actor.place(this.x, gy, -400 + this.z * 600 + this.deck.top * 0, this.h, this.yaw, gone ? 0 : this.alpha);
+      if (gone) return;
+      const r = this.h * 0.24, sh = ctx.createRadialGradient(this.x, gy, 0, this.x, gy, r); sh.addColorStop(0, 'rgba(6,10,20,0.5)'); sh.addColorStop(0.6, 'rgba(6,10,20,0.2)'); sh.addColorStop(1, 'rgba(6,10,20,0)');
+      ctx.save(); ctx.globalAlpha = this.alpha; ctx.translate(this.x, gy); ctx.scale(1, 0.2); ctx.translate(-this.x, -gy); ctx.fillStyle = sh; ctx.beginPath(); ctx.arc(this.x, gy, r, 0, TAU); ctx.fill(); ctx.restore();
+    }
   }
 
   const METAL = { bronze: ['#c98a4b', '#3a2413'], silver: ['#cfd8e3', '#27303b'], gold: ['#f2c14e', '#3b2a08'] };
@@ -209,15 +277,26 @@
       const base = cfg.base || '', img = src => new Promise((res, rej) => { const i = new Image(); i.decoding = 'async'; i.onload = () => res(i); i.onerror = () => rej(new Error('missing ' + src)); i.src = base + src; });
       const decks = await Promise.all(cfg.decks.map(async d => Object.assign({}, d, { img: await img(d.src) })));
       const puppets = {};
-      await Promise.all(Object.entries(cfg.crew).map(async ([id, c]) => {
+      // The people as real figures, where the set has their models and this browser can draw them. The rooms open at
+      // once: the drawing code, the shared clips and each person's model arrive afterwards and the person walks in
+      // when theirs is here (a floor's worth of models is several megabytes, a long wait on a phone's connection).
+      // Anything that fails (no WebGL, a file that does not arrive) leaves that person, or everybody, as the puppet.
+      const real = cfg.lib3d && o.flat !== true, later = [];
+      const puppet = async (id, c) => {
         const rig = c.rig || await (await fetch(base + c.path + 'rig.json')).json(), images = {};
         await Promise.all(Object.keys(rig.parts).map(async n => { images[n] = await img(c.path + n + '.webp'); }));
-        puppets[id] = new Puppet(rig, images);
-      }));
-      return new InteriorView(canvas, cfg, decks, puppets, o);
+        const pu = new Puppet(rig, images);
+        if (rig.front) try { pu.front = await img(c.path + 'front.webp'); } catch (e) { pu.front = null; }
+        if (rig.quarter && pu.front) try { pu.quarter = await img(c.path + 'quarter.webp'); } catch (e) { pu.quarter = null; }   // three-quarter: only with a front to turn to   // without it the person turns the plain way
+        puppets[id] = pu;
+      };
+      await Promise.all(Object.entries(cfg.crew).map(([id, c]) => real && c.rig && c.rig.model ? later.push(id) : puppet(id, c)));
+      const view = new InteriorView(canvas, cfg, decks, puppets, Object.assign({}, o, { later }));
+      view.ready = later.length ? view.arrive(later, base, puppet) : Promise.resolve();
+      return view;
     }
     constructor(canvas, cfg, decks, puppets, o) {
-      Object.assign(this, { canvas, cfg, all: decks, puppets, ctx: canvas.getContext('2d'), labels: o.labels !== false, onFps: o.onFps, onLevel: o.onLevel, cam: { x: 0, y: 0, z: 1 }, t: 0, fps: 60, people: [], reduced: !!(root.matchMedia && root.matchMedia('(prefers-reduced-motion: reduce)').matches) });
+      Object.assign(this, { canvas, cfg, all: decks, puppets, stage: null, later: new Set(o.later || []), pending: (o.later || []).length, ctx: canvas.getContext('2d'), labels: o.labels !== false, onFps: o.onFps, onLevel: o.onLevel, cam: { x: 0, y: 0, z: 1 }, t: 0, fps: 60, people: [], reduced: !!(root.matchMedia && root.matchMedia('(prefers-reduced-motion: reduce)').matches) });
       // o.font: the labels' typeface (the host page's own). o.text: the smallest a label may be on screen, in CSS pixels;
       // one that would be smaller is left out until the view is close enough (0: every label always, as before)
       this.font = o.font || '"Saira Condensed", "Arial Narrow", system-ui, sans-serif'; this.text = +o.text || 0;
@@ -228,15 +307,45 @@
       const loop = now => { if (this.dead) return; this.raf = requestAnimationFrame(loop); const dt = Math.min(0.05, (now - this.last) / 1000); this.last = now; if (dt > 0) { this.fps = lerp(this.fps, 1 / dt, 0.06); this.frame(dt); } };
       this.raf = requestAnimationFrame(loop);
     }
-    destroy() { this.dead = true; cancelAnimationFrame(this.raf); this.ro && this.ro.disconnect(); for (const [e, f, tgt] of this.listeners) (tgt || this.canvas).removeEventListener(e, f); }
+    destroy() { this.dead = true; cancelAnimationFrame(this.raf); for (const p of this.people) if (p.actor) p.actor.dispose(); if (this.stage) { this.stage.dispose(); this.stage = null; } this.ro && this.ro.disconnect(); for (const [e, f, tgt] of this.listeners) (tgt || this.canvas).removeEventListener(e, f); }
     setLabels(on) { this.labels = !!on; }
+    // One person onto a floor: the real figure if theirs is here, else their puppet; nobody yet while theirs is on its way.
+    spawn(deck, c, late) {
+      const real = this.stage && this.stage.has(c.who); if (!real && this.later.has(c.who)) return null;
+      const pu = real ? null : this.puppets[c.who] || Object.values(this.puppets)[0]; if (!real && !pu) return null;
+      const p = new (real ? Person3D : Person)(real ? this.stage.actor(c.who) : pu, deck, { robe: !!((this.cfg.crew[c.who] || {}).rig || {}).robe, role: c.role, x: rnd(160, this.cfg.width - 160), z: rnd(0.3, 1), dir: Math.random() < 0.5 ? -1 : 1, tall: c.tall, pace: c.pace, stride: c.stride });
+      if (late) p.alpha = 0;
+      deck.people.push(p); this.people.push(p); return p;
+    }
+    // The real figures, fetched after the rooms are open: the people of the floors on show first, two files at a time.
+    async arrive(ids, base, puppet) {
+      const cfg = this.cfg; let stage = null;
+      try {
+        if (!root.Interior3D) await new Promise((res, rej) => { const s = document.createElement('script'); s.src = cfg.lib3d; s.onload = res; s.onerror = () => rej(new Error('no ' + cfg.lib3d)); document.head.appendChild(s); });
+        stage = root.Interior3D.create(); if (stage && cfg.actions) await stage.loadActions(base + cfg.actions);
+      } catch (e) { if (stage) stage.dispose(); stage = null; }
+      if (this.dead) { if (stage) stage.dispose(); return; }
+      this.stage = stage;
+      const seen = this.all.slice(0, this.level).reverse().concat(this.all.slice(this.level)).flatMap(d => d.cast.map(c => c.who)), queue = ids.slice().sort((a, b) => seen.indexOf(a) - seen.indexOf(b));
+      const one = async () => {
+        for (;;) {
+          const id = queue.shift(); if (!id || this.dead) return;
+          try { if (!this.stage) throw new Error('flat'); await this.stage.loadPerson(id, base + cfg.crew[id].path + 'person.glb'); }
+          catch (e) { try { await puppet(id, cfg.crew[id]); } catch (e2) { /* nobody for this person */ } }
+          if (this.dead) return;
+          this.later.delete(id); this.pending--;
+          for (const deck of this.decks) for (const c of deck.cast) if (c.who === id) this.spawn(deck, c, true);
+        }
+      };
+      await Promise.all([one(), one()]);
+    }
     setLevel(n) {
       this.level = clamp(n | 0, 1, this.all.length);
-      const W = this.cfg.width; let y = 0; this.decks = []; this.people = [];
+      const W = this.cfg.width; let y = 0; for (const p of this.people) if (p.actor) p.actor.dispose(); this.decks = []; this.people = [];
       for (let i = this.level - 1; i >= 0; i--) {
         const d = this.all[i], hgt = d.crop[1] - d.crop[0];
         const deck = Object.assign({}, d, { y: y - d.crop[0], top: y, h: hgt, stops: d.rooms.map(r => r[0]), people: [] });
-        for (const c of d.cast) { const pu = this.puppets[c.who] || Object.values(this.puppets)[0]; const p = new Person(pu, deck, { role: c.role, x: rnd(160, W - 160), z: rnd(0.3, 1), dir: Math.random() < 0.5 ? -1 : 1, tall: c.tall, pace: c.pace, stride: c.stride }); deck.people.push(p); this.people.push(p); }
+        for (const c of d.cast) this.spawn(deck, c);
         this.decks.push(deck); y += hgt;
       }
       this.W = W; this.H = y; this.resize(); this.fit();
@@ -247,7 +356,7 @@
       this.cw = Math.max(1, r.width); this.ch = Math.max(1, r.height); this.dpr = dpr;
       const w = Math.round(this.cw * dpr), h = Math.round(this.ch * dpr); if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
       // a deck picture may be narrower than the deck (the 768 wide copy for phones): the closest view enlarges it no more than a whole one
-      this.zMin = Math.min(this.cw / this.W, this.ch / this.H); this.zMax = Math.max(this.zMin * 1.01, 1.7 * Math.min(1, (this.all[0].img.naturalWidth || this.W) / this.W));
+      this.zMin = Math.min(this.cw / this.W, this.ch / this.H); this.zMax = Math.max(this.zMin * 1.01, 1.4 * Math.min(1, (this.all[0].img.naturalWidth || this.W) / this.W));
     }
     fit() { this.cam.z = this.zMin; this.clampCam(); }
     clampCam() {
@@ -308,13 +417,17 @@
         x.save(); x.beginPath(); x.rect(0, d.top, this.W, d.h); x.clip();
         for (const p of d.people.slice().sort((a, b) => a.z - b.z)) p.draw(x, s);
         x.restore();
-        if (this.labels) this.signs(x, d, c.z);
       }
+      // the real figures: one picture of them all, laid over the floors and under the names
+      if (this.stage) { x.save(); x.setTransform(1, 0, 0, 1, 0, 0); x.drawImage(this.stage.render(this.cw, this.ch, this.dpr, c), 0, 0, this.canvas.width, this.canvas.height); x.restore(); }
+      if (this.labels) for (const d of this.decks) if (!(d.top + d.h < v0 || d.top > v1)) this.signs(x, d, c.z);
       for (const p of this.people) if (p.bubble > 0 && p.state !== 'away') this.say(x, p, c.z);
     }
-    plate(x, text, cx, cy, size, fg, bg, edge) {
+    // keep: the plate is held inside what the canvas shows (a greeting is never cut by the edge)
+    plate(x, text, cx, cy, size, fg, bg, edge, keep) {
       x.font = `600 ${size}px ${this.font}`; x.textBaseline = 'middle'; x.textAlign = 'center';
       const w = x.measureText(text).width + size * 1.3, h = size * 1.75, r = h * 0.28;
+      if (keep) { const c = this.cam, g = 4 / c.z, x0 = c.x + w / 2 + g, x1 = c.x + this.cw / c.z - w / 2 - g; if (x1 >= x0) cx = clamp(cx, x0, x1); cy = Math.max(cy, c.y + h / 2 + g); }
       x.beginPath(); x.roundRect(cx - w / 2, cy - h / 2, w, h, r); x.fillStyle = bg; x.fill(); if (edge) { x.lineWidth = Math.max(1, size * 0.07); x.strokeStyle = edge; x.stroke(); }
       x.fillStyle = fg; x.fillText(text, cx, cy + size * 0.04);
     }
@@ -322,15 +435,15 @@
       const lo = this.text, m = METAL[d.tone] || METAL.silver, size = clamp(Math.max(11, lo) / zoom, 13, 30);
       if (size * zoom >= (lo ? lo - 0.01 : 7.5)) for (const r of d.rooms) this.plate(x, r[1].toUpperCase(), r[0], d.y + d.signY, size, '#e9eef5', 'rgba(14,19,29,0.82)', 'rgba(255,255,255,0.14)');
       const ts = clamp(Math.max(12, lo) / zoom, 15, 34); if (ts * zoom < lo - 0.01) return; x.save(); x.textAlign = 'left';
-      x.font = `700 ${ts}px ${this.font}`; const text = d.name.toUpperCase(), w = x.measureText(text).width + ts * 1.5, h = ts * 1.8, px = 14, py = d.top + d.h - h - 10;
+      x.font = `700 ${ts}px ${this.font}`; const text = d.name.toUpperCase(), w = x.measureText(text).width + ts * 1.5, h = ts * 1.8, px = clamp(this.cam.x + 10 / zoom, 14, Math.max(14, this.W - w - 14)), py = d.top + d.h - h - 10;   // the floor's name stays in sight while the view is moved sideways
       x.beginPath(); x.roundRect(px, py, w, h, h * 0.25); x.fillStyle = m[1]; x.fill(); x.lineWidth = Math.max(1.2, ts * 0.09); x.strokeStyle = m[0]; x.stroke();
       x.fillStyle = m[0]; x.textBaseline = 'middle'; x.fillText(text, px + ts * 0.75, py + h / 2 + ts * 0.04); x.restore();
     }
     say(x, p, zoom) {
       const size = this.text ? Math.max(14, Math.max(12, this.text) / zoom) : clamp(12 / zoom, 14, 30), a = clamp(p.bubble / 0.35, 0, 1);   // a greeting is read at any distance
-      x.save(); x.globalAlpha = a; this.plate(x, p.role, p.x, p.deck.y + p.ground - p.h * 1.12, size, '#10151f', 'rgba(244,247,251,0.96)', null); x.restore();
+      x.save(); x.globalAlpha = a; this.plate(x, p.role, p.x, p.deck.y + p.ground - p.h * 1.12, size, '#10151f', 'rgba(244,247,251,0.96)', null, true); x.restore();
     }
   }
-  InteriorView.Puppet = Puppet; InteriorView.Person = Person; InteriorView.curves = { HIP, KNEE, ANKLE };
+  InteriorView.Puppet = Puppet; InteriorView.Person = Person; InteriorView.Person3D = Person3D; InteriorView.curves = { HIP, KNEE, ANKLE };
   root.InteriorView = InteriorView;
 })(typeof window !== 'undefined' ? window : globalThis);
