@@ -28,8 +28,15 @@ jobs:
       - name: Assemble the static site (drops docs, dev previews and tooling)
         run: bash scripts/dist.sh
       - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
+      # include-hidden-files keeps /.well-known/ (the Android app's link file) in the upload: from v4 on this action
+      # leaves out every folder and file whose name starts with a dot unless told otherwise.
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: dist
+          include-hidden-files: true
+      # On 2026-11-29 the deploy step listed no upload when it ran straight after the upload step (three runs in a
+      # row), although the upload was there. A short wait gives GitHub's listing time to show it.
+      - name: Wait for the upload to be listed
+        run: sleep 30
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5

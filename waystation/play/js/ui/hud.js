@@ -191,13 +191,16 @@ const MOVE_BRIDGE = 'https://joshanderson051.github.io/move/';
 const MOVE_HOSTS = ['portsolace.com', 'www.portsolace.com', 'localhost', '127.0.0.1'];
 // Build the Ages: the hub's address when this game is one of its worlds, for the way back to every game (top bar, title
 // screen, menu, Settings). Port Solace gets <meta name="bta-hub"> only where space.buildtheages.com serves it (the bta-space
-// Worker adds it); a Build the Ages game carries it in GAME_INFO.hub. Null on portsolace.com, which shows no hub link.
+// Worker adds it); a Build the Ages game carries it in GAME_INFO.hub. Everywhere else, portsolace.com included, it is the
+// hub's public address: Port Solace is one Build the Ages world like the others. (account.js reads the tag on its own, so the
+// sign-in hand-off still runs only where the tag is.)
+const HUB_HOME = 'https://buildtheages.com/';
 const HUB_URL = (() => {
   try {
     const m = document.querySelector('meta[name="bta-hub"]');
-    const v = String((typeof GAME_INFO !== 'undefined' && GAME_INFO && GAME_INFO.hub) || (m && m.getAttribute('content')) || '');
-    return /^https:\/\/[^\s"'<>`]+$/.test(v) ? v : null;
-  } catch (e) { return null; }
+    const v = String((typeof GAME_INFO !== 'undefined' && GAME_INFO && GAME_INFO.hub) || (m && m.getAttribute('content')) || HUB_HOME);
+    return /^https:\/\/[^\s"'<>`]+$/.test(v) ? v : HUB_HOME;
+  } catch (e) { return HUB_HOME; }
 })();
 // The way back to the hub, keeping a store app's ?app=<shell> (store.js): sessionStorage belongs to one address, so the
 // hub only learns it is inside a store app from the link. Read when a link is drawn (store.js loads after this file).
@@ -1019,7 +1022,8 @@ const UI = {
     h += row('pause', s.speed ? 'pause' : 'play', s.speed ? 'Pause the station' : 'Resume the station', s.speed ? '' : '<span class="chip warn" data-shape="sq">Paused</span>');
     if (cloud && !cloud.hidden) { const CLOUD_WORD = { 'signed-out': `Sign up +${this.ACCOUNT_BONUS}`, synced: 'Synced', dirty: 'Pending', syncing: 'Syncing', offline: 'Offline', error: 'Error' }; h += row('cloud', 'cloud', 'Cloud save', esc(CLOUD_WORD[cloud.dataset.state] || '')); }
     h += row('panel:map', 'map', 'Galaxy map', esc(sectorName));
-    h += `<a class="menu-row" href="../manual/" target="_blank" rel="noopener"><span class="menu-ic">${icon('registry', 18)}</span><span class="menu-lbl">Manual</span><span class="menu-chev">${icon('chevron-right', 14)}</span></a>`;
+    // The manual describes signing in and the Store, and the App Store app has neither yet (store.js shell 'ios'): no way to it there.
+    if (!(typeof Store !== 'undefined' && Store && Store.shell === 'ios')) h += `<a class="menu-row" href="../manual/" target="_blank" rel="noopener"><span class="menu-ic">${icon('registry', 18)}</span><span class="menu-lbl">Manual</span><span class="menu-chev">${icon('chevron-right', 14)}</span></a>`;
     if (HUB_URL) h += `<a class="menu-row menu-hub" href="${esc(hubHref())}"><span class="menu-ic">${hubMark(18)}</span><span class="menu-lbl">All games</span><span class="menu-meta">Build the Ages</span><span class="menu-chev">${icon('chevron-right', 14)}</span></a>`;
     h += `</div>`;
     const nu = $('#nextup .nu-rows');

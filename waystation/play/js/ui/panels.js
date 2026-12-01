@@ -1297,7 +1297,7 @@ const Panels = {
       }
       // M3: players from the old address (before portsolace.com) bring their station over; only where the game now lives
       if (ctx.ui.canMoveStation && ctx.ui.canMoveStation()) h += '<div class="actions"><button type="button" class="btn ghost" data-act="move-station">' + icon('import', 14) + '<span>Bring your station from the old address</span></button></div>' +
-        '<p class="fine">Played before the move to portsolace.com? A station saved in this browser at the old address (joshanderson051.github.io/waystation) comes over in one step.</p>';
+        '<p class="fine">Played before the move to portsolace.com? A station saved in this browser at the old github.io address comes over in one step.</p>';
       // A5 livery shelf: the preview strip, swatch cards (click applies, spends a token, or points at the Store) and the token hint
       h += shelf('Livery', esc(ctx.meta.livery().name), { hue: 'var(--rose)', attrs: ' id="livery-shelf"' });
       h += liveryRows();
@@ -1322,7 +1322,7 @@ const Panels = {
           `<p class="fine">Passphrase-protected testing console (also Ctrl+Shift+A). Grants made there are tagged admin in the profile history.</p>`;
       }
       h += shelf('About', null, { hue: 'var(--ink-3)' });
-      h += `<div class="actions"><button type="button" class="btn" data-act="replay-tour">${icon('play', 14)}<span>Replay the tour</span></button><a class="btn" href="../manual/" target="_blank" rel="noopener">${icon('registry', 14)}<span>Open the manual</span></a>${typeof HUB_URL !== 'undefined' && HUB_URL ? `<a class="btn" href="${esc(HUB_URL)}">${hubMark(14)}<span>All games</span></a>` : ''}</div>`;
+      h += `<div class="actions"><button type="button" class="btn" data-act="replay-tour">${icon('play', 14)}<span>Replay the tour</span></button>${typeof Store !== 'undefined' && Store && Store.shell === 'ios' ? '' : `<a class="btn" href="../manual/" target="_blank" rel="noopener">${icon('registry', 14)}<span>Open the manual</span></a>`}${typeof HUB_URL !== 'undefined' && HUB_URL ? `<a class="btn" href="${esc(HUB_URL)}">${hubMark(14)}<span>All games</span></a>` : ''}</div>`;
       h += `<p class="fine">Port Solace v2 ${MID} a browser space-station builder. Hand-written HTML, CSS and JavaScript with PixiJS for the world. Procedural audio, no trackers, saves on your device. ${MID} Licence: all original work; PixiJS under MIT.</p>`;
       paint(F.body, h, sig, 'st'); fps();   /*qa:H3fpsPaint*/
     };

@@ -153,14 +153,18 @@ const Tutorial = {
     el.querySelector('#tour-title').textContent = st.title;
     // offText / offPhoneText: the same step inside a store app, where nothing is for sale (store.js mode 'off')
     const off = typeof Store !== 'undefined' && !!Store && Store.mode === 'off' && !!st.offText;
-    el.querySelector('#tour-text').textContent = off ? ((phoneLayout() && st.offPhoneText) || st.offText) : ((phoneLayout() && st.phoneText) || st.text);
+    // The App Store app (store.js shell 'ios') has no way to the manual, which describes signing in and the Store:
+    // the step says nothing of it there and its button stays away (hud.js and panels.js leave their links out too).
+    const noManual = typeof Store !== 'undefined' && !!Store && Store.shell === 'ios';
+    const said = off ? ((phoneLayout() && st.offPhoneText) || st.offText) : ((phoneLayout() && st.phoneText) || st.text);
+    el.querySelector('#tour-text').textContent = noManual ? String(said).replace(/,? and the manual covers everything in depth\./, '.') : said;
     const waiting = !!st.waitFor && !this._satisfied;
     el.querySelector('#tour-wait').hidden = !waiting;
     el.querySelector('#tour-wait-text').textContent = st.waitLabel || 'Do it to continue';
     const nx = el.querySelector('#tour-next');
     nx.hidden = waiting && !st.allowNext;
     nx.innerHTML = st.finish ? `<span>Finish</span>${icon('check', 14)}` : `<span>Next</span>${icon('chevron-right', 14)}`;
-    el.querySelector('#tour-manual').hidden = !st.manual;
+    el.querySelector('#tour-manual').hidden = !st.manual || noManual;
     el.querySelector('.tour-callout').dataset.step = st.id;
   },
 

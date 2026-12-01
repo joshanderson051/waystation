@@ -2,7 +2,7 @@
 
 > Port Solace is a free space station builder that plays in your browser and keeps running on the clock while the tab is closed. You command a way station on the edge of interstellar space with one docking collar and 6,000 credits, dock freighters and trade their cargo, keep the power on, and send expeditions to chart eight sectors. A few weeks later the collar has grown into a galactic gate the whole reach routes through, and then you do it again around another star.
 
-Port Solace is made by Prime Signal Marketing LLC and is one of the games listed at Build the Ages (https://buildtheages.com/). It is played at https://portsolace.com/play/ and also at https://space.buildtheages.com/play/.
+Port Solace is one of the games of Build the Ages (https://buildtheages.com/), a family of free builders for the browser made by Prime Signal Marketing LLC. It is played at https://portsolace.com/play/ and also at https://space.buildtheages.com/play/.
 
 ## Key facts
 
