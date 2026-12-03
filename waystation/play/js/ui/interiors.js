@@ -26,7 +26,7 @@ const Interiors = {
   ART: 'assets/art/',          // decks under interiors/<module id>/, people under crew/<person id>/
   TEXT_PX: 12,                 // no label on the canvas is drawn smaller than this on screen
   view: null,                  // the running InteriorView; null while its pictures load and after the sheet closes
-  _run: null,                  // the open sheet: { id, level, canvas, view }
+  _run: null,                  // the open sheet: { id, level, canvas, view, hug, box }
   _scripts: {},                // src -> Promise, so each file is asked for once
   _failedAt: 0,
 
@@ -103,9 +103,26 @@ const Interiors = {
     // top deck at full width (its floor and the people on it, if the deck is taller than the stage), and a double-click
     // still gives the whole.
     const frame = view => {
-      view.resize(); view.fit();
+      hug(); view.resize(); view.fit();
       if (view.zMin < 0.45 * view.cw / view.W) { const z = view.cw / view.W; view.cam.z = z; view.cam.y = Math.max(0, view.decks[0].h - view.ch / z); view.clampCam(); }
     };
+    // The stage is as wide as the sheet and as tall as its stack, until the window is too low for that: then the sheet
+    // gives it less height and the stack would stand between two dark bands. hug() narrows the stage to the stack
+    // (and, beside the game on a desktop, the sheet with it), so the picture always fills its frame.
+    const stage = box.querySelector('.iv-stage');
+    const hug = () => {
+      if (!stage || !stage.isConnected) return;
+      stage.style.maxWidth = ''; if (!phone) box.style.width = '';
+      const w = stage.clientWidth, h = stage.clientHeight, fitW = Math.floor(h * W / H);
+      if (!w || !h || fitW >= w - 2) return;
+      stage.style.maxWidth = fitW + 'px';
+      if (!phone) box.style.width = Math.max(640, fitW + (box.offsetWidth - w)) + 'px';
+      // a narrower sheet may wrap the lines under the stage and take a little more of its height: fit once more
+      const h2 = stage.clientHeight; if (h2 < h - 1) stage.style.maxWidth = Math.floor(h2 * W / H) + 'px';
+    };
+    run.hug = () => { hug(); if (run.view && !run.view.dead) { const v = run.view, keep = v.cam.z <= v.zMin * 1.001; v.resize(); if (keep) v.fit(); else v.clampCam(); } };
+    window.addEventListener('resize', run.hug); run.box = box;
+    hug();
     const still = Promise.all((typeof box.getAnimations === 'function' ? box.getAnimations() : []).map(a => a.finished.catch(() => { })));
     this._script(this.VIEW_SRC)
       .then(() => window.InteriorView.open(canvas, cfg, { level: shown, font, text: this.TEXT_PX, onFps: () => { if (!canvas.isConnected) this._end(run); } }))
@@ -128,6 +145,8 @@ const Interiors = {
     const r = this._run;
     if (!r || (run && run !== r)) return;
     this._run = null; this.view = null;
+    if (r.hug) { window.removeEventListener('resize', r.hug); r.hug = null; }
+    if (r.box) { r.box.style.width = ''; r.box = null; }   // the sheet's box is shared: the next sheet gets its own width back
     const v = r.view;
     if (v) { v.destroy(); v.onFps = null; v.all = []; v.decks = []; v.people = []; v.puppets = {}; }
     if (r.canvas) { r.canvas.width = r.canvas.height = 0; r.canvas.remove(); }
