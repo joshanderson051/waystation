@@ -1321,6 +1321,14 @@ const Panels = {
         h += `<div class="actions"><button type="button" class="btn am" data-act="admin">${icon('lock', 14)}<span>${Admin.unlocked() ? 'Bridge admin console' : 'Bridge admin…'}</span></button></div>` +
           `<p class="fine">Passphrase-protected testing console (also Ctrl+Shift+A). Grants made there are tagged admin in the profile history.</p>`;
       }
+      // Build the Ages: where to write for help, the privacy page and the terms. They live on the hub, and a player or a store
+      // reviewer looks for them inside the game. Each opens in a new tab, so the station keeps running.
+      if (typeof HUB_URL !== 'undefined' && HUB_URL) {
+        const at = p => esc((HUB_URL.endsWith('/') ? HUB_URL : HUB_URL + '/') + p);
+        const out = (p, ic, label) => `<a class="btn" href="${at(p)}" target="_blank" rel="noopener">${icon(ic, 14)}<span>${label}</span></a>`;
+        h += shelf('Help and legal', null, { hue: 'var(--ink-3)', attrs: ' id="legal-shelf"' });
+        h += `<div class="actions">${out('support', 'info', 'Support')}${out('privacy', 'lock', 'Privacy')}${out('terms', 'registry', 'Terms')}</div>`;
+      }
       h += shelf('About', null, { hue: 'var(--ink-3)' });
       h += `<div class="actions"><button type="button" class="btn" data-act="replay-tour">${icon('play', 14)}<span>Replay the tour</span></button>${typeof Store !== 'undefined' && Store && Store.shell === 'ios' ? '' : `<a class="btn" href="../manual/" target="_blank" rel="noopener">${icon('registry', 14)}<span>Open the manual</span></a>`}${typeof HUB_URL !== 'undefined' && HUB_URL ? `<a class="btn" href="${esc(HUB_URL)}">${hubMark(14)}<span>All games</span></a>` : ''}</div>`;
       h += `<p class="fine">Port Solace v2 ${MID} a browser space-station builder. Hand-written HTML, CSS and JavaScript with PixiJS for the world. Procedural audio, no trackers, saves on your device. ${MID} Licence: all original work; PixiJS under MIT.</p>`;
