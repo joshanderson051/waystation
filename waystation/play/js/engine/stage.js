@@ -528,7 +528,7 @@ const EngineStage = (() => {
   // layers poll each frame (null until the file is in); `preload` counts toward Engine.loading. A failed
   // file resolves to null and is counted done, so the procedural fallback simply stays. `enabled = false`
   // (harness) keeps every layer on the v1 bake.
-  const A = { enabled: true, textures: new Map(), pending: new Map(), frames: new Map(), total: 0, done: 0 };
+  const A = { enabled: true, textures: new Map(), pending: new Map(), frames: new Map(), total: 0, done: 0, queue: [], running: 0, open: false, timer: null };
   const hasPack = () => A.enabled && typeof ARTPACK !== 'undefined' && ARTPACK && typeof ARTPACK.url === 'function';
   function packUrl(group, id, size) {
     if (!hasPack()) return null;
@@ -558,8 +558,18 @@ const EngineStage = (() => {
   function preload(urls) {
     const list = urls.filter(Boolean);
     A.total += list.length;
-    return Promise.all(list.map(u => loadTexture(u).then(t => { A.done++; return t; })));
+    return Promise.all(list.map(u => loadTexture(u).then(t => { A.done++; settleLater(); return t; })));
   }
+  // `later`: pictures nothing on the first screen shows. They are fetched once everything counted toward Engine.loading is
+  // in (or after 20 s, the title's own give-up), four at a time, so they do not share the connection with what the start
+  // button waits for. A layer that needs one sooner asks with `load` as always and gets it at once.
+  function later(urls) {
+    for (const u of urls) if (u && !A.textures.has(u) && !A.queue.includes(u)) A.queue.push(u);
+    if (!A.open && !A.timer) A.timer = setTimeout(() => { A.open = true; pumpLater(); }, 20000);
+    settleLater();
+  }
+  function settleLater() { if (A.open) pumpLater(); else if (A.queue.length && A.done >= A.total) setTimeout(() => { if (A.done >= A.total) { A.open = true; clearTimeout(A.timer); A.timer = null; pumpLater(); } }, 0); }
+  function pumpLater() { while (A.running < 4 && A.queue.length) { A.running++; loadTexture(A.queue.shift()).then(() => { A.running--; pumpLater(); }); } }
   // Sub-rectangle of a sprite sheet as its own texture (cached by url + rect).
   function frameTexture(url, x, y, w, h) {
     const base = texture(url); if (!base) return null;
@@ -572,7 +582,8 @@ const EngineStage = (() => {
     get enabled() { return A.enabled; }, set enabled(v) { A.enabled = !!v; },
     get active() { return hasPack(); },
     get loading() { return { done: A.done, total: A.total, pct: A.total ? Math.round(100 * A.done / A.total) : 100 }; },
-    url: packUrl, ids: packIds, sheet, texture, load: loadTexture, preload, frame: frameTexture,
+    get laterLeft() { return A.queue.length + A.running; },   // pictures still to come in the background
+    url: packUrl, ids: packIds, sheet, texture, load: loadTexture, preload, later, frame: frameTexture,
   };
 
   // Zoom band for a camera zoom: the bake scale (>= zoom) so sprites are never upscaled.

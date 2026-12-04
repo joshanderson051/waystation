@@ -591,7 +591,7 @@ const Meta = {
     let totalMs = Math.round((def.buildMs || 0) * this.buildMul(s));
     const instant = def.tier === 1 && !p.migratedFrom && p.stats.instantBuilds < TIMERS.TUTORIAL_INSTANT_BUILDS;
     if (instant) { p.stats.instantBuilds++; totalMs = 0; }
-    s.cells[cellKey(r, c)] = { lvl: 1, bank: 0, readyAt: totalMs > 0 ? now + totalMs : null, builtAt: now, at: now, startedAt: now, totalMs };
+    s.cells[cellKey(r, c)] = { lvl: 1, bank: 0, readyAt: totalMs > 0 ? now + totalMs : null, builtAt: now, at: now, startedAt: now, totalMs }; Sim.touch();
     p.stats.buildsPlaced++;
     this._syncWallet(); this._dirty();
     if (totalMs > 0) Sim.emit('build-start', { r, c, id, totalMs, sector: s.sector, upgrade: false });
@@ -615,7 +615,7 @@ const Meta = {
       /*qa:L1build*/ if (cell.readyAt != null && cell.totalMs > 0 && cell.readyAt - now > cell.totalMs + 1000) { cell.readyAt = now + cell.totalMs; cell.startedAt = now; }   // the clock went back: no timer runs longer than its whole length
       if (cell.readyAt == null || cell.readyAt > now) continue;
       const i = k.indexOf(','), r = +k.slice(0, i), c = +k.slice(i + 1);
-      if (!state.grid[r] || !state.grid[r][c]) { delete cells[k]; continue; }
+      if (!state.grid[r] || !state.grid[r][c]) { delete cells[k]; Sim.touch(); continue; }
       done.push(this._finishBuild(state, r, c, cell, 'timer'));
     }
     return done;
@@ -626,6 +626,7 @@ const Meta = {
     cell.readyAt = null; cell.at = now; delete cell.totalMs; delete cell.startedAt;
     if (wasUp) { cell.lvl = cell.up; delete cell.up; this.profile.stats.upgrades++; }
     else this.profile.stats.buildsDone++;
+    Sim.touch();
     Sim.recomputeLevel(state);
     const ev = { r, c, id, sector: state.sector, how };
     if (wasUp) { ev.lvl = cell.lvl; Sim.emit('upgrade', ev); }
@@ -703,7 +704,7 @@ const Meta = {
     if (s.credits < cost) return { ok: false, cost, totalMs: 0, why: 'Not enough credits' };
     const now = this.now(), totalMs = this.upgradeMs(def, lvl, s);
     s.credits -= cost; this._syncWallet();
-    cell.up = lvl + 1; cell.readyAt = now + totalMs; cell.startedAt = now; cell.totalMs = totalMs;
+    cell.up = lvl + 1; cell.readyAt = now + totalMs; cell.startedAt = now; cell.totalMs = totalMs; Sim.touch();
     Sim.log(`Upgrading ${def.name} to level ${lvl + 1}.`, '');
     Sim.emit('build-start', { r, c, id, totalMs, sector: s.sector, upgrade: true, toLvl: lvl + 1 });
     Sim.emit('change');

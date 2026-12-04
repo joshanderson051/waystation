@@ -168,6 +168,7 @@
   function frame(now) {
     const dt = Math.min(0.1, (now - last) / 1000); last = now;
     const live = !!Sim.state && !T.open;
+    if (has(Sim, 'touch')) Sim.touch();                       // a new frame: Sim.totalsOf adds the station up again
     if (live) Sim.tick(dt);                                   // game time
     if (Sim.state && has(Meta, 'tick')) Meta.tick(Date.now()); // real-time timers run on the title too
     if (live) { uiAcc += dt; if (uiAcc >= 0.25) { uiAcc = 0; call(UI, 'tick'); } }

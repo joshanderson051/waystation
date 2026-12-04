@@ -953,7 +953,8 @@ const EngineWorld = (() => {
         }
       }
       // ghost: the render at 45% with an ivory tint when the pack has it, else the baked plate
-      const art = ST.assets.texture(ST.assets.url('modules', id, 512));
+      const artUrl = ST.assets.url('modules', id, 512), art = ST.assets.texture(artUrl);
+      if (!art && artUrl) ST.assets.load(artUrl);   // not in yet (the first seconds of a first visit): the baked plate stands in
       O.ghost.visible = true; O.ghost.alpha = 0.45;
       const gp = ISO.ground(cx, cy), sg = art ? standGeom(art, id) : null;
       if (sg) {

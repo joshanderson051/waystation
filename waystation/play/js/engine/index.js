@@ -59,17 +59,35 @@ const Engine = (() => {
     return S.initPromise;
   }
 
-  // A6: per-group preload of the renders the first screen needs (modules, the gangway, the people sheets);
-  // progress is Engine.loading. Ships load lazily per class on first spawn (traffic.js). Not awaited: the
-  // procedural bake draws until each texture arrives.
+  // A6: preload of the renders the first screen needs; progress is Engine.loading, and the title's Commission button
+  // waits for it. That is the picture of every module that stands in any of the player's sectors and, once a station
+  // has more than its hub (or a ship in port), the people sheets: a new station shows one module and nobody yet. The
+  // sector's painted sky counts too (space.js asks for it through `preload`). Everything else follows in the background
+  // as soon as those are in (ST.assets.later): the other modules, and the gangway picture, which no layer draws here
+  // (the gangway is the corridor tube). A layer that needs a picture sooner asks for it itself. Ships load lazily per
+  // class on first spawn (traffic.js). Not awaited: the procedural bake draws until each texture arrives.
   function preloadArt() {
     const A = ST.assets;
     if (!A.active) return;
-    const urls = [];
-    for (const id of (A.ids('modules') || [])) if (!id.includes('@')) urls.push(A.url('modules', id, 512));   /*lv:preload*/ // level pictures load when a building needs them
-    urls.push(A.url('props', 'gangway', 256));
-    for (const id of ['crew', 'officer', 'dockworker', 'passenger_a', 'passenger_b', 'security', 'trader_alien']) { const sh = A.sheet(id); if (sh) urls.push(sh.url); }
-    A.preload(urls).then(() => emit('loading', A.loading));
+    const standing = new Set(), states = [];
+    const now = (typeof Sim !== 'undefined' && Sim && Sim.state) || null;
+    if (now) states.push(now);
+    try { const p = typeof Meta !== 'undefined' && Meta && Meta.profile; if (p && p.sectors) for (const k in p.sectors) if (p.sectors[k] && p.sectors[k] !== now) states.push(p.sectors[k]); } catch (e) { /* the active station is enough */ }
+    let ships = 0, known = !!now;
+    for (const st of states) {
+      if (!st || !Array.isArray(st.grid)) { known = false; continue; }
+      for (const row of st.grid) for (const cell of row || []) if (cell && cell.id) standing.add(cell.id);
+      ships += (st.ships || []).length;
+    }
+    const fresh = known && standing.size <= 1 && ships === 0;   // a station that has only its hub and no ship yet
+    const first = [], rest = [];
+    for (const id of (A.ids('modules') || [])) if (!id.includes('@')) (!known || standing.has(id) ? first : rest).push(A.url('modules', id, 512));   /*lv:preload*/ // level pictures load when a building needs them
+    const people = [];
+    for (const id of ['crew', 'officer', 'dockworker', 'passenger_a', 'passenger_b', 'security', 'trader_alien']) { const sh = A.sheet(id); if (sh) people.push(sh.url); }
+    (fresh ? rest : first).push(...people);
+    rest.push(A.url('props', 'gangway', 256));
+    A.preload(first).then(() => emit('loading', A.loading));
+    A.later(rest);
   }
 
   function subscribeSim() {

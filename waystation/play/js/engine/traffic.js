@@ -515,6 +515,7 @@ const EngineTraffic = (() => {
     const room = Math.max(0, PEOPLE_CAP - S.figures);
     roles.slice(0, room).forEach((role, i) => {
       const info = ST.assets.sheet(role); if (!info) return;
+      if (!ST.assets.texture(info.url)) ST.assets.load(info.url);   // normally in long before the first ship; the figure stays hidden until its sheet is
       const side = (i % 2 ? 1 : -1) * (3 + (i >> 1) * 3);
       const fig = { role, info, fx: acquireFigure(), state: 'in', t: 0, delay: 0.45 * i, speed: WALK_SPEED * (0.9 + 0.2 * ((hash(ship.id + i * 31) % 100) / 100)),
         x: from.x, y: from.y, from: { x: from.x, y: from.y },

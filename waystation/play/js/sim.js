@@ -21,6 +21,8 @@ const fmt = n => Math.round(n).toLocaleString('en-US');
 
 const NO_BIAS = { goods: {}, events: {}, companies: {}, residents: 1, rent: 1, refinery: 1, fuel: 1, gate: 1, traffic: 1 };
 
+const totalsCache = new WeakMap();   // per station: the last totalsOf answer and what it was worked out from
+
 const Sim = {
   state: null,
   floaters: [],          // transient: {x,y,text,color,ttl}
@@ -29,7 +31,12 @@ const Sim = {
   _muted: false,         // catchUp() runs hundreds of game days: only 'dock' (Meta's XP and discoveries) passes while muted
   on(evt, fn) { (this.listeners[evt] ||= []).push(fn); },
   off(evt, fn) { const l = this.listeners[evt]; if (l) { const i = l.indexOf(fn); if (i >= 0) l.splice(i, 1); } },
-  emit(evt, data) { if (this._muted && evt !== 'dock') return; (this.listeners[evt] || []).forEach(fn => fn(data)); },
+  // rev: one number for "the modules may have changed". Every write to the grid or to a cell's record calls touch(); every
+  // event, every simulation step and every frame (main.js) moves it too. totalsOf keeps its answer while rev and its other
+  // inputs stand still, instead of adding up every module again for each caller in a frame.
+  rev: 0,
+  touch() { this.rev++; },
+  emit(evt, data) { this.rev++; if (this._muted && evt !== 'dock') return; (this.listeners[evt] || []).forEach(fn => fn(data)); },
 
   // Meta is loaded after sim.js (0.1); every call into it is guarded so the sim also runs alone.
   meta() { return (typeof Meta !== 'undefined' && Meta && Meta.profile) ? Meta : null; },
@@ -142,6 +149,7 @@ const Sim = {
       if (s.grid[r][c]) { s.cells[k] ||= { lvl: 1, bank: 0, readyAt: null, builtAt: now, at: now }; s.cells[k].at ??= now; s.cells[k].lvl ??= 1; s.cells[k].bank ??= 0; }
       else if (s.cells[k]) delete s.cells[k];
     }
+    this.touch();
     if (!s.hub) { for (let r = 0; r < s.grid.length; r++) for (let c = 0; c < s.grid[r].length; c++) if (s.grid[r][c] && s.grid[r][c].id === 'hub') s.hub = { r, c }; }
     // A1.2: stations saved before plots get the smallest ring that holds every module; stale bounds are recomputed from the ring
     if (!s.plot || typeof s.plot.ring !== 'number') s.plot = this.plotAt(s, this.ringContaining(s));
@@ -217,7 +225,7 @@ const Sim = {
     const def = MODULES[id];
     const price = this.costOf(id);
     this.state.credits -= price;
-    this.state.grid[r][c] = { id, built: this.state.day };
+    this.state.grid[r][c] = { id, built: this.state.day }; this.touch();
     this.floater(c + 0.5, r + 0.5, `-${fmt(price)}`, '#ff9d5a');
     const M = this.meta();
     const started = M ? M.onPlace(r, c, id) : null;
@@ -258,6 +266,7 @@ const Sim = {
     this.state.credits += refund;
     this.state.grid[r][c] = null;
     if (this.state.cells) delete this.state.cells[`${r},${c}`];
+    this.touch();
     this.floater(c + 0.5, r + 0.5, `+${fmt(refund)}`);
     this.log(`Scrapped ${def.name} for ${fmt(refund)} credits.`, 'warn');
     this.recomputeLevel();
@@ -269,8 +278,23 @@ const Sim = {
   // ---------------------------------------------------------- derived totals
   // 6: cells under construction count for power draw only; upgrade multipliers and the sector bias apply.
   totals() { return this.totalsOf(this.state); },
+  // The simulation step and the world's frame both ask, and so do the panels: the sums over every module are worked out
+  // once and kept while nothing they read has moved (rev: the grid and the cells' records; the flare; the sector's bias).
+  // Stock and visitors change between those calls, so they are read every time, and an answer already handed out is
+  // never altered: new figures go on a copy.
   totalsOf(s) {
-    const B = this.bias(s);
+    const B = this.bias(s), flare = s.day < s.fx.flareUntil, hit = totalsCache.get(s);
+    if (hit && hit.rev === this.rev && hit.grid === s.grid && hit.cells === s.cells && hit.flare === flare && hit.B === B) {
+      const stockTotal = GOOD_IDS.reduce((a, g) => a + s.stock[g], 0);
+      const visitors = s.ships.filter(sh => sh.state === 'docked').reduce((a, sh) => a + sh.crew, 0);
+      if (hit.T.stockTotal !== stockTotal || hit.T.visitors !== visitors) hit.T = Object.assign({}, hit.T, { stockTotal, visitors });
+      return hit.T;
+    }
+    const T = this._totalsOf(s, B);
+    totalsCache.set(s, { T, rev: this.rev, grid: s.grid, cells: s.cells, flare, B });
+    return T;
+  },
+  _totalsOf(s, B) {
     const T = { produced: 0, used: 0, docks: 0, storage: 0, beds: 0, food: 0, homes: 0, fun: 0,
       counts: {}, modules: 0, building: 0, security: 0, tariff: 0, margin: 0, traffic: 0, business: 0,
       repairIncome: 0, fuelIncome: 0, repBonus: 0, galactic: false, hasBank: false, hasClinic: false,
@@ -707,6 +731,7 @@ const Sim = {
   // advance the world by dtDays of game time (shared by the frame tick and the offline catch-up)
   advance(dtDays) {
     const s = this.state; if (!s || s.pending || !(dtDays > 0)) return;
+    this.touch();
     const T = this.totals();
     this.tickShips(dtDays, T);
     s.t += dtDays;
