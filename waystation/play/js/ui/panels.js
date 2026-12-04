@@ -1150,14 +1150,24 @@ const Panels = {
       let h = shelf('Specials', o.list && o.list.length ? esc(`${o.list.length} for you now`) : null, { first: true, hue: 'var(--am)' });
       if (!o.list) return h + `<p class="fine shop-quiet">${icon('clock', 12)}<span>Looking for specials…</span></p>`;
       if (!o.list.length) return h + `<p class="fine shop-quiet">${icon('info', 12)}<span>No specials right now. New ones follow your station's level and sector.</span></p>`;
-      return h + `<div class="offer-list">${o.list.map(offerCard).join('')}</div>`;
+      const top = OfferValue.best(o.list);   // the one that gives the most for a dollar, by its own amounts and price
+      return h + `<div class="offer-list">${o.list.map((x, i) => offerCard(x, i === top)).join('')}</div>` + valueNote();
     };
-    const offerCard = o => `<div class="offer"><i class="spine"></i>` +
-      `<span class="offer-ic">${Art.img('icons', o.content.hours > 0 ? 'credits' : 'antimatter', 36, { alt: '', fallback: icon(o.content.hours > 0 ? 'credits' : 'am', 20) })}</span>` +
-      `<div class="offer-main">${o.badge ? `<span class="offer-badge">${esc(o.badge)}</span>` : ''}<span class="offer-name">${esc(o.title)}</span>` +
-      `<span class="offer-what">${esc(Fmt.cap(shopContentLine(o.content)))}</span>${o.blurb ? `<span class="offer-blurb">${esc(o.blurb)}</span>` : ''}` +
-      (o.endsAt ? `<span class="offer-ends">${icon('clock', 12)}<span>Ends in ${countdown(o.endsAt)}</span></span>` : '') + `</div>` +
-      `<button type="button" class="btn am offer-buy" data-offer="${esc(o.id)}" aria-label="${esc(o.title)} for ${esc(o.priceLabel)}">${esc(o.priceLabel)}</button></div>`;
+    // OFFERS.md: every card shows its own picture (a pile as large as the amount, a pack's own pictures), says plainly
+    // what it brings, and how far a dollar goes in it against the smallest regular bundle. "Best value" is worked out
+    // here from the amounts and the price; a badge from the store that claims it for another offer is not shown.
+    const valueChip = (r, best) => { const l = OfferValue.label(r); return (best ? `<span class="val-chip best">Best value</span>` : '') + (l ? `<span class="val-chip" title="${esc(Fmt.cap(OfferValue.sentence(r)))}">${esc(l)} value</span>` : ''); };
+    const valueNote = () => { const b = OfferValue.base(), g = b.goldSku; return g ? `<p class="fine val-note">${icon('info', 12)}<span>"Value" is what a dollar buys, against the smallest bundle: ${Fmt.n(OfferValue.goldOf(g))} Antimatter for ${esc(g.priceLabel)}${b.hoursSku ? `, or ${Fmt.n(OfferValue.hoursOf(b.hoursSku))} hours of income for ${esc(b.hoursSku.priceLabel)}` : ''}.</span></p>` : ''; };
+    const offerCard = (o, best) => {
+      const r = OfferValue.ratio(o.content, o.priceCents), n = (o.content.items || []).length, each = n > 1 ? `${Fmt.n(n)} looks, $${(o.priceCents / 100 / n).toFixed(2)} each` : '';
+      const badge = o.badge && !(/best value/i.test(o.badge)) ? `<span class="offer-badge">${esc(o.badge)}</span>` : '';
+      return `<div class="offer${best ? ' best' : ''}${n > 1 ? ' wide' : ''}"><i class="spine"></i>${OfferArt.html(o.content, { fallback: icon('am', 20) })}` +
+        `<div class="offer-main">${badge}<span class="offer-name">${esc(o.title)}</span>` +
+        `<span class="offer-what">${esc(Fmt.cap(shopContentLine(o.content)))}</span>${o.blurb ? `<span class="offer-blurb">${esc(o.blurb)}</span>` : ''}` +
+        `<span class="offer-val">${valueChip(r, best)}${each ? `<span class="val-chip">${esc(each)}</span>` : ''}</span>` +
+        (o.endsAt ? `<span class="offer-ends">${icon('clock', 12)}<span>Ends in ${countdown(o.endsAt)}</span></span>` : '') + `</div>` +
+        `<button type="button" class="btn am offer-buy" data-offer="${esc(o.id)}" aria-label="${esc(o.title)} for ${esc(o.priceLabel)}">${esc(o.priceLabel)}</button></div>`;
+    };
     const treasury = () => {
       const acct = ctx.account;
       if (!acct || !acct.available()) return '';
@@ -1188,7 +1198,7 @@ const Panels = {
       let h = mode !== 'stripe' ? `<div class="ribbon"><i class="sq"></i>Test mode. Purchases are free and local until Stripe is connected.</div>` : '';
       h += specials() + treasury();
       h += `<div class="store-hero"><i class="spine"></i><div class="store-hero-head"><span class="store-hero-ic">${Art.img('icons', 'antimatter', 48, { alt: 'Antimatter', fallback: icon('am', 28) })}</span><div><div class="store-hero-title">Antimatter</div><p class="body">Skip waits, bring crews home early and open sectors on your own schedule. Earned by play, or bought here.</p></div></div>` +
-        `<div class="am-tiles">${am.map(i => tile(i)).join('')}</div></div>`;
+        `<div class="am-tiles">${(top => am.map((i, n) => tile(i, n === top)).join(''))(OfferValue.best(am.map(i => ({ content: { gold: amOf(i) }, priceCents: i.priceCents }))))}</div></div>`;
       const relief = (typeof TIMERS !== 'undefined' && TIMERS.RELIEF_CONVOY) || { am: 10, minutes: 30 };
       const reliefRow = `<div class="sku" style="--hue:var(--am)"><i class="spine"></i><span class="sku-ic">${Art.img('icons', 'credits', 36, { alt: '', fallback: icon('credits', 20) })}</span><div class="sku-main"><span class="sku-name">Relief convoy</span><span class="sku-desc">${relief.minutes} minutes of your whole station's rate, delivered now, paid with Antimatter you already hold.</span></div><button type="button" class="btn am" data-act="relief">${icon('am', 14)}<span>${relief.am} AM</span></button></div>`;
       h += shelf('Boosts', 'credits now', { hue: 'var(--amber)' }); h += `<div class="sku-list">${boosts.map(i => row(i, 'amber')).join('')}${reliefRow}</div>`;
@@ -1201,15 +1211,17 @@ const Panels = {
     // Store.catalog() entries: { sku, kind, title, desc, amount, grant, priceCents, priceLabel, badge, owned }
     const rawOf = sku => (typeof STORE_CATALOG !== 'undefined' && Array.isArray(STORE_CATALOG)) ? STORE_CATALOG.find(x => x.sku === sku) || {} : {};
     const amOf = i => (i.grant && i.grant.am) || (i.kind === 'am' ? i.amount : 0) || 0;
-    const tile = i => {
-      const raw = rawOf(i.sku), bonus = raw.bonusPct || 0;
-      return `<button type="button" class="am-tile${i.badge ? ' lifted' : ''}${i.owned ? ' owned' : ''}" data-sku="${esc(i.sku)}"${i.owned ? ' disabled' : ''} aria-label="${esc(i.title)} for ${esc(i.priceLabel)}"><i class="spine"></i>${i.badge ? `<span class="am-badge">${esc(i.badge)}</span>` : ''}` +
-        `<span class="am-ic">${Art.img('icons', 'antimatter', 36, { alt: '', fallback: icon('am', 22) })}</span><span class="am-amount num">${Fmt.n(amOf(i))}</span><span class="am-lbl">AM${bonus ? ` <span class="c-good">+${bonus}%</span>` : ''}</span><span class="am-price num">${esc(i.priceLabel || '')}</span></button>`;
+    // OFFERS.md: a tile's pile is as large as its amount; the figure under it is what one dollar buys, and how much more
+    // that is than in the smallest tile (worked out from the amounts and prices, not read from a written percentage)
+    const tile = (i, best) => {
+      const am = amOf(i), r = OfferValue.ratio({ gold: am }, i.priceCents), more = OfferValue.label(r), per = Math.round(OfferValue.perDollar(am, i.priceCents));
+      return `<button type="button" class="am-tile${best ? ' lifted' : ''}${i.owned ? ' owned' : ''}" data-sku="${esc(i.sku)}"${i.owned ? ' disabled' : ''} aria-label="${Fmt.n(am)} Antimatter for ${esc(i.priceLabel)}${more ? `, ${esc(OfferValue.sentence(r))}` : ''}"><i class="spine"></i>${best ? `<span class="am-badge">Best value</span>` : ''}` +
+        `${OfferArt.html({ gold: am }, { cls: 'am-pic' })}<span class="am-amount num">${Fmt.n(am)}</span><span class="am-lbl">${per ? `${Fmt.n(per)} per $1` : 'AM'}${more ? ` <span class="c-good">${esc(more)}</span>` : ''}</span><span class="am-price num">${esc(i.priceLabel || '')}</span></button>`;
     };
     // A5: cosmetics are live (the engine renders liveries); an owned cosmetic row links to the Livery shelf in Settings
-    const row = (i, hue) => `<div class="sku${i.owned ? ' owned' : ''}" style="--hue:var(--${hue})"><i class="spine"></i><span class="sku-ic">${i.kind === 'pass' || i.kind === 'cosmetic' ? icon(i.kind === 'pass' ? 'map' : 'ship', 20) : Art.img('icons', 'credits', 36, { alt: '', fallback: icon('credits', 20) })}</span>` +
-      `<div class="sku-main"><span class="sku-name">${esc(i.title || i.sku)}</span><span class="sku-desc">${esc(i.desc || '')}</span></div>` +
-      (i.owned ? `<span class="chip good" data-shape="up">Owned</span>${i.kind === 'cosmetic' && !i.kept ? `<button type="button" class="btn ghost" data-act="liveries" title="Choose a livery in Settings">${icon('settings', 14)}<span>Choose</span></button>` : ''}` : `<button type="button" class="btn${hue === 'am' ? ' am' : ' primary'}" data-sku="${esc(i.sku)}">${esc(i.priceLabel || 'Buy')}</button>`) + `</div>`;
+    const row = (i, hue) => { const hrs = i.kind === 'credits' ? OfferValue.hoursOf(i) : 0, r = hrs ? OfferValue.ratio({ hours: hrs }, i.priceCents) : null, more = OfferValue.label(r); return `<div class="sku${i.owned ? ' owned' : ''}${hrs ? ' has-pic' : ''}" style="--hue:var(--${hue})"><i class="spine"></i>${hrs ? OfferArt.html({ hours: hrs }, { cls: 'sku-pic' }) : `<span class="sku-ic">${i.kind === 'pass' || i.kind === 'cosmetic' ? icon(i.kind === 'pass' ? 'map' : 'ship', 20) : Art.img('icons', 'credits', 36, { alt: '', fallback: icon('credits', 20) })}</span>`}` +
+      `<div class="sku-main"><span class="sku-name">${esc(i.title || i.sku)}</span><span class="sku-desc">${esc(i.desc || '')}</span>${hrs ? `<span class="offer-val"><span class="val-chip">about ${Fmt.n(aboutN(shopMoney(hrs)))} credits here now</span>${more ? `<span class="val-chip" title="${esc(Fmt.cap(OfferValue.sentence(r)))}">${esc(more)} value</span>` : ''}</span>` : ''}</div>` +
+      (i.owned ? `<span class="chip good" data-shape="up">Owned</span>${i.kind === 'cosmetic' && !i.kept ? `<button type="button" class="btn ghost" data-act="liveries" title="Choose a livery in Settings">${icon('settings', 14)}<span>Choose</span></button>` : ''}` : `<button type="button" class="btn${hue === 'am' ? ' am' : ' primary'}" data-sku="${esc(i.sku)}">${esc(i.priceLabel || 'Buy')}</button>`) + `</div>`; };
     F.body.addEventListener('input', e => { const i = e.target.closest('[data-tre]'); if (i) want[i.dataset.tre] = i.value === '' ? 0 : Number(i.value); });
     F.body.addEventListener('click', e => {
       const b = e.target.closest('[data-sku]'); if (b && !b.disabled) { ctx.ui.purchase(b.dataset.sku, b); return; }
@@ -1310,6 +1322,7 @@ const Panels = {
       h += sw('perfTag', !!st.perfTag, 'Show performance readout', 'fps and tier in the context bar');
       h += shelf('Notifications', null, { hue: 'var(--ice)' });
       h += notifyRows();
+      /*op*/ if (typeof OfferPop !== 'undefined' && OfferPop.available()) h += sw('offerPop', !OfferPop.isOff(), 'Store offers', 'A small notice about one Store offer at a level-up, at most once a day');
       h += shelf('Save data', null, { hue: 'var(--amber)' });
       h += `<div class="actions"><button type="button" class="btn" data-act="export">${icon('export', 14)}<span>Export save</span></button><button type="button" class="btn" data-act="import">${icon('import', 14)}<span>Import save</span></button><button type="button" class="btn" data-act="restore">${icon('reroll', 14)}<span>Restore purchases</span></button></div>`;
       h += `<textarea id="save-io" class="input io" rows="3" placeholder="Export writes your profile here. Paste a profile and press Import to load it." aria-label="Save data" spellcheck="false"></textarea>`;
@@ -1338,6 +1351,7 @@ const Panels = {
       const sw = e.target.closest('[data-switch]');
       if (sw) {
         const id = sw.dataset.switch, on = !sw.classList.contains('on');
+        if (id === 'offerPop') { if (typeof OfferPop !== 'undefined') OfferPop.setOff(!on); ctx.sound.click(); sig.st = ''; render(); return; }
         if (id === 'notify' || id === 'notifyDaily') {
           const N = notifyApi(); if (!N || sw.disabled) return;
           if (id === 'notify') { const p = on ? N.enable() : N.disable(); if (p && typeof p.then === 'function') p.then(() => { sig.st = ''; render(); }); }   // enable() must run inside the click: the permission prompt needs the gesture

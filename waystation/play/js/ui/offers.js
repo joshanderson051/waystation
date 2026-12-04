@@ -1,0 +1,260 @@
+// ============================================================
+// PORT SOLACE — what an offer looks like, what it is worth, and when one is pointed out (OFFERS.md)
+// Classic script after ui/hud.js; exposes OfferArt, OfferValue and OfferPop. The same file serves Port Solace and every
+// Build the Ages world: wording is Port Solace's, each world's build rewrites it (its lexicon).
+//
+//   OfferArt   a picture per offer made from this world's own art, on the player's device: a pile of the premium
+//              currency or of coins whose size follows the amount (more in the offer, more in the picture), both piles
+//              for an offer with both, and for theme packs the packs' own card pictures side by side. Nothing is
+//              downloaded that the game does not already have, so there is no picture set that could be half there.
+//   OfferValue what one dollar buys in an offer against the smallest regular bundle, worked out from the amounts and
+//              the price on the card and nothing else. A keepsake (a theme pack, a livery) has no such figure.
+//   OfferPop   one small notice, at a level-up or a new age, that names one offer and opens the Store on it. It never
+//              sells by itself, never blocks the game, and keeps the rules in OfferPop.RULES.
+// ============================================================
+'use strict';
+
+const OfferValue = (() => {
+  const cat = () => { try { return typeof Store !== 'undefined' && Store && typeof Store.catalog === 'function' ? Store.catalog() : []; } catch (e) { return []; } };
+  const goldOf = i => (i && i.grant && i.grant.am) || (i && i.kind === 'am' ? i.amount : 0) || 0;
+  const hoursOf = i => (i && i.grant && i.grant.credits && i.grant.credits.hours) || 0;
+  // the smallest regular bundle of each kind: what one dollar buys there is the yardstick
+  function base() {
+    const c = cat(), cheapest = list => list.filter(i => i.priceCents > 0).sort((a, b) => a.priceCents - b.priceCents)[0] || null;
+    const g = cheapest(c.filter(i => i.kind === 'am' && goldOf(i) > 0)), h = cheapest(c.filter(i => i.kind === 'credits' && hoursOf(i) > 0));
+    return { gold: g ? goldOf(g) / (g.priceCents / 100) : 0, hours: h ? hoursOf(h) / (h.priceCents / 100) : 0, goldSku: g, hoursSku: h };
+  }
+  // how many times the smallest bundle's amount per dollar (1 = the same); null where nothing can be compared
+  function ratio(content, priceCents) {
+    const b = base(), c = content || {}, dollars = (Number(priceCents) || 0) / 100;
+    if (!(dollars > 0)) return null;
+    let worth = 0;
+    if (c.gold > 0) { if (!b.gold) return null; worth += c.gold / b.gold; }
+    if (c.hours > 0) { if (!b.hours) return null; worth += c.hours / b.hours; }
+    if (!worth || (Array.isArray(c.items) && c.items.length)) return null;
+    return worth / dollars;
+  }
+  // "+43%" up to double, "2.5×" from there; '' for the yardstick itself
+  function label(r) {
+    if (r == null || r < 1.045) return '';
+    return r < 1.995 ? `+${Math.round((r - 1) * 100)}%` : `${(Math.round(r * 10) / 10).toFixed(1).replace(/\.0$/, '')}×`;
+  }
+  // the sentence a screen reader hears and the card's small print says
+  function sentence(r) {
+    const l = label(r); if (!l) return '';
+    return r < 1.995 ? `${l.slice(1)} more for each dollar than the smallest bundle` : `${l.slice(0, -1)} times as much for each dollar as the smallest bundle`;
+  }
+  const perDollar = (amount, priceCents) => (priceCents > 0 ? amount / (priceCents / 100) : 0);
+  // of a list of {content, priceCents}, the index that gives the most for a dollar (-1: nothing comparable, or a tie of one)
+  function best(list) {
+    let at = -1, top = 1.045, n = 0;
+    list.forEach((o, i) => { const r = ratio(o.content, o.priceCents); if (r != null) { n++; if (r > top) { top = r; at = i; } } });
+    return n > 1 ? at : -1;
+  }
+  return { base, ratio, label, sentence, perDollar, best, goldOf, hoursOf };
+})();
+
+const OfferArt = (() => {
+  const W = 360, H = 270, ICON = { gold: 'antimatter', coins: 'credits' };
+  const urls = {}, icons = {}, asked = {}, listeners = [];
+  let tell = 0;
+  // how many pieces a pile holds: it grows with the amount, steeply at first, so 50 and 140 already look different
+  const count = (kind, amount) => Math.max(1, Math.min(16, Math.round(kind === 'gold' ? Math.sqrt(Math.max(0, amount)) / 2.4 : Math.sqrt(Math.max(0, amount)) * 2.2)));
+  // a heap seen from the front: the widest row at the bottom (first), each row above one shorter
+  function rows(n) { let b = 1; while (b * (b + 1) / 2 < n) b++; const out = []; for (let k = b, left = n; k > 0 && left > 0; k--) { const c = Math.min(k, left); out.push(c); left -= c; } return out; }
+  function draw(kind, n) {
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const g = c.getContext('2d'), img = icons[kind], box = img._box, r = rows(n), b = r[0], DX = 0.56, DY = kind === 'gold' ? 0.36 : 0.30;
+    const s = Math.min(150 - 4 * n, (W - 24) / (1 + DX * (b - 1)), (H - 30) / (1 + DY * (r.length - 1)));
+    const pileW = s * (1 + DX * (b - 1)), pileH = s * (1 + DY * (r.length - 1)), baseY = H - 12 - (H - 30 - pileH) * 0.3;
+    if (n >= 8) {   // the larger piles shine
+      const glow = g.createRadialGradient(W / 2, baseY - pileH * 0.55, 8, W / 2, baseY - pileH * 0.55, pileW * 0.62);
+      glow.addColorStop(0, kind === 'gold' ? 'rgba(206,150,255,.42)' : 'rgba(255,214,120,.38)'); glow.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = glow; g.fillRect(0, 0, W, H);
+    }
+    const shade = g.createRadialGradient(W / 2, baseY - s * 0.07, 2, W / 2, baseY - s * 0.07, pileW * 0.56);
+    shade.addColorStop(0, 'rgba(0,0,0,.55)'); shade.addColorStop(1, 'rgba(0,0,0,0)');
+    g.save(); g.translate(W / 2, baseY - s * 0.07); g.scale(1, 0.2); g.translate(-W / 2, -(baseY - s * 0.07)); g.fillStyle = shade; g.fillRect(0, baseY - s * 0.07 - pileW, W, pileW * 2); g.restore();
+    for (let i = r.length - 1; i >= 0; i--) {   // the rows behind first
+      const k = r[i], sz = s * (1 - 0.05 * i), rowW = sz * (1 + DX * (k - 1)), y = baseY - sz - i * s * DY;
+      try { g.filter = i ? `brightness(${(1 - 0.08 * i).toFixed(2)})` : 'none'; } catch (e) { /* no canvas filters: every row as bright */ }
+      for (let j = 0; j < k; j++) {
+        const nudge = (((i * 7 + j * 13 + n) % 5) - 2) * s * 0.012;
+        g.drawImage(img, box.x, box.y, box.w, box.h, (W - rowW) / 2 + j * sz * DX + nudge + (sz - sz * box.w / box.m) / 2, y + nudge * 0.6 + (sz - sz * box.h / box.m), sz * box.w / box.m, sz * box.h / box.m);
+      }
+    }
+    try { g.filter = 'none'; } catch (e) { /* as above */ }
+    if (n >= 8) {   // a few glints over the heap, always in the same places
+      const star = (x, y, q) => { g.save(); g.translate(x, y); g.fillStyle = 'rgba(255,250,225,.95)'; g.beginPath(); for (let a = 0; a < 8; a++) { const rad = a % 2 ? q * 0.22 : q, t = a * Math.PI / 4; g.lineTo(Math.cos(t) * rad, Math.sin(t) * rad); } g.closePath(); g.fill(); g.restore(); };
+      const top = baseY - pileH, pts = [[0.2, 0.3, 9], [0.78, 0.18, 7], [0.55, 0.02, 10], [0.9, 0.55, 6], [0.08, 0.66, 6]];
+      pts.slice(0, n >= 12 ? 5 : 3).forEach(([fx, fy, q]) => star((W - pileW) / 2 + fx * pileW, top + fy * pileH, q));
+    }
+    return c;
+  }
+  // the part of an icon that is drawn on (its file has clear space around it): {x, y, w, h, m: the longer side}
+  function inked(im) {
+    const w = im.naturalWidth, h = im.naturalHeight, whole = { x: 0, y: 0, w, h, m: Math.max(w, h) };
+    try {
+      const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d'); g.drawImage(im, 0, 0);
+      const d = g.getImageData(0, 0, w, h).data; let x0 = w, y0 = h, x1 = -1, y1 = -1;
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (d[(y * w + x) * 4 + 3] > 40) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+      if (x1 < x0) return whole;
+      return { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1, m: Math.max(x1 - x0 + 1, y1 - y0 + 1) };
+    } catch (e) { return whole; }
+  }
+  function loadIcon(kind) {
+    if (icons[kind]) return Promise.resolve(icons[kind]);
+    return new Promise((res, rej) => {
+      const url = typeof Art !== 'undefined' && Art.url ? Art.url('icons', ICON[kind], 128) : null; if (!url) return rej(new Error('no art'));
+      const im = new Image(); im.decoding = 'async'; im.onload = () => { im._box = inked(im); icons[kind] = im; res(im); }; im.onerror = () => rej(new Error('no picture')); im.src = url;
+    });
+  }
+  function make(kind, n) {
+    const key = `${kind}${n}`; if (asked[key]) return; asked[key] = true;
+    loadIcon(kind).then(() => new Promise(res => { const c = draw(kind, n); if (c.toBlob) c.toBlob(b => res(b ? URL.createObjectURL(b) : c.toDataURL()), 'image/webp', 0.92); else res(c.toDataURL()); }))
+      .then(url => { urls[key] = url; clearTimeout(tell); tell = setTimeout(() => listeners.forEach(fn => { try { fn(); } catch (e) { /* a listener's own trouble */ } }), 60); })
+      .catch(() => { /* no art pack: the single icon stays */ });
+  }
+  // the pile's picture, or null while it is being made (the caller shows the plain icon until onReady fires)
+  function pile(kind, amount) { const n = count(kind, amount), key = `${kind}${n}`; if (!urls[key]) make(kind, n); return urls[key] || null; }
+  const plain = (kind, px) => (typeof Art !== 'undefined' ? Art.img('icons', ICON[kind], px, { alt: '', fallback: icon(kind === 'gold' ? 'am' : 'credits', Math.round(px * 0.6)) }) : '');
+  const pileImg = (kind, amount, cls) => { const u = pile(kind, amount); return u ? `<img class="pile ${cls}" src="${u}" alt="" draggable="false">` : `<span class="pile ${cls} plain">${plain(kind, 44)}</span>`; };
+  const packOf = item => { const m = /^pack_(.+)$/.exec(String(item)); return m && typeof PACKS !== 'undefined' && Array.isArray(PACKS) ? PACKS.find(p => p.id === m[1]) || null : null; };
+  const packCard = p => (p.art && p.art.card && typeof PACK_ART_BASE !== 'undefined'
+    ? `<img class="pk" src="${esc(PACK_ART_BASE + p.art.card)}" alt="" loading="lazy" decoding="async" draggable="false">`
+    : `<span class="pk swatch" style="background:linear-gradient(${esc(p.roof || '#888')} 0 46%, ${esc(p.trim || '#ccc')} 46% 54%, #E9E2D2 54%)"></span>`);
+  // The picture for what an offer brings ({gold, hours, items}). Always markup; `data-pic` names what is shown, so a
+  // check can count how many different pictures a store has.
+  function html(content, o = {}) {
+    const c = content || {}, packs = (Array.isArray(c.items) ? c.items : []).map(packOf).filter(Boolean), cls = o.cls || 'offer-pic';
+    if (packs.length) {
+      const decor = packs.length === 1 && packs[0].art && typeof PACK_ART_BASE !== 'undefined' ? (packs[0].art.decor || []).slice(0, 3) : [];
+      return `<span class="${cls} packs n${Math.min(packs.length, 8)}" data-pic="packs:${esc(packs.map(p => p.id).join('+'))}">` +
+        `<span class="pk-row">${packs.map(packCard).join('')}</span>` +
+        decor.map((d, i) => `<img class="dk dk${i + 1}" src="${esc(PACK_ART_BASE + d.url)}" alt="" loading="lazy" decoding="async" draggable="false">`).join('') +
+        (c.gold > 0 ? `<span class="pk-extra">${plain('gold', 16)}<span class="num">+${Fmt.n(c.gold)}</span></span>` : '') + `</span>`;
+    }
+    const g = c.gold > 0, h = c.hours > 0;
+    if (g && h) return `<span class="${cls} both" data-pic="coins${count('coins', c.hours)}+gold${count('gold', c.gold)}">${pileImg('coins', c.hours, 'back')}${pileImg('gold', c.gold, 'front')}</span>`;
+    if (g || h) { const kind = g ? 'gold' : 'coins', amount = g ? c.gold : c.hours; return `<span class="${cls} one" data-pic="${kind}${count(kind, amount)}">${pileImg(kind, amount, 'solo')}</span>`; }
+    return `<span class="${cls} none" data-pic="none">${o.fallback || ''}</span>`;
+  }
+  return { html, pile, count, onReady(fn) { listeners.push(fn); } };
+})();
+
+const OfferPop = (() => {
+  // The rules, in one place (OFFERS.md says them in words). Times in ms.
+  const RULES = {
+    minLevel: 3,                 // never before the city's third level: the first two are for learning the game
+    minPlayMs: 5 * 60e3,         // nor in the first five minutes after the page opened
+    gapMs: 24 * 3600e3,          // at most one notice in any 24 hours
+    quietAfter: 2,               // closed or left unanswered this many times in a row ...
+    quietMs: 7 * 24 * 3600e3,    // ... and none for a week
+    delayMs: 7000,               // it waits for the level-up's own celebration to pass
+    showMs: 20000,               // then leaves by itself
+  };
+  const KEY = 'portsolace.offerpop', T0 = Date.now();
+  let el = null, timer = 0, current = null;
+  const read = () => { try { const v = JSON.parse(localStorage.getItem(KEY) || '{}'); return v && typeof v === 'object' ? v : {}; } catch (e) { return {}; } };
+  const write = v => { try { localStorage.setItem(KEY, JSON.stringify(v)); } catch (e) { /* no storage: it is kept for this visit only */ } mem = v; };
+  let mem = null;
+  const state = () => mem || (mem = Object.assign({ last: 0, closed: 0, quietUntil: 0, off: false, seen: [] }, read()));
+  const storeOpen = () => { try { return typeof Store !== 'undefined' && Store && Store.mode !== 'off' && typeof Store.offersOn === 'function' ? Store.offersOn() : false; } catch (e) { return false; } };
+  const level = () => { try { return Math.floor(Number(Sim.state.level) || 1); } catch (e) { return 1; } };
+  const busy = () => {
+    try {
+      if (typeof UI === 'undefined' || !UI.started) return 'not-started';
+      if (typeof Tutorial !== 'undefined' && Tutorial && Tutorial.active) return 'tour';
+      if (typeof Overlays !== 'undefined' && Overlays.anyOpen()) return 'something-open';
+      if (UI.panel) return 'panel-open';
+      if (document.body.getAttribute('data-screen') !== 'game' && document.body.getAttribute('data-screen')) return 'not-in-town';
+    } catch (e) { return 'unknown'; }
+    return null;
+  };
+  // why no notice may show now, or null when one may
+  function refuse(trigger) {
+    const s = state(), now = Date.now();
+    if (!storeOpen()) return 'no-store';                       // a store app (nothing is sold there) or no store behind this build
+    if (s.off) return 'switched-off';
+    if (trigger === 'levelup' && level() < RULES.minLevel) return 'too-early';
+    if (now - T0 < api._minPlayMs) return 'just-arrived';
+    if (s.last && now - s.last < RULES.gapMs) return 'one-a-day';
+    if (s.quietUntil && now < s.quietUntil) return 'quiet-week';
+    return busy();
+  }
+  const isPack = o => /^packs?_/.test(o.id) || (o.content.items || []).length > 0;
+  // the one offer to name: something this player has not been shown yet, else the one that gives the most for a dollar
+  function pick(list) {
+    const s = state(), plain = list.filter(o => !isPack(o)); if (!plain.length) return null;
+    const fresh = plain.filter(o => !s.seen.includes(o.id));
+    const pool = fresh.length ? fresh : plain, at = OfferValue.best(pool);
+    return { offer: pool[at >= 0 ? at : 0], isNew: fresh.length > 0 };
+  }
+  function close(how) {
+    clearTimeout(timer);
+    if (!el) return;
+    const s = state();
+    if (how === 'look') s.closed = 0;
+    else if (how === 'dismiss' || how === 'timeout') { s.closed = (s.closed || 0) + 1; if (s.closed >= RULES.quietAfter) { s.quietUntil = Date.now() + RULES.quietMs; s.closed = 0; } }
+    write(s);
+    const gone = el; el = null; current = null;
+    gone.classList.add('out'); setTimeout(() => gone.remove(), 260);
+  }
+  function show(offer, isNew, trigger) {
+    if (el) close('replace');
+    const s = state(); s.last = Date.now(); if (!s.seen.includes(offer.id)) s.seen = [...s.seen, offer.id].slice(-40); write(s);
+    current = offer;
+    const r = OfferValue.ratio(offer.content, offer.priceCents), val = OfferValue.label(r);
+    el = document.createElement('aside');
+    el.className = 'offer-pop glass'; el.setAttribute('role', 'complementary'); el.setAttribute('aria-label', 'An offer in the Store');
+    el.innerHTML = `<i class="spine"></i>${OfferArt.html(offer.content, { cls: 'offer-pic pop-pic' })}` +
+      `<div class="pop-main"><span class="pop-kicker">${trigger === 'age' ? 'A new age' : `Level ${level()}`} ${typeof MID !== 'undefined' ? MID : '·'} ${isNew ? 'new in the Store' : 'in the Store'}</span>` +
+      `<span class="pop-name">${esc(offer.title)}</span><span class="pop-what">${esc(Fmt.cap(shopContentLine(offer.content)))}</span>` +
+      `<span class="pop-price"><span class="num">${esc(offer.priceLabel)}</span>${val ? `<span class="val-chip" title="${esc(Fmt.cap(OfferValue.sentence(r)))}">${esc(val)} value</span>` : ''}</span></div>` +
+      `<div class="pop-acts"><button type="button" class="btn am pop-go" data-pop="look">See it</button><button type="button" class="pop-x" data-pop="dismiss" aria-label="Close this offer">${icon('close', 16)}</button></div>` +
+      `<button type="button" class="pop-off" data-pop="off">Do not show offers</button>`;
+    el.addEventListener('click', e => {
+      const b = e.target.closest('[data-pop]'); if (!b) return;
+      const what = b.dataset.pop, id = offer.id;
+      if (what === 'off') { setOff(true); close('off'); try { UI.toast('No more offer notices. Settings switches them back on.', 'info', { chip: 'Store' }); } catch (err) { /* no HUD */ } return; }
+      close(what);
+      if (what === 'look') { try { UI.openPanel('store'); api.point(id); } catch (err) { /* no HUD */ } }
+    });
+    (document.getElementById('hud') || document.body).appendChild(el);
+    timer = setTimeout(() => close('timeout'), RULES.showMs);
+    return el;
+  }
+  // The Store is open on a notice's offer: bring its card into view and light it for a moment.
+  function point(id, tries = 0) {
+    const card = [...document.querySelectorAll('#panel [data-offer]')].find(b => b.dataset.offer === id);
+    if (!card) { if (tries < 20) setTimeout(() => point(id, tries + 1), 150); return; }
+    const box = card.closest('.offer') || card;
+    try { box.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) { box.scrollIntoView(); }
+    box.classList.add('lit'); setTimeout(() => box.classList.remove('lit'), 2600);
+  }
+  // A natural moment has come (a level-up, a new age). Answers {shown, why, offer}.
+  async function consider(trigger) {
+    let why = refuse(trigger); if (why) return { shown: false, why };
+    let r; try { r = await Store.offers(); } catch (e) { r = null; }
+    if (!r || !r.ok) return { shown: false, why: 'store-silent' };
+    why = refuse(trigger); if (why) return { shown: false, why };   // something opened while the store answered
+    const p = pick(r.offers || []); if (!p || !p.offer) return { shown: false, why: 'nothing-to-show' };
+    show(p.offer, p.isNew, trigger);
+    return { shown: true, offer: p.offer.id, isNew: p.isNew };
+  }
+  const later = trigger => setTimeout(() => { consider(trigger); }, RULES.delayMs);
+  function setOff(v) { const s = state(); s.off = !!v; write(s); if (v && el) close('off'); }
+  const api = { RULES, _minPlayMs: RULES.minPlayMs, consider, close, point, setOff, isOff: () => !!state().off, available: storeOpen,
+    reset() { clearTimeout(timer); if (el) { el.remove(); el = null; } mem = null; try { localStorage.removeItem(KEY); } catch (e) { /* no storage */ } } };
+  try {
+    if (typeof Sim !== 'undefined' && Sim && typeof Sim.on === 'function') {
+      Sim.on('levelup', () => later('levelup'));
+      Sim.on('kit-era', () => later('age'));
+      Sim.on('change', () => { if (el && busy()) close('replace'); });   // a panel or a sheet opened over it: it steps aside and counts as nothing
+    }
+  } catch (e) { /* a preview page without the game */ }
+  return api;
+})();
+
+// the Store panel draws a plain icon until a pile's picture is made, then once more with the pictures
+OfferArt.onReady(() => { try { if (typeof UI !== 'undefined' && UI.panel === 'store' && UI._inst) UI._inst.update(); } catch (e) { /* no HUD */ } });
