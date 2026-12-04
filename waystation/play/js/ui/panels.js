@@ -1150,8 +1150,8 @@ const Panels = {
       let h = shelf('Specials', o.list && o.list.length ? esc(`${o.list.length} for you now`) : null, { first: true, hue: 'var(--am)' });
       if (!o.list) return h + `<p class="fine shop-quiet">${icon('clock', 12)}<span>Looking for specials…</span></p>`;
       if (!o.list.length) return h + `<p class="fine shop-quiet">${icon('info', 12)}<span>No specials right now. New ones follow your station's level and sector.</span></p>`;
-      const top = OfferValue.best(o.list);   // the one that gives the most for a dollar, by its own amounts and price
-      return h + `<div class="offer-list">${o.list.map((x, i) => offerCard(x, i === top)).join('')}</div>` + valueNote();
+      // the one that gives the most for a dollar, by its own amounts and price, if it beats every bundle too (bestOf)
+      return h + `<div class="offer-list">${o.list.map((x, i) => offerCard(x, i === winner.offer)).join('')}</div>` + valueNote();
     };
     // OFFERS.md: every card shows its own picture (a pile as large as the amount, a pack's own pictures), says plainly
     // what it brings, and how far a dollar goes in it against the smallest regular bundle. "Best value" is worked out
@@ -1189,23 +1189,34 @@ const Panels = {
       if (d.items.length) h += `<div class="tre-keep"><span class="tile-lbl">Keepsakes</span><span class="chips">${Overlays.rewardChips({ items: d.items.map(shopItemName) }, 'sm')}</span><span class="fine">Each one reaches every game on its own.</span></div>`;
       return h + `</div>`;
     };
+    // "Best value" is said once in the whole Store: of the specials and the Antimatter bundles together, the one that
+    // gives the most for a dollar
+    const winner = { offer: -1, tile: -1 };
+    const bestOf = am => {
+      const o = ctx.ui.shop().offers, list = (o.on && o.list) || [];
+      const all = [...list.map(x => ({ content: x.content, priceCents: x.priceCents })), ...am.map(i => ({ content: { gold: amOf(i) }, priceCents: i.priceCents }))];
+      const at = OfferValue.best(all);
+      winner.offer = at >= 0 && at < list.length ? at : -1; winner.tile = at >= list.length ? at - list.length : -1;
+    };
     const render = () => {
       const cat = ctx.store.catalog(), mode = ctx.store.mode();
-      F.setSub(`${Art.img('icons', 'antimatter', 14, { alt: '' })}${Fmt.n(ctx.meta.am())} AM on hand ${MID} ${mode === 'stripe' ? 'secure checkout' : 'sandbox'}`);
+      bestOf(cat.filter(i => i.kind === 'am'));
+      // each half keeps its words together: a narrow phone breaks the line at the dot, never inside "secure checkout"
+      F.setSub(`<span class="sub-part">${Art.img('icons', 'antimatter', 14, { alt: '' })}${Fmt.n(ctx.meta.am())} AM on hand</span> ${MID} <span class="sub-part">${mode === 'stripe' ? 'secure checkout' : 'sandbox'}</span>`);
       const am = cat.filter(i => i.kind === 'am'), boosts = cat.filter(i => i.kind === 'credits' || i.kind === 'boost'), passes = cat.filter(i => i.kind === 'pass'), cosm = cat.filter(i => i.kind === 'cosmetic');
       const kept = ((ctx.ui.shop().treasury.data || {}).items) || [];   // keepsakes this account owns, on their way to this world
       for (const i of [...passes, ...cosm]) if (!i.owned && kept.includes(i.sku)) { i.owned = true; i.kept = true; }
       let h = mode !== 'stripe' ? `<div class="ribbon"><i class="sq"></i>Test mode. Purchases are free and local until Stripe is connected.</div>` : '';
       h += specials() + treasury();
       h += `<div class="store-hero"><i class="spine"></i><div class="store-hero-head"><span class="store-hero-ic">${Art.img('icons', 'antimatter', 48, { alt: 'Antimatter', fallback: icon('am', 28) })}</span><div><div class="store-hero-title">Antimatter</div><p class="body">Skip waits, bring crews home early and open sectors on your own schedule. Earned by play, or bought here.</p></div></div>` +
-        `<div class="am-tiles">${(top => am.map((i, n) => tile(i, n === top)).join(''))(OfferValue.best(am.map(i => ({ content: { gold: amOf(i) }, priceCents: i.priceCents }))))}</div></div>`;
+        `<div class="am-tiles">${am.map((i, n) => tile(i, n === winner.tile)).join('')}</div></div>`;
       const relief = (typeof TIMERS !== 'undefined' && TIMERS.RELIEF_CONVOY) || { am: 10, minutes: 30 };
-      const reliefRow = `<div class="sku" style="--hue:var(--am)"><i class="spine"></i><span class="sku-ic">${Art.img('icons', 'credits', 36, { alt: '', fallback: icon('credits', 20) })}</span><div class="sku-main"><span class="sku-name">Relief convoy</span><span class="sku-desc">${relief.minutes} minutes of your whole station's rate, delivered now, paid with Antimatter you already hold.</span></div><button type="button" class="btn am" data-act="relief">${icon('am', 14)}<span>${relief.am} AM</span></button></div>`;
+      const reliefRow = `<div class="sku" style="--hue:var(--am)"><i class="spine"></i><span class="sku-ic">${Art.img('icons', 'credits', 36, { alt: '', fallback: icon('credits', 20) })}</span><div class="sku-main"><span class="sku-name">Relief Convoy</span><span class="sku-desc">${relief.minutes} minutes of your whole station's rate, delivered now, paid with Antimatter you already hold.</span></div><button type="button" class="btn am" data-act="relief">${icon('am', 14)}<span>${relief.am} AM</span></button></div>`;
       h += shelf('Boosts', 'credits now', { hue: 'var(--amber)' }); h += `<div class="sku-list">${boosts.map(i => row(i, 'amber')).join('')}${reliefRow}</div>`;
       if (passes.length || cosm.length) { h += shelf('Passes and cosmetics', 'liveries show on your station', { hue: 'var(--rose)' }); h += `<div class="sku-list">${[...passes, ...cosm].map(i => row(i, i.kind === 'pass' ? 'am' : 'rose')).join('')}</div>`; }
       h += shelf('Restore purchases', null, { hue: 'var(--ice)' });
       h += `<div class="restore"><input type="email" class="input" id="restore-email" placeholder="email used at checkout" aria-label="Email used at checkout" autocomplete="email"><button type="button" class="btn" data-act="restore">${icon('reroll', 14)}<span>Restore</span></button></div>`;
-      h += `<p class="legal micro">Prices in USD. Antimatter is a game currency with no cash value and cannot be refunded or transferred to another account. Sandbox grants are local to this browser.</p>`;
+      h += `<p class="legal micro">Prices in USD. Antimatter is a game currency with no cash value and cannot be refunded or transferred to another account.${mode !== 'stripe' ? ' Sandbox grants are local to this browser.' : ''}</p>`;
       paint(F.body, h, sig, 's');
     };
     // Store.catalog() entries: { sku, kind, title, desc, amount, grant, priceCents, priceLabel, badge, owned }
@@ -1238,7 +1249,7 @@ const Panels = {
       const rl = e.target.closest('[data-act="relief"]');
       if (rl) {
         const res = (typeof Meta !== 'undefined' && typeof Meta.reliefConvoy === 'function') ? Meta.reliefConvoy() : null;
-        if (res && res.ok) { ctx.ui.toast(`Relief convoy arrived: +${Fmt.n(res.credits)} credits`, 'good'); if (ctx.sound && ctx.sound.click) ctx.sound.click(); }
+        if (res && res.ok) { ctx.ui.toast(`Relief Convoy arrived: +${Fmt.n(res.credits)} credits`, 'good'); if (ctx.sound && ctx.sound.click) ctx.sound.click(); }
         else { ctx.ui.toast((res && res.why) || 'Not enough Antimatter', 'warn'); if (ctx.sound && ctx.sound.error) ctx.sound.error(); }
         sig.s = ''; render(); ctx.ui.refresh(); return;
       }

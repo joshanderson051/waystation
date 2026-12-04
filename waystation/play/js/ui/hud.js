@@ -470,6 +470,15 @@ const UI = {
   buildNotices() {
     const n = $('#notices'); if (!n) return;
     if (!$('#toasts')) n.insertAdjacentHTML('afterbegin', '<div id="toasts" aria-live="polite"></div>');
+    // On a phone a notice that arrives with a panel open sits just above the dock; the sheet then ends above it
+    // (--notice-h, read by the stylesheet) so the notice never lies on a Collect button, a card or an offer.
+    const t = $('#toasts');
+    if (t && typeof ResizeObserver !== 'undefined' && !this._noticeRO) {
+      const root = document.documentElement;
+      const fit = () => { const h = t.childElementCount ? Math.ceil(t.getBoundingClientRect().height) : 0; root.style.setProperty('--notice-h', h ? `${h + 8}px` : '0px'); document.body.toggleAttribute('data-notice', !!h); };
+      this._noticeRO = new ResizeObserver(fit); this._noticeRO.observe(t);
+      new MutationObserver(fit).observe(t, { childList: true });
+    }
     if (!$('#nextup')) n.insertAdjacentHTML('beforeend', '<div id="nextup" class="glass"><i class="spine"></i><div class="nu-head"><span class="nu-title">Next up</span></div><div class="nu-rows"></div></div>');
   },
 
