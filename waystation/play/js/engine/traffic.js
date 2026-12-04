@@ -62,6 +62,18 @@ const EngineTraffic = (() => {
     for (const d of TURN_DIRS) { const u = ST.assets.url('shipturn', `${artId}.${d.h}`, 512); if (!u) return null; urls[d.h] = u; }
     return { urls, scale: ARTPACK.shipturn[artId].scale || 1, frame: TURN_DIRS.find(d => d.h === 'sw') };
   }
+  // The two frames either side of a heading, and how far it lies from the first toward the second (0..1): a turning ship
+  // shows both, the farther one laid over the nearer at up to half strength (half at the midpoint, where the two swap),
+  // so it comes round smoothly instead of stepping 45 degrees at a time.
+  const TURN_RING = TURN_DIRS.slice().sort((p, q) => p.a - q.a);
+  function bracketTurn(a) {
+    const n = TURN_RING.length, w = ((a + Math.PI) % TAU + TAU) % TAU - Math.PI;
+    for (let i = 0; i < n; i++) {
+      const p = TURN_RING[i], q = TURN_RING[(i + 1) % n], span = ((q.a - p.a) % TAU + TAU) % TAU || TAU, d = ((w - p.a) % TAU + TAU) % TAU;
+      if (d <= span) return { p, q, k: d / span };
+    }
+    return { p: TURN_RING[0], q: TURN_RING[1], k: 0 };
+  }
   function nearestTurn(a) {
     let best = TURN_DIRS[0], bd = 9;
     for (const d of TURN_DIRS) { const dd = Math.abs(((a - d.a + Math.PI) % TAU + TAU) % TAU - Math.PI); if (dd < bd) { bd = dd; best = d; } }
@@ -180,6 +192,8 @@ const EngineTraffic = (() => {
     glow.addChild(rec.trail, rec.bloom, ...rec.nav);
     if (rec.running) glow.addChild(rec.running);
     root.addChild(rec.shadow, rec.artShadow, rec.hull, rec.art, rec.hoverRing);
+    // the other heading of a turn, laid over the nearer one while the ship comes round (tier 1 and up)
+    if (rec.turn) { rec.art2 = new PIXI.Sprite(); rec.art2.eventMode = 'none'; rec.art2.anchor.set(0.5); rec.art2.visible = false; root.addChildAt(rec.art2, root.getChildIndex(rec.art) + 1); }
     ST.layers.trafficGlow.addChild(glow);
     ST.layers.traffic.addChild(root);
     S.vectors.addChild(rec.vector);
@@ -258,13 +272,21 @@ const EngineTraffic = (() => {
         else { const d = ((want - rec.hAng + Math.PI) % TAU + TAU) % TAU - Math.PI; rec.hAng += Math.sign(d) * Math.min(Math.abs(d), TURN_RATE * dt); }
         const f = nearestTurn(rec.hAng);
         if (f !== rec.turn.frame) { const tx = ST.assets.texture(rec.turn.urls[f.h]); if (tx) { rec.turn.frame = f; if (useArt) { rec.art.texture = tx; rec.artShadow.texture = tx; } } }
+        rec.blend2 = 0;
+        if (rec.art2 && useArt && ST.tier > 0 && !reduced) {
+          const b = bracketTurn(rec.hAng), near = rec.turn.frame, other = near === b.p ? b.q : b.p, k = near === b.p ? b.k : 1 - b.k;
+          const tx2 = (near === b.p || near === b.q) && k > 0.04 ? ST.assets.texture(rec.turn.urls[other.h]) : null;
+          if (tx2) { rec.art2.texture = tx2; rec.blend2 = Math.min(1, k * 2); }
+        }
       }
+      if (rec.art2) rec.art2.visible = useArt && rec.blend2 > 0.04;
       // render sprite (sized by class width, mirrored by flip) and the baked hull (rotated) under it while fading
       if (useArt) {
         if (rec.turn) {
           // a frame carries the ship smaller than the first pack's render filled its square: turn.scale restores the size
           const sc = rec.w * rec.turn.scale / Math.max(1, rec.art.texture.width);
           rec.art.scale.set(sc); rec.artShadow.scale.set(sc);
+          if (rec.art2 && rec.art2.visible) { rec.art2.scale.set(rec.w * rec.turn.scale / Math.max(1, rec.art2.texture.width)); rec.art2.alpha = artK * rec.blend2 * 0.5; }
         } else {
           const sc = rec.w / Math.max(1, rec.art.texture.width);
           rec.art.scale.set(sc * rec.flip, sc);
@@ -653,5 +675,7 @@ const EngineTraffic = (() => {
     init, update, onDock, onDepart, onSpawn, shipAt, renderOf, isNamed,
     get hover() { return S.hover; }, set hover(v) { S.hover = v || null; },
     get people() { return S.figures; },
+    // the ships in eight headings as they are now: the frame shown, how far the next one is faded in (for checks)
+    turns: () => [...S.recs.values()].filter(r => r.turn).map(r => ({ h: r.turn.frame.h, ang: +(r.hAng || 0).toFixed(3), blend: +(r.blend2 || 0).toFixed(2), second: !!(r.art2 && r.art2.visible) })),
   };
 })();
