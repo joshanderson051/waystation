@@ -1433,12 +1433,20 @@ const UI = {
     const back = `<button type="button" class="linkish" data-portal="tab:login">Back to sign in</button>`;
     let form;
     if (tab === 'login') form = email + pw('Password') + `<div class="pfoot"><button type="button" class="linkish" data-portal="tab:forgot">Forgot your password?</button>${submit('cloud', 'Sign in')}</div>`;
-    else if (tab === 'signup') form = email + pw('Password', 'At least 10 characters. You will get a recovery phrase: it is the only way back in without the password.') + submit('cloud', 'Create account');
+    else if (tab === 'signup') form = email + pw('Password', 'At least 10 characters. You will get a recovery phrase: it is the only way back in without the password.') + submit('cloud', 'Create account') + this.portalLegal();
     else if (tab === 'forgot') form = `<p class="phint">Enter the email address of your account and we send a link to choose a new password. It is good for 30 minutes. The recovery phrase from sign-up is the other way back in.</p>` + email + `<div class="pfoot">${back}${submit('cloud', 'Send reset link')}</div>`;
     else if (tab === 'sent') form = `<p class="portal-note">${icon('cloud', 16)}<span>If that address has an account, a link is on its way. Open it within 30 minutes; check the spam folder if nothing arrives.</span></p><div class="pfoot">${back}</div>`;
     else if (tab === 'reset') form = `<p class="phint">Choose a new password for your account. Every other signed-in device is signed out, and you get a new recovery phrase.</p>` + pw('New password', 'At least 10 characters.') + `<div class="pfoot">${back}${submit('reroll', 'Set password')}</div>`;
     else form = email + `<label class="pfield"><span class="label">Recovery phrase</span><textarea id="pf-phrase" class="input io phrase-in" rows="2" autocomplete="off" spellcheck="false" placeholder="the ten words you were given at sign-up"></textarea></label>` + pw('New password', 'At least 10 characters. A new recovery phrase replaces the old one.') + submit('reroll', 'Recover');
     return `<div class="portal" data-tab="${tab}">${tabs}<div class="pform">${form}<div class="perr" id="pf-err" role="alert" hidden></div></div></div>`;
+  },
+  // Build the Ages: the terms under "Create account", in the words of the accounts page (buildtheages workers/account/src/handoff-page.js).
+  // They live on the hub and open in a new tab, so a half-filled form is not lost. HUB_URL is always set here (the hub's
+  // public address on portsolace.com), so the line shows wherever the sheet does.
+  portalLegal() {
+    if (!HUB_URL) return '';
+    const at = p => esc((HUB_URL.endsWith('/') ? HUB_URL : HUB_URL + '/') + p);
+    return `<p class="plegal">By creating an account you agree to the <a href="${at('terms')}" target="_blank" rel="noopener">Terms</a>. The <a href="${at('privacy')}" target="_blank" rel="noopener">Privacy page</a> says what we store.</p>`;
   },
   portalAction(act, btn) {
     if (act.startsWith('tab:')) {

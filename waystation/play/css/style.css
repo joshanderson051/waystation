@@ -1386,6 +1386,9 @@ body[data-motion="reduced"] .tour-dim, body[data-motion="reduced"] .tour-ring, b
 .pinput .input { padding-right: 44px; }
 .pinput .peek { position: absolute; right: 2px; top: 2px; width: 32px; height: 32px; min-height: 32px; }
 .phint { font: 400 12px/1.45 var(--font-body); color: var(--ink-2); }
+.plegal { margin: 0; font: 400 13px/1.5 var(--font-body); color: var(--ink-2); }   /* the terms under Create account: links stay inline, in the sentence */
+.plegal a { color: var(--ice); text-decoration: underline; text-underline-offset: 3px; }
+.plegal a:hover { color: var(--ice-hi); }
 .perr { padding: 8px 10px; border-radius: 3px; background: var(--bad-ghost); border: 1px solid rgba(255,79,94,.4); color: var(--bad); font: 400 13px/1.4 var(--font-body); }
 .input[aria-invalid="true"] { border-color: var(--bad); box-shadow: 0 0 10px rgba(255,79,94,.25); }
 .psubmit { align-self: flex-end; min-width: 160px; }
