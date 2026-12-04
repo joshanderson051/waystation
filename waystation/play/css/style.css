@@ -1138,7 +1138,7 @@ table.market { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .nu-ic .ic { width: 16px; height: 16px; vertical-align: 0; }
 .nu-lbl { flex: 1; min-width: 0; font: 400 13px/16px var(--font-body); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .nu-time { flex: none; font: 600 14px/1 var(--font-mono); color: var(--hue); font-variant-numeric: tabular-nums; }
-.nu-row.ready .nu-time { text-transform: uppercase; font-size: 12px; letter-spacing: .1em; padding: 3px 6px; border-radius: 3px; background: var(--good-ghost); color: var(--good); }
+.nu-row.ready .nu-time { text-transform: uppercase; font-size: 12px; letter-spacing: .1em; padding: 3px 6px; border-radius: 3px; background: var(--good); color: #06140D; }   /* a solid chip: the glass behind it can be as light as the world */
 
 /* --------------------------------------------------------------------------
    22. Context bar (2.4)
