@@ -67,13 +67,13 @@ const Interiors = {
     const low = typeof Engine !== 'undefined' && !!Engine && !!Engine.perf && Engine.perf.tier === 0;
     const small = phone || low || Math.min(window.innerWidth, window.innerHeight) < 600;
     const name = (typeof MODULES !== 'undefined' && MODULES[id] && MODULES[id].name) || b.name || id;
-    const W = D.width || 1536, H = decks.reduce((n, d) => n + (d.crop[1] - d.crop[0]), 0);
+    const W = D.width || 1536, H = decks[0].crop[1] - decks[0].crop[0];   // the stage: one deck high at every level (see frame below)
 
     const legend = decks.map(d => `<span class="iv-deck" data-tone="${esc(d.tone || 'silver')}">${esc(d.name)}</span>`).join('');
     const next = b.decks[shown] && level < 3 ? `<p class="iv-next">Level ${level + 1} adds: ${esc(this._what(b.decks[shown]))}</p>` : '';
     const hint = phone
-      ? '<span><b>Drag</b> to move</span><span><b>Pinch</b> to zoom</span><span><b>Tap</b> a person</span>'
-      : '<span><b>Drag</b> to move</span><span><b>Scroll</b> to zoom</span><span><b>Double-click</b> to jump in and back</span><span><b>Click a person</b> to greet them</span>';
+      ? (shown > 1 ? '<span><b>Drag</b> for every level</span>' : '<span><b>Drag</b> to move</span>') + '<span><b>Pinch</b> to zoom</span><span><b>Tap</b> a person</span>'
+      : (shown > 1 ? '<span><b>Drag</b> for every level</span><span><b>Scroll</b> to zoom</span><span><b>Double-click</b> for the whole module</span>' : '<span><b>Drag</b> to move</span><span><b>Scroll</b> to zoom</span><span><b>Double-click</b> to jump in and back</span>') + '<span><b>Click a person</b> to greet them</span>';
     const html = `<div class="iv" data-module="${esc(id)}" data-level="${level}">` +
       `<div class="sheet-kicker">Interior</div>` +
       `<h2 class="sheet-title iv-title"><span>${esc(name)}</span>${typeof lvlTicks === 'function' ? lvlTicks(level) : ''}</h2>` +
@@ -98,42 +98,32 @@ const Interiors = {
     const font = (getComputedStyle(document.documentElement).getPropertyValue('--font-cond') || '').trim() || '"Barlow Condensed", "Arial Narrow", sans-serif';
     const wait = box.querySelector('.iv-wait');
     // The view measures its canvas when it is made, and the sheet may still be arriving (it grows from 97% of its size):
-    // once the sheet is still the view measures again. It opens on the whole stack. Where the stage is far lower than
-    // the stack (a phone held sideways, a low window) the whole would be the size of a stamp: there it opens on the
-    // top deck's walk with the people on it, head to foot (band), and a pinch or a double-click still gives the whole.
+    // once the sheet is still the view measures again.
+    // The stage has one shape at every level: as wide as the sheet and as tall as one floor, so the sheet keeps its size
+    // from level to level. Level 1 fills it exactly. Two or three floors whole would stand small between dark bands, so
+    // the view opens at the stage's full width on the top floor (the newest), a drag shows the floors below it, and a
+    // double-click or a pinch gives the whole stack. Where the stage is far lower than a floor (a phone held sideways, a
+    // low window) it opens on the top floor's walk with the people on it, head to foot (band).
     const upper = decks[shown - 1], bandTop = Math.max(upper.crop[0], upper.far - upper.hFar * 1.08), band = { y: bandTop - upper.crop[0], h: upper.crop[1] - bandTop };   // down to the deck's lower edge, where its name plate is
     const frame = view => {
-      hug(); view.resize(); view.fit();
-      // (a stage taller than the band shows what is above it too: the rooms, up to the deck's top)
-      if (run.low) { const z = view.cam.z = view.cw / view.W; view.cam.x = 0; view.cam.y = view.decks[0].top + Math.max(0, Math.min(band.y, band.y + band.h - view.ch / z)); view.clampCam(); }
-    };
-    // The stage is as wide as the sheet and as tall as its stack, until the window is too low for that: then the sheet
-    // gives it less height and the stack would stand between two dark bands. hug() narrows the stage to the stack
-    // (and, beside the game on a desktop, the sheet with it), so the picture always fills its frame. A stage far too
-    // low for the whole stack (run.low: under 45% of its width would be picture) takes the shape of the band instead.
-    const stage = box.querySelector('.iv-stage');
-    const hug = () => {
-      if (!stage || !stage.isConnected) return;
-      stage.style.maxWidth = ''; if (!phone) box.style.width = '';
-      const w = stage.clientWidth, h = stage.clientHeight; run.low = false;
-      if (!w || !h) return;
-      run.low = h * W / H < 0.45 * w;
-      const span = run.low ? band.h : H, fitW = Math.floor(h * W / span);
-      if (fitW >= w - 2) return;
-      stage.style.maxWidth = fitW + 'px';
-      if (!phone) box.style.width = Math.max(640, fitW + (box.offsetWidth - w)) + 'px';
-      // a narrower sheet may wrap the lines under the stage and take a little more of its height: fit once more
-      const h2 = stage.clientHeight; if (h2 < h - 1) stage.style.maxWidth = Math.floor(h2 * W / span) + 'px';
+      view.resize(); view.fit();
+      const z = view.cw / view.W;
+      if (view.cam.z < z * 0.97) {   // the whole would not fill the stage's width
+        const top = view.decks[0];   // the top floor, at the top of the stack
+        view.cam.z = z; view.cam.x = 0;
+        view.cam.y = view.ch / z >= top.h * 0.85 ? 0 : top.top + Math.max(0, Math.min(band.y, band.y + band.h - view.ch / z));
+        view.clampCam();
+      }
+      run.framed = [view.cam.z, view.cam.x, view.cam.y];
     };
     // the window changed (a phone turned round): a view that showed its opening picture shows the new one, a view the
     // player had moved keeps its place
     run.hug = () => {
-      const v = run.view; if (!v || v.dead) { hug(); return; }
-      const opening = run.low || v.cam.z <= v.zMin * 1.001; hug();
-      if (opening || run.low) frame(v); else { v.resize(); v.clampCam(); }
+      const v = run.view, f = run.framed; if (!v || v.dead) return;
+      const opening = !f || (Math.abs(v.cam.z - f[0]) < 1e-6 && Math.abs(v.cam.x - f[1]) < 0.5 && Math.abs(v.cam.y - f[2]) < 0.5);
+      if (opening) frame(v); else { v.resize(); v.clampCam(); }
     };
     window.addEventListener('resize', run.hug); run.box = box;
-    hug();
     const still = Promise.all((typeof box.getAnimations === 'function' ? box.getAnimations() : []).map(a => a.finished.catch(() => { })));
     this._script(this.VIEW_SRC)
       .then(() => window.InteriorView.open(canvas, cfg, { level: shown, font, text: this.TEXT_PX, onFps: () => { if (!canvas.isConnected) this._end(run); } }))

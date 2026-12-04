@@ -70,6 +70,16 @@ for (const [id, b] of Object.entries(buildings)) {
     for (const k of ['far', 'near', 'hFar', 'hNear', 'signY']) if (!isNum(d[k])) bad(`${dk}: ${k} is not a number`);
     for (const k of ['crop', 'hatch']) if (!isPair(d[k])) bad(`${dk}: ${k} is not a pair of numbers`);
     if (typeof d.name !== 'string' || !d.name) bad(`${dk}: no name`);
+    // the player buys levels, so a deck is named by its level, as the worlds' floors are ("Level 2 · Banking hall"),
+    // matching the sheet's "Level 3 adds: ..." line
+    else d.name = d.name.replace(/^\s*deck\s*(\d+)/i, 'Level $1');
+    // a post (where somebody who works here stands; ui/interior-view.js readPost) is checked as Build the Ages' build checks it
+    for (const c of Array.isArray(d.cast) ? d.cast : []) {
+      const p = c && c.post; if (p === undefined) continue; const pk = `${dk} ${c.who} post`;
+      if (!p || typeof p !== 'object' || !isNum(p.x) || !isNum(p.z) || p.z < -1.5 || p.z > 1) bad(`${pk}: needs x and z (z from -1.5 to 1)`);
+      else if (!(['out', 'in', 'left', 'right'].includes(p.face) || isNum(p.face)) || !['serve', 'work', 'stand', 'sit', 'kneel'].includes(p.act)) bad(`${pk}: face ${p.face} / act ${p.act}`);
+      else if (p.hide !== undefined && !(isNum(p.hide) && p.hide < d.far + (d.near - d.far) * p.z - 20)) bad(`${pk}: hide ${p.hide} is not above the feet`);
+    }
     if (!Array.isArray(d.rooms) || !d.rooms.length || !d.rooms.every(r => Array.isArray(r) && isNum(r[0]) && typeof r[1] === 'string')) bad(`${dk}: rooms must be [x, name] pairs`);
     if (!Array.isArray(d.cast) || !d.cast.length) bad(`${dk}: nobody is cast on it`);
     for (const c of Array.isArray(d.cast) ? d.cast : []) if (!c || !crew[c.who]) bad(`${dk}: cast names ${c && c.who}, who is not in crew`);

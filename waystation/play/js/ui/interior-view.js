@@ -131,20 +131,71 @@
   // takes this long.
   const SMALL = 0.93, TURN = 0.24, FRONT = 0.2, ROUND = 0.3;   // FRONT: side to front, or front to side, with a picture from the front; ROUND: the same with the three-quarter picture between them
 
+  // A post: where somebody who works on a floor stands to do it, from the set's data (a cast member's "post"):
+  //   { x, z, face, act, hide, roam }
+  //   x     across the floor, in the floor picture's pixels
+  //   z     how deep: 0 the walk's back edge (far), 1 its front edge (near); below 0 is inside a room, behind the walk
+  //   face  'out' (to the viewer: behind a counter), 'in' (back to the viewer: at a bench against the wall), 'left',
+  //         'right', or a turn in degrees (0 to the viewer, 90 to the right, 180 away)
+  //   act   'serve' (a counter), 'work' (a bench, a stove, an anvil), 'stand' (a guard, a priest at an altar),
+  //         'sit' or 'kneel' (only behind something that hides the legs: the body is drawn lower)
+  //   hide  the row of the floor picture where the counter or bench in front of the post has its top: nothing of the
+  //         person is drawn below it, so they stand behind it. Somebody behind a counter never walks off.
+  //   roam  the chance, after each spell of work, of a short errand along the walk and back (default 0.08; 0 behind a counter)
+  // At the post the person keeps to small motions of the work in hand; anyone without a post wanders as before.
+  const FACE = { out: 0, in: 180, left: -90, right: 90 }, SINK = { sit: 0.3, kneel: 0.32 };
+  const GEST = { serve: ['work', 'work', 'talk', 'face', null], work: ['work', 'work', 'work', null], stand: [null, null, 'look', 'face'], sit: ['work', 'work', null], kneel: ['work', 'work', null] };
+  function readPost(p) {
+    if (!p || typeof p !== 'object' || !Number.isFinite(p.x)) return null;
+    const deg = typeof p.face === 'number' ? p.face : FACE[p.face] !== undefined ? FACE[p.face] : 0, hide = Number.isFinite(p.hide) ? p.hide : null;
+    const act = GEST[p.act] ? p.act : 'work', z = Number.isFinite(p.z) ? p.z : 0;
+    return { x: p.x, z, deg, yaw: deg * RAD, side: Math.sin(deg * RAD) < -0.01 ? -1 : Math.sin(deg * RAD) > 0.01 ? 1 : 0, act, hide, sink: hide !== null ? SINK[act] || 0 : 0, roam: hide !== null || z < 0 ? 0 : Number.isFinite(p.roam) ? clamp(p.roam, 0, 1) : 0.08 };
+  }
+
+  // Would somebody stopping at x stand in front of a post on this floor (and hide who works there)?
+  const blocks = (d, x) => !!d.posts && d.posts.some(px => Math.abs(px - x) < 120);
+
   // One person on a deck's walkway.
   class Person {
     constructor(puppet, deck, o) {
       Object.assign(this, { puppet, deck, role: o.role || '', x: o.x, z: o.z, zT: o.z, dir: o.dir || 1, face: o.dir || 1, w: 0, phase: Math.random(), cycle: 1.1, pace: (o.pace || 1) * rnd(1.02, 1.2), stride: (o.stride || 1) * rnd(0.9, 1.02), seed: Math.random() * 100, state: 'idle', timer: rnd(0.3, 2.2), g: null, gw: 0, alpha: 1, cool: 0, bubble: 0, prev: null, lift: 0, tall: (o.tall || 1) * SMALL, turn: 0, fr: 0 });
+      const P = this.post = readPost(o.post);
+      if (P) { this.x = P.x; this.z = this.zT = P.z; this.settle(); this.timer = rnd(1, P.roam ? 12 : 6); }
     }
     get ground() { return lerp(this.deck.far, this.deck.near, this.z); }
     get h() { return lerp(this.deck.hFar, this.deck.hNear, this.z) * this.tall; }
-    go(x, leaving) { this.tx = x; this.leaving = !!leaving; this.dir = x >= this.x ? 1 : -1; this.zT = leaving ? rnd(0.05, 0.3) : rnd(0.28, 1); this.state = 'walk'; this.g = null; this.cycle = this.pace * pick([1, 1, 1, 0.86, 1.08]); }
+    // how far the body is drawn below its feet' row: sitting or kneeling behind a counter
+    get sink() { return this.post && this.hold ? this.post.sink * this.h : 0; }
+    // the row below which nothing of this person is drawn (a counter in front of them), in the stack's own rows; null: whole
+    get cut() { return this.post && this.post.hide !== null ? this.deck.y + this.post.hide : null; }
+    go(x, leaving, z) { this.tx = x; this.leaving = !!leaving; this.hold = false; this.dir = x >= this.x ? 1 : -1; this.zT = z !== undefined ? z : leaving ? rnd(0.05, 0.3) : rnd(0.28, 1); this.state = 'walk'; this.g = null; this.cycle = this.pace * pick([1, 1, 1, 0.86, 1.08]); }
     rest(t, g) { this.state = 'idle'; this.timer = t; this.g = g || null; }
     choose() {
+      if (this.post) return this.duty();
       const d = this.deck, r = Math.random();
       if (r < 0.2) this.go(pick(d.hatch), true);
-      else { let x; do { x = pick(d.stops) + rnd(-34, 34); } while (Math.abs(x - this.x) < 110); this.go(x); }
+      else { let x, n = 0; do { x = pick(d.stops) + rnd(-34, 34); } while ((Math.abs(x - this.x) < 110 || (n < 20 && blocks(d, x))) && ++n < 40); this.go(x); }
     }
+    // Somebody with a post: back to it if away, now and then a short errand along the walk, otherwise at the work.
+    duty() {
+      const P = this.post, d = this.deck;
+      if (Math.abs(this.x - P.x) > 8) return this.go(P.x, false, P.z);
+      if (P.roam && Math.random() < P.roam) {
+        const lo = d.hatch[0] + 90, hi = d.hatch[1] - 90; let x = P.x, n = 0;
+        do { x = clamp(P.x + (Math.random() < 0.5 ? -1 : 1) * rnd(90, 150), lo, hi); } while (Math.abs(x - P.x) < 90 && ++n < 12);
+        if (Math.abs(x - P.x) >= 90) return this.go(x, false, clamp(P.z + rnd(-0.05, 0.25), 0.04, 1));
+      }
+      this.settle();
+    }
+    // at the post, turned to the work, for a spell
+    settle() {
+      const P = this.post; this.hold = true;
+      if (P.side) this.dir = P.side; else if (P.deg % 360 === 0 || P.deg === 180) this.dir = P.x < (this.deck.hatch[0] + this.deck.hatch[1]) / 2 ? 1 : -1;
+      this.rest(rnd(6, 14), pick(GEST[P.act]));
+      if (this.g === 'face' && P.side) this.g = 'work';   // a side post is worked side on
+    }
+    // where a walk ends: at the post, or at the end of an errand (a moment there, then back)
+    arrived() { if (Math.abs(this.tx - this.post.x) <= 8) this.settle(); else this.rest(rnd(1, 2.2), pick(['look', null, null])); }
     pose(t) {
       const w = this.w, u = this.phase, v = (u + 0.5) % 1, A = this.stride * (this.puppet.robe ? 0.8 : 1), s = this.seed, i = 1 - w;
       const q = {
@@ -162,6 +213,8 @@
         else if (this.g === 'wave') { q.shN = lerp(q.shN, 152, g); q.elN = lerp(q.elN, 28 + 24 * Math.sin(t * 15), g); q.head -= 3 * g; }
         else if (this.g === 'talk') { q.shN = lerp(q.shN, 8 + 5 * Math.sin(t * 2.1 + s), g); q.elN = lerp(q.elN, 52 + 15 * Math.sin(t * 3.3 + s) + 6 * Math.sin(t * 5.1), g); q.shF = lerp(q.shF, 4, 0.5 * g); q.elF = lerp(q.elF, 30 + 9 * Math.sin(t * 2.6 + s), 0.6 * g); q.head += (3 * Math.sin(t * 1.7 + s) + 1.5 * Math.sin(t * 4.3)) * g; }
         else if (this.g === 'look') { q.head -= 8 * g; q.lean -= 1.2 * g; q.shF = lerp(q.shF, 14, 0.5 * g); q.elF = lerp(q.elF, 30, 0.5 * g); }
+        // hands at the work before them: both forearms out over a counter or a bench, busy, the head bent to it
+        else if (this.g === 'work') { const a = Math.sin(t * 2.3 + s), b = Math.sin(t * 3.1 + s * 1.7); q.shN = lerp(q.shN, 34 + 7 * a, g); q.elN = lerp(q.elN, 64 + 14 * b, g); q.shF = lerp(q.shF, 28 - 6 * b, g); q.elF = lerp(q.elF, 70 + 10 * a, g); q.head += (9 + 2 * Math.sin(t * 0.9 + s)) * g; q.lean += 3 * g; }
       }
       return q;
     }
@@ -171,8 +224,9 @@
       let want = 0;
       if (this.state === 'walk' && !still) {
         want = this.turn || this.fr > 0.02 || this.face !== this.dir ? 0 : 1;   // nobody sets off before they have turned
-        if ((this.tx - this.x) * this.dir <= 4) { if (this.leaving) { this.state = 'away'; this.timer = rnd(2.5, 7); this.alpha = 0; return; } this.rest(rnd(2.2, 5.5), pick(this.puppet.quarter ? ['wrist', 'look', 'face', 'three', 'three', 'three', null, 'face'] : this.puppet.front ? ['wrist', 'look', 'face', 'face', null, 'face'] : ['wrist', 'look', 'look', null, 'wrist'])); want = 0; }
+        if ((this.tx - this.x) * this.dir <= 4) { if (this.leaving) { this.state = 'away'; this.timer = rnd(2.5, 7); this.alpha = 0; return; } if (this.post) this.arrived(); else this.rest(rnd(2.2, 5.5), pick(this.puppet.quarter ? ['wrist', 'look', 'face', 'three', 'three', 'three', null, 'face'] : this.puppet.front ? ['wrist', 'look', 'face', 'face', null, 'face'] : ['wrist', 'look', 'look', null, 'wrist'])); want = 0; }
       } else if (this.state === 'idle') { this.timer -= dt; if (this.timer <= 0 && !still) this.choose(); }
+      if (this.post && this.hold && this.state === 'idle') { this.z += clamp(this.post.z - this.z, -0.12 * dt, 0.12 * dt); if (this.w < 0.1) this.x += clamp(this.post.x - this.x, -24 * dt, 24 * dt); }   // the last of the way back to the post (a stop runs on a step or two)
       this.w += (want - this.w) * (1 - Math.exp(-dt / 0.16));
       this.gw += ((this.state === 'idle' && this.g && this.w < 0.25 ? 1 : 0) - this.gw) * (1 - Math.exp(-dt / 0.22));
       // Turning round. A flat picture spun about its middle goes thin as paper, so nobody is spun: the figure
@@ -206,11 +260,15 @@
     }
     draw(ctx, zoom) {
       if (this.state === 'away' || !this.sol || this.alpha < 0.01) return;
-      const k = this.h / this.puppet.height, gy = this.deck.y + this.ground, u = this.turn, e = u * u * (3 - 2 * u), wide = 1 + 0.07 * Math.sin(Math.PI * e);
+      const k = this.h / this.puppet.height, cut = this.cut, gy = this.deck.y + this.ground + this.sink, u = this.turn, e = u * u * (3 - 2 * u), wide = 1 + 0.07 * Math.sin(Math.PI * e);
       ctx.save();
       ctx.globalAlpha = this.alpha;
-      const sh = ctx.createRadialGradient(this.x, gy, 0, this.x, gy, this.h * 0.2); sh.addColorStop(0, 'rgba(6,10,20,0.42)'); sh.addColorStop(1, 'rgba(6,10,20,0)');
-      ctx.save(); ctx.translate(this.x, gy); ctx.scale(1, 0.22); ctx.translate(-this.x, -gy); ctx.fillStyle = sh; ctx.beginPath(); ctx.arc(this.x, gy, this.h * 0.2, 0, TAU); ctx.fill(); ctx.restore();
+      // behind a counter: nothing below its top, and no shadow or reflection on a floor that cannot be seen
+      if (cut !== null) { ctx.beginPath(); ctx.rect(this.x - this.h, this.deck.top, this.h * 2, cut - this.deck.top); ctx.clip(); }
+      else {
+        const sh = ctx.createRadialGradient(this.x, gy, 0, this.x, gy, this.h * 0.2); sh.addColorStop(0, 'rgba(6,10,20,0.42)'); sh.addColorStop(1, 'rgba(6,10,20,0)');
+        ctx.save(); ctx.translate(this.x, gy); ctx.scale(1, 0.22); ctx.translate(-this.x, -gy); ctx.fillStyle = sh; ctx.beginPath(); ctx.arc(this.x, gy, this.h * 0.2, 0, TAU); ctx.fill(); ctx.restore();
+      }
       const one = (flip, fx, a) => { if (a < 0.004) return; ctx.save(); ctx.globalAlpha = a; ctx.translate(this.x, gy); if (flip) ctx.scale(1, -0.8); ctx.translate(0, -this.lift * k); ctx.scale(fx * wide * k, k); this.puppet.draw(ctx, this.sol, k * zoom); ctx.restore(); };
       const fr = this.fr, fe = fr * fr * (3 - 2 * fr), F = this.puppet.front;
       const whole = (img, fx) => (flip, a) => { if (a < 0.004) return; const h = this.h, w = h * img.width / img.height; ctx.save(); ctx.globalAlpha = a; ctx.translate(this.x, gy); if (flip) ctx.scale(1, -0.8); ctx.scale(fx, 1); ctx.drawImage(img, -w / 2, -h, w, h); ctx.restore(); };
@@ -225,11 +283,11 @@
         if (fr > 0) { one(flip, this.face, a * Math.min(1, 2 - 2 * fe)); return front(flip, a * Math.min(1, 2 * fe)); }
         if (!u) return one(flip, this.face, a); one(flip, this.face, a * Math.min(1, 2 - 2 * e)); one(flip, -this.face, a * Math.min(1, 2 * e));
       };
-      if (this.deck.gloss) body(true, this.alpha * this.deck.gloss);
+      if (this.deck.gloss && cut === null) body(true, this.alpha * this.deck.gloss);
       body(false, this.alpha);
       ctx.restore();
     }
-    hit(wx, wy) { const gy = this.deck.y + this.ground; return this.state !== 'away' && Math.abs(wx - this.x) < this.h * 0.2 && wy < gy + 6 && wy > gy - this.h * 1.04; }
+    hit(wx, wy) { const gy = this.deck.y + this.ground + this.sink, cut = this.cut; return this.state !== 'away' && Math.abs(wx - this.x) < this.h * 0.2 && wy < (cut === null ? gy : Math.min(gy, cut)) + 6 && wy > gy - this.h * 1.04; }
   }
 
   // A person drawn as a real three-dimensional figure (js/ui/interior-3d.js) instead of a puppet. The walkway, the
@@ -237,10 +295,13 @@
   // and waves, and that turns as a body does: yaw 0 faces the viewer, a quarter turn either way faces along the walk.
   const QUARTER = Math.PI / 2, SWING = 5.4;   // SWING: how fast a person turns, radians a second
   class Person3D extends Person {
-    constructor(actor, deck, o) { super({ height: 1.7, front: null, robe: false }, deck, o); this.actor = actor; this.yaw = this.dir * 1.05; this.amp = o.robe ? 0.6 : 0.92; }   // amp: how much of the clip's long stride; a long garment takes shorter steps
+    constructor(actor, deck, o) { super({ height: 1.7, front: null, robe: false }, deck, o); this.actor = actor; this.yaw = this.post ? this.aim() : this.dir * 1.05; this.amp = o.robe ? 0.6 : 0.92; }   // amp: how much of the clip's long stride; a long garment takes shorter steps
     aim() {
       if (this.state === 'walk') return this.dir * QUARTER;
-      const g = this.g; return g === 'face' || g === 'wave' ? this.dir * 0.12 : g === 'three' ? this.dir * 0.7 : g === 'talk' ? this.dir * 1.3 : this.dir * 1.05;
+      const g = this.g;
+      // at a post: turned to the work (a greeting still turns them to the viewer); half round goes the short way
+      if (this.hold && g !== 'wave') { const P = this.post, y = g === 'face' && !P.side ? 0 : P.yaw; return Math.abs(y) > 3 && (this.yaw || 0) < 0 ? y - TAU : y; }
+      return g === 'face' || g === 'wave' ? this.dir * 0.12 : g === 'three' ? this.dir * 0.7 : g === 'talk' ? this.dir * 1.3 : this.dir * 1.05;
     }
     step(dt, t, still) {
       this.cool = Math.max(0, this.cool - dt); this.bubble = Math.max(0, this.bubble - dt);
@@ -248,8 +309,9 @@
       const to = this.aim(); let want = 0;
       if (this.state === 'walk' && !still) {
         want = Math.abs(to - this.yaw) < 0.5 ? 1 : 0;   // nobody sets off before they have turned
-        if ((this.tx - this.x) * this.dir <= 4) { if (this.leaving) { this.state = 'away'; this.timer = rnd(2.5, 7); this.alpha = 0; return; } this.rest(rnd(2.6, 6), pick(['face', 'three', 'three', null, null, 'face'])); want = 0; }
+        if ((this.tx - this.x) * this.dir <= 4) { if (this.leaving) { this.state = 'away'; this.timer = rnd(2.5, 7); this.alpha = 0; return; } if (this.post) this.arrived(); else this.rest(rnd(2.6, 6), pick(['face', 'three', 'three', null, null, 'face'])); want = 0; }
       } else if (this.state === 'idle') { this.timer -= dt; if (this.timer <= 0 && !still) this.choose(); }
+      if (this.post && this.hold && this.state === 'idle') { this.z += clamp(this.post.z - this.z, -0.12 * dt, 0.12 * dt); if (this.w < 0.1) this.x += clamp(this.post.x - this.x, -24 * dt, 24 * dt); }   // the last of the way back to the post (a stop runs on a step or two)
       this.w += (want - this.w) * (1 - Math.exp(-dt / 0.2));
       this.gw += ((this.state === 'idle' && this.g && this.w < 0.25 ? 1 : 0) - this.gw) * (1 - Math.exp(-dt / 0.25));
       this.yaw = still ? to : this.yaw + clamp(to - this.yaw, -SWING * dt, SWING * dt);
@@ -258,13 +320,14 @@
       this.z += clamp(this.zT - this.z, -0.22 * dt, 0.22 * dt) * (this.w > 0.3 ? 1 : 0);
       const d = this.deck, edge = Math.min(Math.abs(this.x - d.hatch[0]), Math.abs(this.x - d.hatch[1]));
       this.alpha += (((this.leaving || this.z < 0.27) && edge < 60 ? clamp(edge / 60, 0, 1) : 1) - this.alpha) * (1 - Math.exp(-dt / 0.12));
-      a.pose({ walk: clamp(this.w, 0, 1) * this.amp, talk: this.g === 'talk' ? this.gw : 0, wave: this.g === 'wave' ? this.gw : 0, phase: this.phase, dt: still ? 0 : dt });
+      // hands at the work: the talking clip's busy hands, held a little lower
+      a.pose({ walk: clamp(this.w, 0, 1) * this.amp, talk: this.g === 'talk' ? this.gw : this.g === 'work' ? 0.7 * this.gw : 0, wave: this.g === 'wave' ? this.gw : 0, phase: this.phase, dt: still ? 0 : dt });
     }
     // the shadow on the floor is drawn here, on the flat canvas under the figures; the figure itself is placed for the stage
     draw(ctx) {
-      const gone = this.state === 'away' || this.alpha < 0.01, gy = this.deck.y + this.ground;
-      this.actor.place(this.x, gy, -400 + this.z * 600 + this.deck.top * 0, this.h, this.yaw, gone ? 0 : this.alpha);
-      if (gone) return;
+      const gone = this.state === 'away' || this.alpha < 0.01, gy = this.deck.y + this.ground + this.sink, cut = this.cut;
+      this.actor.place(this.x, gy, -400 + this.z * 600 + this.deck.top * 0, this.h, this.yaw, gone ? 0 : this.alpha, cut);
+      if (gone || cut !== null) return;   // behind a counter: no shadow on a floor that cannot be seen
       const r = this.h * 0.24, sh = ctx.createRadialGradient(this.x, gy, 0, this.x, gy, r); sh.addColorStop(0, 'rgba(6,10,20,0.5)'); sh.addColorStop(0.6, 'rgba(6,10,20,0.2)'); sh.addColorStop(1, 'rgba(6,10,20,0)');
       ctx.save(); ctx.globalAlpha = this.alpha; ctx.translate(this.x, gy); ctx.scale(1, 0.2); ctx.translate(-this.x, -gy); ctx.fillStyle = sh; ctx.beginPath(); ctx.arc(this.x, gy, r, 0, TAU); ctx.fill(); ctx.restore();
     }
@@ -313,7 +376,8 @@
     spawn(deck, c, late) {
       const real = this.stage && this.stage.has(c.who); if (!real && this.later.has(c.who)) return null;
       const pu = real ? null : this.puppets[c.who] || Object.values(this.puppets)[0]; if (!real && !pu) return null;
-      const p = new (real ? Person3D : Person)(real ? this.stage.actor(c.who) : pu, deck, { robe: !!((this.cfg.crew[c.who] || {}).rig || {}).robe, role: c.role, x: rnd(160, this.cfg.width - 160), z: rnd(0.3, 1), dir: Math.random() < 0.5 ? -1 : 1, tall: c.tall, pace: c.pace, stride: c.stride });
+      let x = rnd(160, this.cfg.width - 160); for (let n = 0; n < 12 && blocks(deck, x); n++) x = rnd(160, this.cfg.width - 160);   // nobody starts in front of a post
+      const p = new (real ? Person3D : Person)(real ? this.stage.actor(c.who) : pu, deck, { robe: !!((this.cfg.crew[c.who] || {}).rig || {}).robe, role: c.role, x, z: rnd(0.3, 1), dir: Math.random() < 0.5 ? -1 : 1, tall: c.tall, pace: c.pace, stride: c.stride, post: c.post });
       if (late) p.alpha = 0;
       deck.people.push(p); this.people.push(p); return p;
     }
@@ -344,7 +408,7 @@
       const W = this.cfg.width; let y = 0; for (const p of this.people) if (p.actor) p.actor.dispose(); this.decks = []; this.people = [];
       for (let i = this.level - 1; i >= 0; i--) {
         const d = this.all[i], hgt = d.crop[1] - d.crop[0];
-        const deck = Object.assign({}, d, { y: y - d.crop[0], top: y, h: hgt, stops: d.rooms.map(r => r[0]), people: [] });
+        const deck = Object.assign({}, d, { y: y - d.crop[0], top: y, h: hgt, stops: d.rooms.map(r => r[0]), posts: d.cast.map(c => readPost(c.post)).filter(Boolean).map(p => p.x), people: [] });
         for (const c of d.cast) this.spawn(deck, c);
         this.decks.push(deck); y += hgt;
       }
@@ -441,7 +505,7 @@
     }
     say(x, p, zoom) {
       const size = this.text ? Math.max(14, Math.max(12, this.text) / zoom) : clamp(12 / zoom, 14, 30), a = clamp(p.bubble / 0.35, 0, 1);   // a greeting is read at any distance
-      x.save(); x.globalAlpha = a; this.plate(x, p.role, p.x, p.deck.y + p.ground - p.h * 1.12, size, '#10151f', 'rgba(244,247,251,0.96)', null, true); x.restore();
+      x.save(); x.globalAlpha = a; this.plate(x, p.role, p.x, p.deck.y + p.ground + p.sink - p.h * 1.12, size, '#10151f', 'rgba(244,247,251,0.96)', null, true); x.restore();
     }
   }
   InteriorView.Puppet = Puppet; InteriorView.Person = Person; InteriorView.Person3D = Person3D; InteriorView.curves = { HIP, KNEE, ANKLE };

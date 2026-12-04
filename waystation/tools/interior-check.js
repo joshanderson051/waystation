@@ -151,7 +151,7 @@ async function run(browser, V) {
         decks: v.decks.length, legend: [...iv.querySelectorAll('.iv-deck')].map(e => e.textContent), next: (iv.querySelector('.iv-next') || {}).textContent || '', hint: iv.querySelector('.iv-hint').textContent,
         stage: [Math.round(st.width), Math.round(st.height)], box: [Math.round(br.width), Math.round(br.height)], boxTop: Math.round(br.top), win: [innerWidth, innerHeight],
         canvas: [v.canvas.width, v.canvas.height], zoom: +v.cam.z.toFixed(3), people: v.people.length, reduced: v.reduced, text: v.text, font: v.font, picture: v.all[0].img.naturalWidth,
-        sharp: (() => { const r = v.canvas.getBoundingClientRect(), d = Math.min(devicePixelRatio, 2); return Math.abs(v.canvas.width - r.width * d) <= 1 && Math.abs(v.canvas.height - r.height * d) <= 1 && Math.abs(v.cam.z - Math.min(r.width / v.W, r.height / v.H)) < 0.002; })(),
+        sharp: (() => { const r = v.canvas.getBoundingClientRect(), d = Math.min(devicePixelRatio, 2); return Math.abs(v.canvas.width - r.width * d) <= 1 && Math.abs(v.canvas.height - r.height * d) <= 1 && Math.abs(v.cam.z - (Math.min(r.width / v.W, r.height / v.H) >= 0.97 * r.width / v.W ? Math.min(r.width / v.W, r.height / v.H) : r.width / v.W)) < 0.002; })(),   // the whole stack, or (two or three floors that would stand small) the top floor at the stage's full width
         smallest: small, pageWide: document.documentElement.scrollWidth, boxScrollW: box.scrollWidth - box.clientWidth, boxScrollH: box.scrollHeight - box.clientHeight,
         off: [...iv.querySelectorAll('*')].filter(e => { const r = e.getBoundingClientRect(); return r.width && (r.left < -1 || r.right > innerWidth + 1); }).length,
         focus: (document.activeElement && document.activeElement.textContent || '').trim(),
@@ -169,7 +169,7 @@ async function run(browser, V) {
     let moved = a.people.filter((p, i) => Math.abs(p.x - b.people[i].x) > 2).length, waited = 2;
     if (!moved) { await settle(4000); const c = await look(); moved = a.people.filter((p, i) => Math.abs(p.x - c.people[i].x) > 2).length; waited = 6; }
     const changed = a.px.reduce((k, v, i) => k + (v !== b.px[i] ? 1 : 0), 0);
-    step(`level ${n}: the canvas is drawn (not blank), one canvas pixel to a screen pixel, the whole stack in view`, a.opaque > 0.25 && a.colours > 40 && info.sharp, { opaque: a.opaque, colours: a.colours, canvas: info.canvas, zoom: info.zoom });
+    step(`level ${n}: the canvas is drawn (not blank), one canvas pixel to a screen pixel, the whole stack in view or the top floor at full width`, a.opaque > 0.25 && a.colours > 40 && info.sharp, { opaque: a.opaque, colours: a.colours, canvas: info.canvas, zoom: info.zoom });
     step(`level ${n}: people are on the decks, drawn and walking`, a.people.length > 0 && a.people.length === data.decks.slice(0, k).reduce((t, d) => t + d.cast.length, 0) && (a.people.some(p => p.drawn) || b.people.some(p => p.drawn)) && moved > 0 && changed > 0, { people: a.people.length, drawn: Math.max(a.people.filter(p => p.drawn).length, b.people.filter(p => p.drawn).length), real: a.people.filter(p => p.real).length, moved, overSeconds: waited, pixelsChanged: changed });
     step(`level ${n}: text at least ${V.minText} px, labels on the canvas never under ${info.text} px`, info.smallest.px >= V.minText && info.text >= 12 && /Barlow Condensed/.test(info.font), info.smallest);
     step(`level ${n}: the sheet fits the window, nothing runs off the side`, info.pageWide <= info.win[0] + 1 && info.boxScrollW <= 1 && info.off === 0 && info.boxTop >= 0 && info.box[1] <= info.win[1], { win: info.win, box: info.box, boxTop: info.boxTop, scrollX: info.boxScrollW, scrollY: info.boxScrollH, off: info.off });
@@ -188,13 +188,30 @@ async function run(browser, V) {
       step('frame rate over five seconds with the interior open', fps.viewFpsAvg >= 30, fps);
       report[`${V.name} fps`] = fps;
 
+      // ---- 6b. the people who work here keep to their posts: over 30 seconds those with a post are within a few
+      //          pixels of it (across and in depth) at least 80% of the time taken together, each one at least 40% of it
+      //          (a short errand along the walk is allowed), and one behind a counter all of the time, cut at its top
+      const kept = await ev(async () => {
+        const v = Interiors.view, posted = v.people.filter(p => p.post), n = {}, near = {}, cut = {};
+        const at = p => { const d = p.deck, P = p.post, gy = d.far + (d.near - d.far) * P.z; return Math.abs(p.x - P.x) <= 6 && Math.abs(p.ground - gy) <= 6; };
+        for (let i = 0; i < 120; i++) {
+          posted.forEach((p, k) => { n[k] = (n[k] || 0) + 1; if (p.state !== 'away' && at(p)) near[k] = (near[k] || 0) + 1; if (p.post.hide !== null) cut[k] = (cut[k] || 0) + (p.cut === p.deck.y + p.post.hide ? 1 : 0); });
+          await new Promise(r => setTimeout(r, 250));
+        }
+        return { posted: posted.length, all: v.people.length, each: posted.map((p, k) => ({ role: p.role, share: +((near[k] || 0) / n[k]).toFixed(2), counter: p.post.hide !== null, cut: p.post.hide !== null ? (cut[k] || 0) / n[k] : null })) };
+      });
+      const want = await ev(id => Interiors.data().buildings[id].decks.slice(0, 3).reduce((t, d) => t + d.cast.filter(c => c.post).length, 0), MOD);
+      const poor = kept.each.filter(e => e.share < (e.counter ? 1 : 0.4) || (e.counter && e.cut !== 1)), mean = kept.each.length ? kept.each.reduce((t, e) => t + e.share, 0) / kept.each.length : 1;
+      step(`level 3: the ${kept.posted} people with a post keep within 6 px of it (80% of the time together, each 40% of it; behind a counter always, cut at its top)`, kept.posted === want && poor.length === 0 && mean >= 0.8, poor.length ? poor : { posted: kept.posted, of: kept.all, mean: +mean.toFixed(2), least: Math.min(1, ...kept.each.map(e => e.share)) });
+      report[`${V.name} posts`] = { posted: kept.posted, of: kept.all };
+
       // ---- 7. a greeting: press a person, the role shows
       const pick = () => ev(() => {
         const v = Interiors.view, r = v.canvas.getBoundingClientRect();
         // someone standing still with nobody in front of them (the nearest person to a press is the one greeted)
         const alone = p => p.deck.people.every(q => q === p || q.state === 'away' || Math.abs(q.x - p.x) > (p.h + q.h) * 0.25);
-        const p = v.people.filter(p => p.state !== 'away' && p.alpha > 0.95 && p.x > 120 && p.x < v.W - 120 && alone(p)).sort((a, b) => a.w - b.w)[0]; if (!p) return null;
-        return { role: p.role, x: r.left + (p.x - v.cam.x) * v.cam.z, y: r.top + (p.deck.y + p.ground - p.h * 0.5 - v.cam.y) * v.cam.z };
+        const p = v.people.filter(p => p.state !== 'away' && p.alpha > 0.95 && p.x > 120 && p.x < v.W - 120 && alone(p) && (y => y - p.h * 0.95 > v.cam.y && y < v.cam.y + v.ch / v.cam.z - 6)(p.deck.y + p.ground)).sort((a, b) => a.w - b.w)[0]; if (!p) return null;
+        return { role: p.role, x: r.left + (p.x - v.cam.x) * v.cam.z, y: r.top + (p.deck.y + p.ground + (p.sink || 0) - p.h * 0.72 - v.cam.y) * v.cam.z };
       });
       // now and then (about one look in 150) nobody stands clear of the others at that instant: look again for up to ten seconds
       const someone = async () => { for (let n = 0; n < 40; n++) { const w = await pick(); if (w) return w; await sleep(250); } return null; };
