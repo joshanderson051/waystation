@@ -76,7 +76,9 @@
       fillResumeCard();
       const b = $('#btn-resume'); if (b) b.focus();
     } else {
-      setTitleName(mode === 'new' ? randomName() : (Sim.state ? Sim.state.name : randomName()));
+      // the name field is live while the page boots: a name typed by then is the player's
+      const typed = mode === 'boot' && T.name && T.name.value.trim();
+      if (typed) updateRegistry(); else setTitleName(mode === 'new' ? randomName() : (Sim.state ? Sim.state.name : randomName()));
       // A4: a phone gets no focus on load (no blue selection, no keyboard popping up); tapping the field selects it
       if (T.name && !(typeof UI !== 'undefined' && UI.phone)) { T.name.focus(); T.name.select(); }
     }
@@ -91,13 +93,15 @@
 
   // A6: the world's textures preload at Engine.init; commissioning waits for them (the HUD disables the button meanwhile)
   function artReady() { const L = Engine && Engine.loading; return !L || L.pct == null || L.pct >= 100; }
+  // The HUD's give-up (UI.titleReady, 20 s) also counts: one texture that never answers must not hold the start for ever. The world draws without it until it comes.
+  function mayStart() { return artReady() || (typeof UI !== 'undefined' && UI.titleReady === true); }
   let commissionPending = false;
   function commission() {
-    if (!artReady()) {
+    if (!mayStart()) {
       if (!commissionPending) {
         commissionPending = true;
         call(UI, 'toast', 'Lighting the station…', 'info');
-        const once = () => { if (artReady()) { call(Engine, 'off', 'loading', once); commissionPending = false; commission(); } };
+        const once = () => { if (mayStart()) { call(Engine, 'off', 'loading', once); commissionPending = false; commission(); } };
         if (has(Engine, 'on')) Engine.on('loading', once); else setTimeout(() => { commissionPending = false; commission(); }, 800);
       }
       return;
@@ -237,7 +241,7 @@
       if (at < 0 || (e.shiftKey && at === 0) || (!e.shiftKey && at === last)) { e.preventDefault(); list[e.shiftKey ? last : 0].focus(); }
     });
 
-    showTitle('boot', had && /*qa:title2*/ ('resumed' in r ? !!(r.resumed || r.migrated) : true));   /*qa:title*/ // a save that could not be read is a new station: the name form, not a Resume card
+    showTitle('boot', had && /*qa:title2*/ ('resumed' in r ? !!(r.resumed || r.migrated) : true) && hasProgress());   /*qa:title*/ // a save that could not be read is a new station: the name form, not a Resume card
     if (r.migrated) setTimeout(() => call(UI, 'toast', 'Your station was brought forward to the new bridge.', 'good'), 1200);
     if (takeMovedFlag()) setTimeout(() => call(UI, 'toast', 'Station moved to portsolace.com', 'good'), 900);   // M5: back from play/import.html
 
@@ -247,6 +251,13 @@
     if (has(Store, 'resume')) Store.resume().catch(() => {});
   }
 
+  // Leaving the page saves the profile, so the silent sign-in's round trip (or a reload) would open a new player's first visit on a
+  // Resume card for a station they never founded. Nothing built yet means the name form, with the same name in it.
+  function hasProgress() {
+    if (!has(Sim, 'totals') || !Sim.state) return true;
+    const stats = Sim.state.stats;
+    return !!(Sim.totals().counts.dock || (stats && stats.shipsServed));
+  }
   function on(sel, evt, fn) { const el = $(sel); if (el) el.addEventListener(evt, fn); }
   function safeGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
   // ?moved=1 (play/import.html sends the player here after the move): read once, then dropped from the address bar
