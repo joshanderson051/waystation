@@ -26,7 +26,7 @@ const Interiors = {
   ART: 'assets/art/',          // decks under interiors/<module id>/, people under crew/<person id>/
   TEXT_PX: 12,                 // no label on the canvas is drawn smaller than this on screen
   view: null,                  // the running InteriorView; null while its pictures load and after the sheet closes
-  _run: null,                  // the open sheet: { id, level, canvas, view, hug, box }
+  _run: null,                  // the open sheet: { id, level, canvas, view, hug, box, low }
   _scripts: {},                // src -> Promise, so each file is asked for once
   _failedAt: 0,
 
@@ -99,28 +99,39 @@ const Interiors = {
     const wait = box.querySelector('.iv-wait');
     // The view measures its canvas when it is made, and the sheet may still be arriving (it grows from 97% of its size):
     // once the sheet is still the view measures again. It opens on the whole stack. Where the stage is far lower than
-    // the stack (a phone held sideways, a low window) the whole would be too small to make out: there it opens on the
-    // top deck at full width (its floor and the people on it, if the deck is taller than the stage), and a double-click
-    // still gives the whole.
+    // the stack (a phone held sideways, a low window) the whole would be the size of a stamp: there it opens on the
+    // top deck's walk with the people on it, head to foot (band), and a pinch or a double-click still gives the whole.
+    const upper = decks[shown - 1], bandTop = Math.max(upper.crop[0], upper.far - upper.hFar * 1.08), band = { y: bandTop - upper.crop[0], h: upper.crop[1] - bandTop };   // down to the deck's lower edge, where its name plate is
     const frame = view => {
       hug(); view.resize(); view.fit();
-      if (view.zMin < 0.45 * view.cw / view.W) { const z = view.cw / view.W; view.cam.z = z; view.cam.y = Math.max(0, view.decks[0].h - view.ch / z); view.clampCam(); }
+      // (a stage taller than the band shows what is above it too: the rooms, up to the deck's top)
+      if (run.low) { const z = view.cam.z = view.cw / view.W; view.cam.x = 0; view.cam.y = view.decks[0].top + Math.max(0, Math.min(band.y, band.y + band.h - view.ch / z)); view.clampCam(); }
     };
     // The stage is as wide as the sheet and as tall as its stack, until the window is too low for that: then the sheet
     // gives it less height and the stack would stand between two dark bands. hug() narrows the stage to the stack
-    // (and, beside the game on a desktop, the sheet with it), so the picture always fills its frame.
+    // (and, beside the game on a desktop, the sheet with it), so the picture always fills its frame. A stage far too
+    // low for the whole stack (run.low: under 45% of its width would be picture) takes the shape of the band instead.
     const stage = box.querySelector('.iv-stage');
     const hug = () => {
       if (!stage || !stage.isConnected) return;
       stage.style.maxWidth = ''; if (!phone) box.style.width = '';
-      const w = stage.clientWidth, h = stage.clientHeight, fitW = Math.floor(h * W / H);
-      if (!w || !h || fitW >= w - 2) return;
+      const w = stage.clientWidth, h = stage.clientHeight; run.low = false;
+      if (!w || !h) return;
+      run.low = h * W / H < 0.45 * w;
+      const span = run.low ? band.h : H, fitW = Math.floor(h * W / span);
+      if (fitW >= w - 2) return;
       stage.style.maxWidth = fitW + 'px';
       if (!phone) box.style.width = Math.max(640, fitW + (box.offsetWidth - w)) + 'px';
       // a narrower sheet may wrap the lines under the stage and take a little more of its height: fit once more
-      const h2 = stage.clientHeight; if (h2 < h - 1) stage.style.maxWidth = Math.floor(h2 * W / H) + 'px';
+      const h2 = stage.clientHeight; if (h2 < h - 1) stage.style.maxWidth = Math.floor(h2 * W / span) + 'px';
     };
-    run.hug = () => { hug(); if (run.view && !run.view.dead) { const v = run.view, keep = v.cam.z <= v.zMin * 1.001; v.resize(); if (keep) v.fit(); else v.clampCam(); } };
+    // the window changed (a phone turned round): a view that showed its opening picture shows the new one, a view the
+    // player had moved keeps its place
+    run.hug = () => {
+      const v = run.view; if (!v || v.dead) { hug(); return; }
+      const opening = run.low || v.cam.z <= v.zMin * 1.001; hug();
+      if (opening || run.low) frame(v); else { v.resize(); v.clampCam(); }
+    };
     window.addEventListener('resize', run.hug); run.box = box;
     hug();
     const still = Promise.all((typeof box.getAnimations === 'function' ? box.getAnimations() : []).map(a => a.finished.catch(() => { })));
