@@ -1951,6 +1951,16 @@ body[data-motion="reduced"] #condition::before, body[data-motion="reduced"] #con
 @media (max-width: 760px), ((pointer: coarse) and (max-width: 1023px)) {
   body[data-panel]:not([data-peek]) #notices { top: auto; bottom: calc(var(--dock-h) + 8px); }
   body[data-panel][data-placing]:not([data-peek]) #notices { bottom: calc(var(--dock-h) + 64px); }
+  /* 2026-12-04: and the sheet ends above that notice (--notice-h, hud.js buildNotices), so no notice lies on what the
+     panel shows: a Collect button, a list's last rows, the Store's offers */
+  body[data-panel][data-notice]:not([data-peek]):not([data-placing]) #panel-host { bottom: calc(var(--dock-h) + var(--notice-h, 0px)); }
+  #panel-host { transition: transform 300ms var(--ease-out), bottom 200ms var(--ease-out); }
+}
+/* a sideways phone has little height to give: there the notice is one line */
+@media ((pointer: coarse) and (max-width: 1023px) and (max-height: 500px) and (orientation: landscape)), ((max-width: 760px) and (max-height: 500px) and (orientation: landscape)) {
+  body[data-panel] .toast { padding-top: 4px; padding-bottom: 4px; }
+  body[data-panel] .toast-msg { -webkit-line-clamp: 1; }
+  body[data-panel] .toast-img { width: 32px; height: 32px; }
 }
 @media (max-width: 399px) {
   .co-head { flex-wrap: wrap; }
