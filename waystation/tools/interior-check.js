@@ -10,6 +10,10 @@
 //     views default desktop,phone (1360x820 and 390x780)
 // A person who has a model ("model": true in the data) is a real three-dimensional figure: the sheet is waited for
 // until every model has arrived (view.pending 0), and such a person counts as drawn when their figure is on the stage.
+// On the phone a tap is sent through the browser's debugging port, and with other checks running beside this one headless
+// Chrome now and then loses one whole (about one tap in 450: the page gets no pointerdown, no touchstart, no click). The
+// page counts the presses it is given; a tap it never got is said so in the log and sent again, twice at most. A tap that
+// did arrive and did nothing still fails its step.
 // Exits 1 when a step fails or the page logs an error.
 const puppeteer = require('puppeteer-core');
 const fs = require('fs'), path = require('path');
@@ -37,13 +41,16 @@ async function run(browser, V) {
   const ev = (fn, ...args) => page.evaluate(fn, ...args);
   const settle = ms => page.evaluate(ms => new Promise(res => { const t0 = performance.now(); const f = () => (performance.now() - t0 >= ms ? res() : requestAnimationFrame(f)); requestAnimationFrame(f); }), ms);
   // a tap that follows another touch at once gets no click from Chrome (nobody taps that fast): leave a moment between them
-  const at = async (x, y) => { if (V.mobile) { await sleep(400); await page.touchscreen.tap(x, y); } else await page.mouse.click(x, y); };
+  // tap(): one tap, and whether the page was given it (see the note on lost taps at the top)
+  const tap = async (x, y) => { const seen = await ev(() => window.__presses); await page.touchscreen.tap(x, y); const got = (await ev(() => window.__presses)) > seen; if (!got) console.log(`     [${V.name}] a tap at ${Math.round(x)},${Math.round(y)} never reached the page (no pointerdown)`); return got; };
+  const at = async (x, y) => { if (!V.mobile) return page.mouse.click(x, y); for (let n = 0; n < 3; n++) { await sleep(400); if (await tap(x, y)) return; } };
   const press = async sel => { const c = await page.$eval(sel, el => { el.scrollIntoView({ block: 'nearest' }); const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; }); await at(c.x, c.y); };
   const clear = async () => { await ev(() => { if (typeof Overlays !== 'undefined' && Overlays.anyOpen()) Overlays.escModal(); }); await settle(200); };
   const cdp = await page.createCDPSession();
   const listeners = async expr => { const { result } = await cdp.send('Runtime.evaluate', { expression: expr }); const { listeners } = await cdp.send('DOMDebugger.getEventListeners', { objectId: result.objectId }); return listeners.length; };
 
   // ---- 1. a fresh profile, into the game
+  await page.evaluateOnNewDocument(() => { window.__presses = 0; window.addEventListener('pointerdown', () => { window.__presses++; }, { capture: true, passive: true }); });
   await page.evaluateOnNewDocument(() => { if (!sessionStorage.getItem('ivcheck')) { localStorage.clear(); localStorage.setItem('portsolace.store', JSON.stringify({ mode: 'sandbox' })); sessionStorage.setItem('ivcheck', '1'); } });
   await page.goto(PAGE, { waitUntil: 'networkidle0' });
   await page.waitForFunction(() => document.body.getAttribute('data-screen') === 'title' && typeof Engine !== 'undefined' && Engine.ready && !document.getElementById('btn-commission').disabled, { timeout: 40000 });
@@ -172,14 +179,16 @@ async function run(browser, V) {
       report[`${V.name} fps`] = fps;
 
       // ---- 7. a greeting: press a person, the role shows
-      const who = await ev(() => {
+      const pick = () => ev(() => {
         const v = Interiors.view, r = v.canvas.getBoundingClientRect();
         // someone standing still with nobody in front of them (the nearest person to a press is the one greeted)
         const alone = p => p.deck.people.every(q => q === p || q.state === 'away' || Math.abs(q.x - p.x) > (p.h + q.h) * 0.25);
         const p = v.people.filter(p => p.state !== 'away' && p.alpha > 0.95 && p.x > 120 && p.x < v.W - 120 && alone(p)).sort((a, b) => a.w - b.w)[0]; if (!p) return null;
         return { role: p.role, x: r.left + (p.x - v.cam.x) * v.cam.z, y: r.top + (p.deck.y + p.ground - p.h * 0.5 - v.cam.y) * v.cam.z };
       });
-      if (who) { if (V.mobile) await page.touchscreen.tap(who.x, who.y); else await page.mouse.click(who.x, who.y); }
+      let who = await pick();
+      if (who && !V.mobile) await page.mouse.click(who.x, who.y);
+      else for (let n = 0; who && n < 3 && !(await tap(who.x, who.y)); n++) { await sleep(400); who = await pick(); }   // a lost tap: whoever stands alone now
       await settle(500);
       const hi = await ev(() => { const v = Interiors.view, p = v.people.find(p => p.bubble > 0); return p ? { role: p.role, bubble: +p.bubble.toFixed(2), gesture: p.g, labelPx: +(Math.max(14, 12 / v.cam.z) * v.cam.z).toFixed(1) } : null; });
       step('a press on a person greets them: the role label shows', who && hi && hi.role === who.role && hi.bubble > 0 && hi.gesture === 'wave' && hi.labelPx >= 11.9, hi || who);
