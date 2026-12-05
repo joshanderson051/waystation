@@ -2062,6 +2062,12 @@ button.qol-row:hover .qol-lbl, button.qol-row:focus-visible .qol-lbl { color: va
 #statusbar.fit-3 .sb-hub { width: 36px; padding: 0; justify-content: center; }
 #statusbar.fit-4 #ro-power .ro-top, #statusbar.fit-4 #ro-people .ro-top, #statusbar.fit-4 #ro-rep .ro-top, #statusbar.fit-4 #ro-kit-workers .ro-top { display: none; }
 #statusbar.fit-5 .sb-left { display: none; }
+/* 2026-12-05 a phone with large balances: the two numbers still ran past their room and the store's + sat under the rank
+   ring. fit-6 sets the balances smaller and drops the Antimatter icon; fit-7 drops the credits icon too. */
+#statusbar.fit-6 .ro.credits .ro-val.hero { font-size: 15px; line-height: 18px; }
+#statusbar.fit-6 .ro.am .ro-val.big { font-size: 14px; line-height: 16px; }
+#statusbar.fit-6 .ro { padding: 0 4px; gap: 4px; }
+#statusbar.fit-6 #ro-am .ro-ic, #statusbar.fit-7 #ro-credits .ro-ic { display: none; }
 
 /* lv:css 2026-11-14 levels read as metals: bronze, silver, gold, the same three as the pin on a building's roof
    (engine/world.js). The ticks, the label and a small medal take the level's metal wherever a level is shown. */

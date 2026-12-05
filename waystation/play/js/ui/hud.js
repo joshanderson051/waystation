@@ -436,20 +436,21 @@ const UI = {
     if (typeof ResizeObserver !== 'undefined') {
       let queued = false;
       const watch = new ResizeObserver(() => { if (queued) return; queued = true; requestAnimationFrame(() => { queued = false; this.fitStatusBar(); }); });
-      for (const part of [el, ...el.querySelectorAll('.sb-left, .sb-center, .sb-right')]) watch.observe(part);
+      // the readouts too: a balance that grows widens its readout but not the bar, and the bar alone never told us
+      for (const part of [el, ...el.querySelectorAll('.sb-left, .sb-center, .sb-right, .sb-center > .ro')]) watch.observe(part);
     }
   },
   // The width steps in style.css are sized for an early game: a top rank title, a long town name or large balances need
   // more room than they leave, and the readouts ran into the rank block. So the bar also folds by what it holds: while
-  // the readouts do not fit, one more of the classes fit-1 to fit-5 goes on (rules at the end of style.css). It starts
+  // the readouts do not fit, one more of the classes fit-1 to fit-7 goes on (rules at the end of style.css). It starts
   // from none every time, so the bar unfolds again when there is room. Widths are offsetWidth on purpose: a readout's
   // "hit" animation scales it, and a scaled box must not read as too wide.
   fitStatusBar() {
     const sb = $('#statusbar'), c = sb && sb.querySelector('.sb-center'); if (!c) return;
-    const set = k => { for (let i = 1; i <= 5; i++) sb.classList.toggle('fit-' + i, i <= k); };
+    const set = k => { for (let i = 1; i <= 7; i++) sb.classList.toggle('fit-' + i, i <= k); };
     const fits = () => { let w = 0; for (const part of c.children) w += part.offsetWidth; return w <= c.clientWidth + 3; };
     let n = 0; set(0);
-    while (n < 5 && !fits()) set(++n);
+    while (n < 7 && !fits()) set(++n);
   },
   buildRail() {
     const el = $('#rail'); if (!el) return;
