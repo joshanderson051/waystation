@@ -790,7 +790,9 @@ const Store = (() => {
     try { proof = await n.buy(productId, await accountToken()); }
     catch (err) {
       const cancelled = err && (err.code === 'canceled' || err.code === 'cancelled');
-      const payload = { sku: entry.sku, granted: false, mode: 'native', ...(cancelled ? { cancelled: true } : { error: (err && err.code) || 'native-failed', message: (err && err.message) || 'The store could not complete the purchase.' }), ...(offer ? { offer: offer.id } : {}) };
+      // 'pending': the store took the request but someone else must approve it (Apple's Ask to Buy); it arrives through pending() once approved
+      const waiting = err && err.code === 'pending';
+      const payload = { sku: entry.sku, granted: false, mode: 'native', ...(cancelled ? { cancelled: true } : waiting ? { error: 'awaiting-approval', message: 'This purchase is waiting for approval. It arrives here as soon as it is approved.' } : { error: (err && err.code) || 'native-failed', message: (err && err.message) || 'The store could not complete the purchase.' }), ...(offer ? { offer: offer.id } : {}) };
       emit('purchase', payload);
       return { ok: false, ...payload };
     }

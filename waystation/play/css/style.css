@@ -2720,3 +2720,39 @@ span.pile.plain .art { width: 44px; height: 44px; }
 .offer-pop .pop-go::before, .offer-pop .pop-go .spine { display: none; }
 .offer-pop .pop-go:hover { filter: brightness(1.08); }
 @media (prefers-reduced-motion: reduce) { .rail-badge.am:not(.dot) { animation: none; } }
+/* === iPhone-app QA, December 2026 (start) === */
+/* Found with tools/ios-qa-*.mjs at the App Store app's phone sizes (393, 402, 440 and 375 px wide, and on its side).
+   Kept in one place at the end of the file so the two engine copies stay easy to compare. */
+/* a price on a gold button is written in the button's dark ink: bold text is pale everywhere else (b, strong), and pale
+   on gold read at 2:1 (the Muster and Place buttons of Battles) */
+.btn.primary b, .btn.primary strong, .btn.primary .num { color: inherit; }
+/* text buttons are buttons in a game, not web links: no underline, on any screen */
+.linkish:hover, .pop-off { text-decoration: none; }
+@media (max-width: 760px), ((pointer: coarse) and (max-width: 1023px)) {
+  /* a dialog is never wider than the screen. Its one-line heading (LOAN DESK · DAY 031 · <trading house>) used to set
+     the width of the whole dialog, so with a long house name the amount field and Cancel ran off the right edge */
+  #modal { grid-template-columns: minmax(0, 1fr); }
+  #modal .box { min-width: 0; }
+  #modal .modal-head, #modal-tag { min-width: 0; }
+  #modal-tag { flex: 0 1 auto; }
+  /* the two smallest buttons of the top bar (Store +, the menu) take a 44 px touch without growing on the bar */
+  .ro .plus, .sb-btn { position: relative; }
+  .ro .plus::after, .sb-btn::after { content: ''; position: absolute; inset: -6px; }
+  .sb-btn::after { inset: -4px; }
+  /* text buttons take a 44 px touch too (Forgot your password?, Back to sign in, Do not show offers) */
+  .pfoot .linkish, .perr .linkish, .pop-off { display: inline-flex; align-items: center; min-height: 44px; }
+  /* iOS zooms the page into any field written under 16 px: the recovery phrase and save-data boxes were 12 px */
+  textarea.input.io, .restore .input { font-size: 16px; }
+  label.gate { min-height: 44px; align-items: center; }
+  /* a celebration band never lies over a dialog or a sheet: it covered their title and their close button for its four seconds */
+  #modal.open ~ #celebrate, #sheet.open ~ #celebrate { visibility: hidden; }
+  /* and with a panel open it sits just above the dock, as a notice does: under the top bar it lay on the panel's title
+     and close button for as long as it played (several in a row after a big collect or a level-up) */
+  body[data-panel]:not([data-peek]) .cele-wrap { top: auto; bottom: calc(var(--dock-h) + 8px); }
+  /* nothing is written under 12 px */
+  .rail-lbl { font-size: 12px; letter-spacing: .03em; }
+  .rail-badge, .ptab-badge, .tier-chip, .lvl-n, .pips .pnum, .kit-era, .collect-fab .cf-key { font-size: 12px; }
+  #condition { font-size: 12px; letter-spacing: .06em; }
+  #sheet small, #modal small, #panel small { font-size: max(12px, .83em); }
+}
+/* === iPhone-app QA, December 2026 (end) === */

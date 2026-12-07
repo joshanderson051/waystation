@@ -696,7 +696,7 @@ const UI = {
     if (!this.isGuest()) return;
     this._nudgeMark();
     Overlays.modal({ kind: 'confirm', icon: 'cloud', tag: 'Cloud save', title: 'Keep this station safe',
-      html: `Right now this station is saved on this device only. Clearing the browser's data, or changing phone or computer, loses it.<br><br>A free account keeps it safe, opens it on any device, and adds <b>${this.ACCOUNT_BONUS} Antimatter</b> as a thank-you.`,
+      html: `Right now this station is saved on this device only. ${IN_STORE_APP() ? 'Deleting the app, or changing phone,' : 'Clearing the browser\'s data, or changing phone or computer,'} loses it.<br><br>A free account keeps it safe, opens it on any device, and adds <b>${this.ACCOUNT_BONUS} Antimatter</b> as a thank-you.`,
       actions: [{ label: 'Create a free account', primary: true, icon: 'cloud', fn: () => this.openPortal('login') }, { label: 'Not now', ghost: true }] });
   },
   guestCardDue() {
@@ -1405,6 +1405,7 @@ const UI = {
     if (!d) return;
     const item = StoreAdapter.catalog().find(i => i.sku === d.sku) || {};
     if (d.cancelled) { if (d.sku) this.toast('Purchase cancelled', 'info', { chip: 'Store' }); return; }
+    if (d.error === 'awaiting-approval') { this.toast(d.message, 'info', { chip: 'Store', ms: 7000 }); return; }   // Ask to Buy: not a failure
     if (d.error) { this.toast(d.message || `Purchase failed (${d.error})`, 'bad', { chip: 'Store' }); Sound.error(); if (d.error === 'offer-unavailable') this.shopRefresh({ force: true }); return; }
     if (d.treasury && d.restored) { if (d.balance) { this.shop().treasury.data = d.balance; this.shop().treasury.why = null; } this.refresh(); return; }   // restore() says how many
     if (d.treasury) { this.treasurySheet(d); this.refresh(); return; }   // signed in: it went into the Treasury
@@ -1464,8 +1465,8 @@ const UI = {
   showStoodDown() {
     /*qa:stood3*/ if (Overlays._modal && Overlays._modal.lock) return;
     try { this.setSpeed(0); } catch (e) { /* the title is still up: nothing runs yet */ }
-    Overlays.modal({ kind: 'alert', icon: 'info', tag: 'Save', title: 'Open in another tab', dismissible: false, lock: true,
-      html: 'This station is now open in another tab or window, and that one holds the save. Nothing more done here will be kept.',
+    Overlays.modal({ kind: 'alert', icon: 'info', tag: 'Save', title: IN_STORE_APP() ? 'Open somewhere else' : 'Open in another tab', dismissible: false, lock: true,
+      html: IN_STORE_APP() ? 'This station is now open somewhere else on this device, and that one holds the save. Nothing more done here will be kept.' : 'This station is now open in another tab or window, and that one holds the save. Nothing more done here will be kept.',
       actions: [{ label: 'Play here instead', primary: true, fn: () => location.reload() }] });
   },
   showAway(d) {
@@ -1495,7 +1496,7 @@ const UI = {
   portalHtml() {
     const tab = this._portalTab, avail = AccountAdapter.available(), active = tab === 'forgot' || tab === 'sent' ? 'login' : tab;
     const tabs = tab === 'reset' ? '' : `<div class="panel-tabs portal-tabs" role="tablist">${[['login', 'Sign in'], ['signup', 'Create account'], ['recover', 'Recover']].map(([id, l]) => `<button type="button" class="ptab${id === active ? ' active' : ''}" data-portal="tab:${id}" role="tab" aria-selected="${id === active}">${l}</button>`).join('')}</div>`;
-    if (!avail) return `<div class="portal" data-tab="${tab}">${tabs}<p class="portal-off">${icon('cloud', 16)}<span>Cloud saves are not connected on this build yet. Your profile is saved in this browser; export it from Settings ${GLYPH.arrow} Save data to move it.</span></p></div>`;
+    if (!avail) return `<div class="portal" data-tab="${tab}">${tabs}<p class="portal-off">${icon('cloud', 16)}<span>Cloud saves are not connected on this build yet. Your profile is saved ${IN_STORE_APP() ? 'on this device' : 'in this browser'}; export it from Settings ${GLYPH.arrow} Save data to move it.</span></p></div>`;
     const pw = (label, hint) => `<label class="pfield"><span class="label">${label}</span><span class="pinput"><input type="password" id="pf-pass" class="input" minlength="10" autocomplete="${tab === 'login' ? 'current-password' : 'new-password'}" spellcheck="false"><button type="button" class="btn icon ghost peek" data-portal="peek" title="Show password" aria-label="Show password">${icon('eye', 16)}</button></span>${hint ? `<span class="phint">${hint}</span>` : ''}</label>`;
     const email = `<label class="pfield"><span class="label">Email</span><input type="email" id="pf-email" class="input" autocomplete="email" spellcheck="false" placeholder="you@example.com"></label>`;
     const submit = (icn, label) => `<button type="button" class="btn big primary psubmit" data-portal="submit">${icon(icn, 16)}<span>${label}</span></button>`;
@@ -1625,14 +1626,14 @@ const UI = {
         return `<button type="button" class="save-card" data-save="${key}"><span class="save-head">${icon(icn, 18)}<span>${title}</span></span><span class="save-name">${esc(s.name || 'Station')}</span>` +
           `<span class="kv tight"><span>Day</span><span class="num">${Fmt.n(s.day || 1)}</span><span>Level</span><span class="num">${s.level || 1}</span><span>Credits</span><span class="num amber">${Fmt.n(s.credits || 0)}</span><span>Antimatter</span><span class="num c-am">${Fmt.n(s.am || 0)}</span><span>Sectors</span><span class="num">${s.sectors != null ? Fmt.n(s.sectors) : 1}</span>${s.rank ? `<span>Rank</span><span class="num">${esc(String(s.rank.level || s.rank))}</span>` : ''}</span>` +
           `<span class="save-when micro">${when ? `${Fmt.ago(Date.now() - when)} ago ${MID2} ${new Date(when).toLocaleString()}` : 'time unknown'}</span>` +
-          `<span class="btn${key === 'cloud' ? ' primary' : ''} save-pick">${key === 'cloud' ? 'Use the cloud save' : 'Keep this browser\u2019s'}</span></button>`;
+          `<span class="btn${key === 'cloud' ? ' primary' : ''} save-pick">${key === 'cloud' ? 'Use the cloud save' : IN_STORE_APP() ? 'Keep this device\u2019s' : 'Keep this browser\u2019s'}</span></button>`;
       };
       let settled = false;
       const finish = v => { if (settled) return; settled = true; resolve(v); };
       Overlays.sheet({
         id: 'chooser', hue: 'ice', wide: true, dismissible: false,
-        html: `<div class="sheet-kicker">Cloud save</div><h2 class="sheet-title">Two saves have moved on</h2><p class="sheet-lead">This browser and your cloud save both changed since they last matched. Keep one; the other is replaced.</p>` +
-          `<div class="save-cards">${card('local', 'This browser', 'station', req && req.local)}${card('cloud', 'Cloud save', 'cloud', req && req.cloud)}</div>`,
+        html: `<div class="sheet-kicker">Cloud save</div><h2 class="sheet-title">Two saves have moved on</h2><p class="sheet-lead">${IN_STORE_APP() ? 'This device' : 'This browser'} and your cloud save both changed since they last matched. Keep one; the other is replaced.</p>` +
+          `<div class="save-cards">${card('local', IN_STORE_APP() ? 'This device' : 'This browser', 'station', req && req.local)}${card('cloud', 'Cloud save', 'cloud', req && req.cloud)}</div>`,
         actions: [], onClose: () => finish('cloud'),
       });
       $('#sheet .save-cards').addEventListener('click', e => { const c = e.target.closest('.save-card'); if (!c) return; const pick = c.dataset.save; finish(pick); Overlays.closeSheet(); });
@@ -1652,13 +1653,13 @@ const UI = {
     AccountAdapter.syncNow().then(res => { if (btn) btn.classList.remove('busy'); if (res && res.ok) this.toast('Cloud save up to date', 'good', { icon: 'cloud', chip: 'Account' }); else this.toast((res && res.why) || 'Sync failed', 'warn', { icon: 'cloud', chip: 'Account' }); this.refresh(); });
   },
   accountSignOut() {
-    this.confirm('Sign out?', 'Your profile stays in this browser and keeps playing locally. Sign in again any time to sync.', () => { AccountAdapter.logout().then(() => this.refresh()); }, { yes: 'Sign out', tag: 'Cloud save' });
+    this.confirm('Sign out?', IN_STORE_APP() ? 'Your profile stays on this device and keeps playing here. Sign in again any time to sync.' : 'Your profile stays in this browser and keeps playing locally. Sign in again any time to sync.', () => { AccountAdapter.logout().then(() => this.refresh()); }, { yes: 'Sign out', tag: 'Cloud save' });
   },
   accountDelete() {
     // In the App Store app an account made with Sign in with Apple has no password: Apple confirms it is the player instead
     const apple = AccountAdapter.appleAvailable();
     const done = res => { if (res && res.ok) this.toast('Account deleted. This device keeps its local profile.', 'info', { icon: 'cloud', chip: 'Account' }); else if (!(res && res.code === 'canceled')) { this.toast((res && res.why) || 'The account was not deleted', 'bad', { chip: 'Account' }); Sound.error(); } this.refresh(); };
-    this.confirm('Delete your account?', 'The cloud save and the account are erased. The profile in this browser stays until you reset it.', () => {
+    this.confirm('Delete your account?', IN_STORE_APP() ? 'The cloud save and the account are erased. The profile on this device stays until you reset it.' : 'The cloud save and the account are erased. The profile in this browser stays until you reset it.', () => {
       Overlays.modal({ kind: 'confirm', icon: 'bad', tag: `Cloud save ${MID2} delete`, title: 'Confirm with your password', html: apple ? 'This cannot be undone. Signed in with Apple and never set a password? Choose Confirm with Apple instead.' : 'This cannot be undone.', extra: '<input type="password" id="acct-del-pass" class="input" autocomplete="current-password" placeholder="Password" aria-label="Password">',
         actions: [{ label: 'Delete account', danger: true, fn: () => { const pw = ($('#acct-del-pass') || {}).value || ''; AccountAdapter.deleteAccount(pw).then(done); } },
           ...(apple ? [{ label: 'Confirm with Apple instead', fn: () => { AccountAdapter.deleteAccountWithApple().then(done); } }] : []), { label: 'Cancel', ghost: true }] });
@@ -1670,7 +1671,7 @@ const UI = {
     const st = d.state;
     if (st === 'signed-in' || st === 'synced') setTimeout(() => this.payAccountBonus(), 1500);
     if (st === 'signed-in') { this._acctOffline = false; this._acctLastErr = null; this.toast(`Signed in as ${d.email || (AccountAdapter.state().user || {}).email || 'your account'}`, 'good', { icon: 'cloud', chip: 'Account' }); }
-    else if (st === 'signed-out') { this._acctOffline = false; this.toast(d.why ? `Signed out: ${d.why}` : 'Signed out. Your profile stays in this browser.', d.why ? 'warn' : 'info', { icon: 'cloud', chip: 'Account' }); }
+    else if (st === 'signed-out') { this._acctOffline = false; this.toast(d.why ? `Signed out: ${d.why}` : (IN_STORE_APP() ? 'Signed out. Your profile stays on this device.' : 'Signed out. Your profile stays in this browser.'), d.why ? 'warn' : 'info', { icon: 'cloud', chip: 'Account' }); }
     else if (st === 'synced') { if (this._acctOffline) this.toast('Back online. Cloud save up to date.', 'good', { icon: 'cloud', chip: 'Account' }); this._acctOffline = false; this._acctLastErr = null; }
     else if (st === 'conflict') this.toast('Both saves changed: choose which one to keep.', 'warn', { icon: 'cloud', chip: 'Account' });
     else if (st === 'error') { const msg = d.message || d.why || 'Cloud save error'; if (this._acctLastErr !== msg) { this._acctLastErr = msg; this.toast(msg, 'warn', { icon: 'cloud', chip: 'Account' }); } }
