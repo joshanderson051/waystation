@@ -1,0 +1,1432 @@
+// ============================================================
+// BUILD THE AGES — ui/battle-view.js
+// The fight screen (BATTLES.md sections 1, 5, 7 and "Fight screen as built"): the full-screen scene a player watches
+// and plays a raid in, and the replay viewer. Never loaded with the page: ui/battle-panel.js fetches it the first
+// time a fight or a replay opens, the way ui/interiors.js fetches ui/interior-view.js. A game with no battles
+// (Port Solace's own build) never asks for it.
+//
+//   BattleView.open({ base, army, seed, world, opponent: { name, trophies, league }, mode: 'fight' | 'replay',
+//                     commands, onEnd(result, commands) [, townLevel, region, speed, onClose()] })  -> true | false
+//   BattleView.showOutcome({ trophies, trophiesNow, loot: { money, medals }, moneyText, league, promoted, note })
+//   BattleView.close()
+//
+// What is shown is what the core computed. The view owns no rule: it gives the player's taps to BattleCore.command at
+// the tick the battle stands at and keeps every command the core accepted (the server replays exactly those), calls
+// BattleCore.step on a fixed 100 ms tick from an accumulator, and draws between ticks from battle.U and the tick's
+// events. Arrows in flight, lunges, dust and health bars are decoration laid over that state and never feed back.
+//
+// Its own PIXI.Application in its own canvas (PIXI is on the page for the town), so the town's engine is untouched;
+// the town's frame loop is stopped while the fight covers it. The world's ground and building pictures are the art
+// pack's; units and defence pieces are the pack's group `battle` when a world has it, and stand-ins drawn here until
+// then (townsfolk sheets in the team colour with each role's gear, defence pieces built from blocks).
+//
+// Classic script; exports the global BattleView.
+// ============================================================
+'use strict';
+
+const BattleView = (() => {
+  const TAU = Math.PI * 2;
+  const HW = 33, RATIO = 0.76, HH = HW * RATIO;             // engine/stage.js: ISO_HW, ISO_RATIO (a cell is a diamond 2 HW by 2 HH)
+  const TICK = 100, FX = 1000;                               // ms a tick; fixed-point units a cell (BattleCore.rules.CELL)
+  const MAX_STEPS = 24;                                      // ticks drawn with their events in one frame; more than that is caught up silently
+  const HOLD_MS = 230, HOLD_EVERY = 115, TAP_SLOP = 9;       // a held finger starts dropping after this long, then this often; a tap may wander this far
+  const BAKE = 3;                                            // stand-in pictures are drawn at this many texture px per world px
+
+  const clamp = (v, a, b) => v < a ? a : v > b ? b : v, lerp = (a, b, t) => a + (b - a) * t;
+  const ease = t => 1 - (1 - t) * (1 - t) * (1 - t), rand = (a, b) => a + Math.random() * (b - a);
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+  const glob = { get pack() { return typeof ARTPACK !== 'undefined' && ARTPACK && typeof ARTPACK.url === 'function' ? ARTPACK : null; },
+    get worldArt() { return typeof WORLDART !== 'undefined' && WORLDART ? WORLDART : null; },
+    get regionArt() { return typeof REGIONART !== 'undefined' && REGIONART ? REGIONART : null; },
+    get theme() { return typeof GAME_THEME !== 'undefined' && GAME_THEME ? GAME_THEME : {}; },
+    get overlays() { return typeof Overlays !== 'undefined' && Overlays && typeof Overlays.sheet === 'function' && document.getElementById('sheet') ? Overlays : null; },
+    get sound() { return typeof Sound !== 'undefined' && Sound && typeof Sound._ok === 'function' ? Sound : null; },
+    get reduced() { try { return typeof Motion !== 'undefined' && Motion && typeof Motion.reduced === 'function' ? !!Motion.reduced() : matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { return false; } },
+    get townTicker() { try { return typeof EngineStage !== 'undefined' && EngineStage && EngineStage.app && EngineStage.app.ticker ? EngineStage.app.ticker : null; } catch (e) { return null; } },
+    get lowTier() { try { return typeof Engine !== 'undefined' && !!Engine && !!Engine.perf && Engine.perf.tier === 0; } catch (e) { return false; } },
+  };
+
+  // ---------------------------------------------------------------- colour
+  function rgb(hex) { const h = String(hex || '#888').replace('#', ''); const n = parseInt(h.length === 3 ? h.replace(/./g, '$&$&') : h.slice(0, 6), 16) || 0; return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
+  const hex = (r, g, b) => '#' + [r, g, b].map(v => clamp(Math.round(v), 0, 255).toString(16).padStart(2, '0')).join('');
+  const toInt = c => { const p = rgb(c); return (p[0] << 16) | (p[1] << 8) | p[2]; };
+  function mix(a, b, t) { const p = rgb(a), q = rgb(b); return hex(lerp(p[0], q[0], t), lerp(p[1], q[1], t), lerp(p[2], q[2], t)); }
+  const lighten = (c, t) => mix(c, '#ffffff', t), darken = (c, t) => mix(c, '#000000', t);
+  function hueOf(c) { const [r, g, b] = rgb(c).map(v => v / 255), mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn; if (!d) return 0; const h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; return (h * 60 + 360) % 360; }
+  // The defenders' colour: the same in every fight of a world, and never close to the attackers' own.
+  function rivalOf(team) { const h = hueOf(team); return h > 180 && h < 280 ? '#F29A1F' : '#2D6BE4'; }
+
+  // ---------------------------------------------------------------- drawing stand-ins (2D canvas, baked once a fight)
+  function canvas(w, h) { const c = document.createElement('canvas'); c.width = Math.max(1, Math.ceil(w)); c.height = Math.max(1, Math.ceil(h)); return c; }
+  // Brighter and cleaner than the photographs they come from: saturation and a lift, by hand (Safari has no ctx.filter).
+  function brighten(cv, sat, lift) {
+    try {
+      const g = cv.getContext('2d', { willReadFrequently: true }), im = g.getImageData(0, 0, cv.width, cv.height), d = im.data;
+      for (let i = 0; i < d.length; i += 4) {
+        if (!d[i + 3]) continue;
+        const r = d[i], gr = d[i + 1], b = d[i + 2], l = 0.3 * r + 0.59 * gr + 0.11 * b;
+        d[i] = clamp((l + (r - l) * sat) * lift, 0, 255); d[i + 1] = clamp((l + (gr - l) * sat) * lift, 0, 255); d[i + 2] = clamp((l + (b - l) * sat) * lift, 0, 255);
+      }
+      g.putImageData(im, 0, 0);
+    } catch (e) { /* a picture from another origin cannot be read: it stays as it is */ }
+    return cv;
+  }
+
+  // One painter for everything built from blocks: grid units are cells from the piece's own centre, z is world px up.
+  function Blocks(g, ox, oy, s) {
+    const P = (x, y, z) => [ox + (x - y) * HW * s, oy + (x + y) * HH * s - (z || 0) * s];
+    const face = (pts, fill, line) => { g.beginPath(); pts.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.closePath(); g.fillStyle = fill; g.fill(); if (line !== false) { g.lineWidth = Math.max(1, 0.55 * s); g.strokeStyle = line || 'rgba(45,28,12,.6)'; g.lineJoin = 'round'; g.stroke(); } };
+    const api = {
+      P, face,
+      // a box on the footprint [x0,x1] x [y0,y1] from z0 up to z1; m = { top, left, right } (left faces +y, right faces +x)
+      box(x0, y0, x1, y1, z0, z1, m, lines) {
+        face([P(x0, y1, z0), P(x1, y1, z0), P(x1, y1, z1), P(x0, y1, z1)], m.left);
+        face([P(x1, y0, z0), P(x1, y1, z0), P(x1, y1, z1), P(x1, y0, z1)], m.right);
+        face([P(x0, y0, z1), P(x1, y0, z1), P(x1, y1, z1), P(x0, y1, z1)], m.top);
+        if (lines) {                                         // courses of stone, or the joints between planks
+          g.save(); g.lineWidth = Math.max(1, 0.4 * s); g.strokeStyle = m.joint || 'rgba(45,28,12,.22)';
+          const n = Math.max(1, Math.round((z1 - z0) / lines));
+          for (let i = 1; i < n; i++) { const z = z0 + (z1 - z0) * i / n; let a = P(x0, y1, z), b = P(x1, y1, z); g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); a = P(x1, y0, z); g.moveTo(b[0], b[1]); g.lineTo(a[0], a[1]); g.stroke(); }
+          g.restore();
+        }
+        return api;
+      },
+      // a four-sided roof to a point over the same footprint
+      spire(x0, y0, x1, y1, z0, z1, m) {
+        const a = P((x0 + x1) / 2, (y0 + y1) / 2, z1);
+        face([P(x0, y1, z0), P(x1, y1, z0), a], m.left); face([P(x1, y0, z0), P(x1, y1, z0), a], m.right);
+        return api;
+      },
+      // a pitched roof with its ridge along x
+      gable(x0, y0, x1, y1, z0, z1, m) {
+        const ym = (y0 + y1) / 2;
+        face([P(x0, y1, z0), P(x1, y1, z0), P(x1, ym, z1), P(x0, ym, z1)], m.left);
+        face([P(x1, y0, z0), P(x1, y1, z0), P(x1, ym, z1)], m.right);
+        return api;
+      },
+      pole(x, y, z0, z1, colour, w) { const a = P(x, y, z0), b = P(x, y, z1); g.lineCap = 'round'; g.strokeStyle = 'rgba(45,28,12,.75)'; g.lineWidth = (w || 1.6) * s + s * 0.8; g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke(); g.strokeStyle = colour; g.lineWidth = (w || 1.6) * s; g.stroke(); return api; },
+      flag(x, y, z, colour, len) { const a = P(x, y, z), l = (len || 9) * s; g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(a[0] + l, a[1] + l * 0.28); g.lineTo(a[0] + l * 0.15, a[1] + l * 0.62); g.lineTo(a[0], a[1] + l * 0.6); g.closePath(); g.fillStyle = colour; g.fill(); g.lineWidth = Math.max(1, 0.5 * s); g.strokeStyle = 'rgba(45,28,12,.7)'; g.stroke(); return api; },
+      beam(a, b, colour, w) { const p = P(a[0], a[1], a[2]), q = P(b[0], b[1], b[2]); g.lineCap = 'round'; g.strokeStyle = 'rgba(45,28,12,.8)'; g.lineWidth = w * s + s; g.beginPath(); g.moveTo(p[0], p[1]); g.lineTo(q[0], q[1]); g.stroke(); g.strokeStyle = colour; g.lineWidth = w * s; g.stroke(); return api; },
+      ball(x, y, z, r, colour) { const p = P(x, y, z); const gr = g.createRadialGradient(p[0] - r * s * 0.3, p[1] - r * s * 0.35, r * s * 0.1, p[0], p[1], r * s); gr.addColorStop(0, lighten(colour, 0.45)); gr.addColorStop(1, darken(colour, 0.25)); g.beginPath(); g.arc(p[0], p[1], r * s, 0, TAU); g.fillStyle = gr; g.fill(); g.lineWidth = Math.max(1, 0.5 * s); g.strokeStyle = 'rgba(45,28,12,.7)'; g.stroke(); return api; },
+    };
+    return api;
+  }
+  const MAT = [   // by defence level: timber, stone, dressed stone
+    { top: '#DDB274', left: '#BC8A4C', right: '#93652F', joint: 'rgba(70,40,12,.28)', cap: '#8A5A2C' },
+    { top: '#DDD3BC', left: '#BDB096', right: '#8E826A', joint: 'rgba(60,50,35,.3)', cap: '#8E8878' },
+    { top: '#EFE6CF', left: '#D3C6A8', right: '#A3967A', joint: 'rgba(70,60,40,.26)', cap: '#A39A82' },
+  ];
+  const ROOF = { top: '#D9683E', left: '#C4532F', right: '#9C3D22' }, TIMBER = { top: '#B98850', left: '#9A6C3A', right: '#7A5128' }, IRON = '#4A4E57';
+  const tone = (m, k) => ({ top: k < 0 ? darken(m.top, -k) : lighten(m.top, k), left: k < 0 ? darken(m.left, -k) : lighten(m.left, k), right: k < 0 ? darken(m.right, -k) : lighten(m.right, k), joint: m.joint });
+
+  // A defence piece without a picture of its own: the one painter every screen shares (js/battle-pieces.js), so a
+  // world with no battle art shows the same walls in its town, on its cards and here.
+  const drawPiece = (id, lvl, rival, mask) => BattlePieces.draw(id, lvl, rival, mask, BAKE);
+  // A building whose picture did not arrive: a plain house in its tier's colour, so the town is still whole.
+  function drawHouse(tier, lvl) {
+    const s = BAKE, w = 2 * HW * s + 8 * s, h = 130 * s, cv = canvas(w, h), g = cv.getContext('2d'), ox = w / 2, oy = h - HH * s - 4 * s, B = Blocks(g, ox, oy, s);
+    const wall = [MAT[2], { top: '#F1E6CF', left: '#E3CFA6', right: '#BFA77A' }, { top: '#F1E0D0', left: '#E2BFA2', right: '#BD9474' }, { top: '#E6ECF2', left: '#C9D3DE', right: '#A2AEBC' }, { top: '#F4EBD0', left: '#E6D39A', right: '#C0A965' }][tier] || MAT[1];
+    const a = tier === 0 ? 0.44 : 0.38, z = (tier === 0 ? 30 : 18 + tier * 3) + lvl * 5;
+    B.box(-a, -a, a, a, 0, z, wall, 8);
+    g.fillStyle = 'rgba(40,26,14,.8)'; const d = [B.P(-0.07, a, 0), B.P(0.09, a, 0), B.P(0.09, a, z * 0.5), B.P(-0.07, a, z * 0.5)]; B.face(d, '#4A2F1A');
+    if (tier === 0) B.spire(-a - 0.04, -a - 0.04, a + 0.04, a + 0.04, z, z + 26, ROOF).pole(0, 0, z + 24, z + 40, '#6B4A2A', 1.4).flag(0, 0, z + 40, '#F4C542', 11);
+    else B.gable(-a - 0.04, -a - 0.04, a + 0.04, a + 0.04, z, z + 15, ROOF);
+    return { cv, ax: ox / w, ay: oy / h };
+  }
+  function drawRubble(seed, big) {
+    const s = 2, w = 2 * HW * s, h = 2 * HH * s + 20 * s, cv = canvas(w, h), g = cv.getContext('2d'), ox = w / 2, oy = h - HH * s;
+    let st = seed * 7919 + 13; const r = () => { st = (st * 1103515245 + 12345) & 0x7fffffff; return st / 0x7fffffff; };
+    g.save(); g.translate(ox, oy); g.scale(1, RATIO);
+    const gr = g.createRadialGradient(0, 0, 4 * s, 0, 0, HW * s * 0.95); gr.addColorStop(0, 'rgba(34,26,18,.72)'); gr.addColorStop(0.6, 'rgba(44,34,22,.45)'); gr.addColorStop(1, 'rgba(48,36,24,0)');
+    g.fillStyle = gr; g.beginPath(); g.arc(0, 0, HW * s, 0, TAU); g.fill(); g.restore();
+    const B = Blocks(g, ox, oy, s), n = big ? 30 : 20;
+    const stones = []; for (let i = 0; i < n; i++) stones.push([(r() - 0.5) * 0.74, (r() - 0.5) * 0.74, 0.025 + r() * r() * 0.075, 1 + r() * r() * (big ? 7 : 5), r()]);
+    stones.sort((a, b) => (a[0] + a[1]) - (b[0] + b[1]));
+    for (const [x, y, k, z, c] of stones) { const m = c < 0.35 ? MAT[1] : c < 0.6 ? TIMBER : c < 0.8 ? ROOF : MAT[2]; B.box(x - k, y - k * (0.6 + c * 0.6), x + k, y + k * (0.6 + c * 0.6), 0, z, tone(m, -0.2 - c * 0.14)); }
+    for (let i = 0; i < (big ? 5 : 3); i++) { const a = B.P((r() - 0.5) * 0.6, (r() - 0.5) * 0.6, 2), d = (r() - 0.5) * 2; g.lineCap = 'round'; g.strokeStyle = 'rgba(40,24,10,.85)'; g.lineWidth = 3.4 * s; g.beginPath(); g.moveTo(a[0] - 9 * s, a[1] - d * 3 * s); g.lineTo(a[0] + 9 * s, a[1] + d * 3 * s); g.stroke(); g.strokeStyle = '#7A5630'; g.lineWidth = 2.2 * s; g.stroke(); }   // a few fallen beams
+    return { cv, ax: 0.5, ay: oy / h };
+  }
+
+  // The small pictures every effect is made of, on one sheet so they draw in one batch.
+  const FX_CELLS = { puff: [0, 0, 64, 64], glow: [64, 0, 64, 64], ring: [128, 0, 128, 128], shade: [0, 64, 64, 32], tring: [64, 64, 64, 32], spark: [0, 96, 16, 16], chunk: [16, 96, 12, 12], arrow: [32, 96, 28, 8],
+    stone: [0, 112, 16, 16], plus: [16, 112, 16, 16], star: [32, 104, 24, 24], bolt: [64, 96, 28, 8], white: [96, 96, 8, 8], crack: [0, 128, 96, 96], leaf: [100, 110, 10, 10], aura: [128, 128, 96, 48], cross: [96, 128, 28, 28] };
+  function drawFxSheet() {
+    const cv = canvas(256, 256), g = cv.getContext('2d');
+    const radial = (x, y, r, stops) => { const gr = g.createRadialGradient(x, y, 0, x, y, r); stops.forEach(([o, c]) => gr.addColorStop(o, c)); g.fillStyle = gr; g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill(); };
+    radial(32, 32, 31, [[0, 'rgba(255,255,255,.95)'], [0.45, 'rgba(255,255,255,.6)'], [0.8, 'rgba(255,255,255,.16)'], [1, 'rgba(255,255,255,0)']]);                       // puff
+    radial(96, 32, 31, [[0, 'rgba(255,255,255,1)'], [0.25, 'rgba(255,255,255,.55)'], [0.6, 'rgba(255,255,255,.14)'], [1, 'rgba(255,255,255,0)']]);                      // glow
+    g.save(); g.translate(192, 64); g.lineWidth = 7; g.strokeStyle = 'rgba(255,255,255,.95)'; g.beginPath(); g.arc(0, 0, 56, 0, TAU); g.stroke(); g.lineWidth = 14; g.strokeStyle = 'rgba(255,255,255,.18)'; g.stroke(); g.restore();   // ring
+    g.save(); g.translate(32, 80); g.scale(1, 0.5); radial(0, 0, 31, [[0, 'rgba(10,22,12,.9)'], [0.55, 'rgba(10,22,12,.5)'], [1, 'rgba(10,22,12,0)']]); g.restore();           // shade
+    g.save(); g.translate(96, 80); g.scale(1, 0.5); g.lineWidth = 5; g.strokeStyle = '#fff'; g.beginPath(); g.arc(0, 0, 26, 0, TAU); g.stroke(); g.globalAlpha = 0.28; g.fillStyle = '#fff'; g.fill(); g.restore();   // tring
+    radial(8, 104, 7.5, [[0, '#fff'], [0.5, 'rgba(255,255,255,.9)'], [1, 'rgba(255,255,255,0)']]);                                                                      // spark
+    g.fillStyle = '#fff'; g.beginPath(); g.moveTo(17, 99); g.lineTo(25, 97); g.lineTo(27, 105); g.lineTo(20, 107); g.closePath(); g.fill();                              // chunk
+    g.fillStyle = '#5A3A1C'; g.fillRect(33, 99.2, 21, 1.8); g.fillStyle = '#E9EDF2'; g.beginPath(); g.moveTo(59, 100); g.lineTo(52, 97); g.lineTo(52, 103); g.closePath(); g.fill();   // arrow
+    g.fillStyle = '#F4F1E6'; g.beginPath(); g.moveTo(33, 100); g.lineTo(38, 97.2); g.lineTo(40, 100); g.lineTo(38, 102.8); g.closePath(); g.fill();
+    { const gr = g.createRadialGradient(6, 117, 1, 8, 120, 7.5); gr.addColorStop(0, '#E8E4DA'); gr.addColorStop(1, '#6F6A60'); g.fillStyle = gr; g.beginPath(); g.arc(8, 120, 7, 0, TAU); g.fill(); g.lineWidth = 1; g.strokeStyle = 'rgba(40,30,20,.8)'; g.stroke(); }   // stone
+    g.fillStyle = '#fff'; g.fillRect(22, 114, 4, 12); g.fillRect(18, 118, 12, 4);                                                                                         // plus
+    g.save(); g.translate(44, 116); g.fillStyle = '#fff'; g.beginPath(); for (let i = 0; i < 8; i++) { const a = i * TAU / 8, r = i % 2 ? 2.6 : 11; g.lineTo(Math.cos(a) * r, Math.sin(a) * r); } g.closePath(); g.fill(); g.restore();   // star
+    g.fillStyle = '#3B3F47'; g.fillRect(65, 98.6, 22, 2.8); g.fillStyle = '#F2F4F7'; g.beginPath(); g.moveTo(92, 100); g.lineTo(84, 96.5); g.lineTo(84, 103.5); g.closePath(); g.fill();   // bolt
+    g.fillStyle = '#fff'; g.fillRect(96, 96, 8, 8);                                                                                                                       // white
+    g.save(); g.translate(48, 176); g.lineCap = 'round'; g.lineJoin = 'round';                                                                                           // crack
+    const crack = (pts, w) => { g.beginPath(); pts.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.strokeStyle = 'rgba(20,12,6,.9)'; g.lineWidth = w; g.stroke(); g.strokeStyle = 'rgba(255,240,210,.35)'; g.lineWidth = w * 0.3; g.translate(0.8, 0.8); g.stroke(); g.translate(-0.8, -0.8); };
+    crack([[-6, -40], [2, -24], [-8, -10], [4, 4], [-4, 20], [6, 38]], 3.2); crack([[2, -24], [20, -30], [32, -22]], 2.4); crack([[-8, -10], [-26, -4], [-36, 6]], 2.4); crack([[4, 4], [22, 12], [30, 26]], 2.2); crack([[-4, 20], [-20, 30]], 2);
+    g.restore();
+    g.fillStyle = '#fff'; g.beginPath(); g.ellipse(105, 115, 4.5, 2.4, 0.6, 0, TAU); g.fill();                                                                             // leaf
+    g.save(); g.translate(176, 152); g.scale(1, 0.5); radial(0, 0, 46, [[0, 'rgba(255,255,255,0)'], [0.55, 'rgba(255,255,255,.1)'], [0.82, 'rgba(255,255,255,.75)'], [1, 'rgba(255,255,255,0)']]); g.restore();   // aura
+    g.save(); g.translate(110, 142); g.lineCap = 'round'; g.strokeStyle = '#fff'; g.lineWidth = 5; g.beginPath(); g.moveTo(-9, -9); g.lineTo(9, 9); g.moveTo(9, -9); g.lineTo(-9, 9); g.stroke(); g.restore();   // cross
+    return cv;
+  }
+
+  // ---------------------------------------------------------------- stand-in units
+  // Until a world has its battle pictures, each role is one of the townsfolk's own walking sheets with the role's
+  // gear drawn on, a band of the team colour and a dark edge so it reads at 15 px; riders and engines are drawn here.
+  // Every stand-in sheet has the townsfolk's layout (8 columns; rows front, back, left, right, idle).
+  const STAND = {
+    line:    { from: ['security', 'crew'], h: 38, gear: 'shield spear' },
+    ranged:  { from: ['crew', 'dockworker'], h: 36, gear: 'bow' },
+    shield:  { from: ['security', 'officer'], h: 46, gear: 'tower' },
+    raider:  { from: ['dockworker', 'crew'], h: 34, gear: 'sack' },
+    breaker: { from: ['dockworker', 'crew'], h: 38, gear: 'mallet' },
+    cavalry: { from: ['officer', 'security'], h: 54, gear: 'horse', cell: [88, 104, 98] },
+    siege:   { from: [], h: 50, gear: 'engine', cell: [92, 88, 80] },
+    healer:  { from: ['passenger_b', 'passenger_a'], h: 38, gear: 'staff', pale: true },
+    hero1:   { from: ['officer', 'security'], h: 54, gear: 'banner shield', hero: true, cell: [72, 104, 98] },
+    hero2:   { from: ['trader_alien', 'officer'], h: 52, gear: 'bow', hero: true, cell: [72, 104, 98] },
+    guard:   { from: ['security', 'officer'], h: 38, gear: 'shield spear', rival: true },
+  };
+  const ROW_DIR = [1, -1, -1, 1, 1];                          // which way the gear hand is, by row (front, back, left, right, idle)
+  function drawGear(g, what, row, i, cx, by, col, behind) {
+    const d = ROW_DIR[row], dark = 'rgba(40,24,10,.9)', back = row === 1;
+    const line = (x0, y0, x1, y1, c, w) => { g.lineCap = 'round'; g.strokeStyle = dark; g.lineWidth = w + 1.6; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke(); g.strokeStyle = c; g.lineWidth = w; g.stroke(); };
+    const has = k => what.indexOf(k) >= 0;
+    if (behind) {
+      if (has('spear')) { line(cx - d * 13, by - 6, cx - d * 15, by - 70, '#9A6C3A', 1.8); g.fillStyle = '#E3E7EC'; g.beginPath(); g.moveTo(cx - d * 15, by - 78); g.lineTo(cx - d * 12, by - 68); g.lineTo(cx - d * 18, by - 68); g.closePath(); g.fill(); g.lineWidth = 0.8; g.strokeStyle = dark; g.stroke(); }
+      if (has('banner')) { line(cx - d * 8, by - 30, cx - d * 9, by - 94, '#7A5128', 2); g.fillStyle = col; g.beginPath(); g.moveTo(cx - d * 9, by - 93); g.lineTo(cx - d * 9 + d * 18, by - 89 + Math.sin(i * 0.8) * 1.5); g.lineTo(cx - d * 9 + d * 15, by - 82); g.lineTo(cx - d * 9 + d * 18, by - 76 + Math.sin(i * 0.8 + 1) * 1.5); g.lineTo(cx - d * 9, by - 78); g.closePath(); g.fill(); g.lineWidth = 1; g.strokeStyle = dark; g.stroke(); g.fillStyle = '#F4C542'; g.beginPath(); g.arc(cx - d * 9, by - 95, 2.6, 0, TAU); g.fill(); g.stroke(); }
+      if (has('sack') && !back) { g.fillStyle = '#C9A76A'; g.beginPath(); g.ellipse(cx - d * 9, by - 46, 8, 10, 0, 0, TAU); g.fill(); g.lineWidth = 1.2; g.strokeStyle = dark; g.stroke(); }
+      if (back) drawGear(g, what, 4, i, cx, by, col, false);  // seen from behind, what the hands hold is on the far side
+      return;
+    }
+    if (back) { if (has('sack')) { g.fillStyle = '#C9A76A'; g.beginPath(); g.ellipse(cx + 2, by - 44, 9, 11, 0, 0, TAU); g.fill(); g.lineWidth = 1.2; g.strokeStyle = dark; g.stroke(); } return; }
+    if (has('shield')) { const x = cx + d * (row >= 2 && row <= 3 ? 3 : 9), y = by - 33; g.beginPath(); g.arc(x, y, 9.5, 0, TAU); g.fillStyle = col; g.fill(); g.lineWidth = 2.2; g.strokeStyle = '#F6F1E1'; g.stroke(); g.lineWidth = 1; g.strokeStyle = dark; g.beginPath(); g.arc(x, y, 10.6, 0, TAU); g.stroke(); g.beginPath(); g.arc(x, y, 2.8, 0, TAU); g.fillStyle = '#F4C542'; g.fill(); g.stroke(); }
+    if (has('tower')) { const x = cx + d * (row >= 2 && row <= 3 ? 2 : 6) - 9, y = by - 50; g.beginPath(); g.roundRect(x, y, 18, 30, 4); g.fillStyle = col; g.fill(); g.lineWidth = 2.2; g.strokeStyle = '#F4C542'; g.stroke(); g.lineWidth = 1; g.strokeStyle = dark; g.beginPath(); g.roundRect(x - 1.2, y - 1.2, 20.4, 32.4, 5); g.stroke(); g.beginPath(); g.arc(x + 9, y + 15, 3.2, 0, TAU); g.fillStyle = '#F6F1E1'; g.fill(); g.stroke(); }
+    if (has('bow')) { const x = cx + d * 12, y = by - 36; g.lineCap = 'round'; g.strokeStyle = dark; g.lineWidth = 4; g.beginPath(); g.arc(x - d * 9, y, 15, d > 0 ? -1.05 : Math.PI - 1.05, d > 0 ? 1.05 : Math.PI + 1.05); g.stroke(); g.strokeStyle = '#B5793A'; g.lineWidth = 2.2; g.stroke(); g.strokeStyle = '#F6F1E1'; g.lineWidth = 0.9; g.beginPath(); g.moveTo(x - d * 1.5, y - 13); g.lineTo(x - d * 1.5, y + 13); g.stroke(); }
+    if (has('mallet')) { line(cx + d * 11, by - 26, cx + d * 13, by - 72, '#9A6C3A', 2.4); g.fillStyle = '#5A5E68'; g.beginPath(); g.roundRect(cx + d * 13 - 9, by - 81, 18, 11, 2); g.fill(); g.lineWidth = 1.2; g.strokeStyle = dark; g.stroke(); }
+    if (has('staff')) { line(cx + d * 12, by - 6, cx + d * 13, by - 72, '#C9A26A', 1.8); const x = cx + d * 13, y = by - 76; const gr = g.createRadialGradient(x, y, 0, x, y, 9); gr.addColorStop(0, 'rgba(210,255,200,1)'); gr.addColorStop(0.4, 'rgba(110,235,120,.9)'); gr.addColorStop(1, 'rgba(110,235,120,0)'); g.fillStyle = gr; g.beginPath(); g.arc(x, y, 9, 0, TAU); g.fill(); g.fillStyle = '#EFFFE9'; g.beginPath(); g.arc(x, y, 2.6, 0, TAU); g.fill(); }
+  }
+  function drawHorse(g, row, i, cx, by, col) {
+    const dark = 'rgba(40,24,10,.9)', coat = '#9A6236', shade = '#7A4A26', ph = i / 8 * TAU, side = row === 2 || row === 3, d = row === 2 ? -1 : 1;
+    g.lineCap = 'round'; g.lineJoin = 'round';
+    const leg = (x, sw, far) => { const x1 = x + Math.sin(sw) * 6, y1 = by - 1 - Math.max(0, Math.cos(sw)) * 3; g.strokeStyle = dark; g.lineWidth = 6; g.beginPath(); g.moveTo(x, by - 22); g.lineTo(x1, y1); g.stroke(); g.strokeStyle = far ? shade : coat; g.lineWidth = 4; g.stroke(); };
+    if (side) {
+      leg(cx - d * 13, ph + Math.PI, true); leg(cx + d * 13, ph, true);
+      g.strokeStyle = dark; g.lineWidth = 5; g.beginPath(); g.moveTo(cx - d * 21, by - 30); g.quadraticCurveTo(cx - d * 30, by - 26, cx - d * 28, by - 12); g.stroke(); g.strokeStyle = '#3C2412'; g.lineWidth = 3; g.stroke();   // tail
+      g.beginPath(); g.ellipse(cx, by - 27, 22, 10.5, 0, 0, TAU); g.fillStyle = coat; g.fill(); g.lineWidth = 1.4; g.strokeStyle = dark; g.stroke();
+      g.beginPath(); g.moveTo(cx + d * 13, by - 33); g.lineTo(cx + d * 24, by - 52); g.lineTo(cx + d * 31, by - 47); g.lineTo(cx + d * 22, by - 24); g.closePath(); g.fill(); g.stroke();   // neck
+      g.beginPath(); g.ellipse(cx + d * 30, by - 49, 8.5, 5, d * 0.5, 0, TAU); g.fill(); g.stroke();                                                                      // head
+      g.beginPath(); g.moveTo(cx + d * 25, by - 54); g.lineTo(cx + d * 24, by - 60); g.lineTo(cx + d * 28, by - 55); g.closePath(); g.fill(); g.stroke();
+      g.fillStyle = '#20140A'; g.beginPath(); g.arc(cx + d * 32, by - 50, 1.3, 0, TAU); g.fill();
+      g.strokeStyle = '#3C2412'; g.lineWidth = 3; g.beginPath(); g.moveTo(cx + d * 15, by - 36); g.lineTo(cx + d * 24, by - 53); g.stroke();                                // mane
+      g.fillStyle = col; g.beginPath(); g.roundRect(cx - 9, by - 39, 18, 13, 3); g.fill(); g.lineWidth = 1.2; g.strokeStyle = '#F4C542'; g.stroke();                       // saddle cloth
+      leg(cx - d * 10, ph, false); leg(cx + d * 16, ph + Math.PI, false);
+    } else {
+      const front = row !== 1;
+      leg(cx - 7, ph, false); leg(cx + 7, ph + Math.PI, false);
+      g.beginPath(); g.ellipse(cx, by - 28, 11.5, 13, 0, 0, TAU); g.fillStyle = coat; g.fill(); g.lineWidth = 1.4; g.strokeStyle = dark; g.stroke();
+      if (front) { g.beginPath(); g.ellipse(cx, by - 38, 6.5, 10, 0, 0, TAU); g.fill(); g.stroke(); g.fillStyle = '#20140A'; g.beginPath(); g.arc(cx - 3, by - 41, 1.2, 0, TAU); g.arc(cx + 3, by - 41, 1.2, 0, TAU); g.fill(); g.fillStyle = coat; g.beginPath(); g.moveTo(cx - 5, by - 46); g.lineTo(cx - 6, by - 52); g.lineTo(cx - 2, by - 47); g.moveTo(cx + 5, by - 46); g.lineTo(cx + 6, by - 52); g.lineTo(cx + 2, by - 47); g.fill(); g.stroke(); }
+      else { g.strokeStyle = dark; g.lineWidth = 5; g.beginPath(); g.moveTo(cx, by - 30); g.lineTo(cx + Math.sin(ph) * 2, by - 12); g.stroke(); g.strokeStyle = '#3C2412'; g.lineWidth = 3; g.stroke(); }
+      g.fillStyle = col; g.beginPath(); g.roundRect(cx - 11, by - 38, 22, 8, 3); g.fill(); g.lineWidth = 1.2; g.strokeStyle = '#F4C542'; g.stroke();
+    }
+  }
+  function drawEngine(g, row, i, cx, by, col) {
+    const dark = 'rgba(40,24,10,.9)', wood = '#B07A40', d = row === 2 || row === 1 ? -1 : 1, ph = i / 8 * TAU;
+    const line = (x0, y0, x1, y1, c, w) => { g.lineCap = 'round'; g.strokeStyle = dark; g.lineWidth = w + 2; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke(); g.strokeStyle = c; g.lineWidth = w; g.stroke(); };
+    const wheel = (x, y, r) => { g.beginPath(); g.arc(x, y, r, 0, TAU); g.fillStyle = '#8A5C2E'; g.fill(); g.lineWidth = 2.6; g.strokeStyle = dark; g.stroke(); g.lineWidth = 1.3; g.strokeStyle = '#D9B078'; for (let k = 0; k < 4; k++) { const a = ph + k * Math.PI / 4; g.beginPath(); g.moveTo(x - Math.cos(a) * (r - 2), y - Math.sin(a) * (r - 2)); g.lineTo(x + Math.cos(a) * (r - 2), y + Math.sin(a) * (r - 2)); g.stroke(); } g.beginPath(); g.arc(x, y, 2.2, 0, TAU); g.fillStyle = '#4A4E57'; g.fill(); };
+    wheel(cx - d * 16 + 6, by - 15, 9); wheel(cx + d * 16 + 6, by - 15, 9);
+    line(cx - 26, by - 14, cx + 26, by - 14, wood, 5);
+    line(cx - d * 4, by - 16, cx + d * 4, by - 46, wood, 4); line(cx + d * 16, by - 16, cx + d * 4, by - 46, wood, 4);
+    line(cx + d * 22, by - 30, cx - d * 26, by - 60, '#C99254', 4.4);                                                                                                     // the arm
+    g.fillStyle = '#5A5E68'; g.beginPath(); g.roundRect(cx + d * 22 - 7, by - 34, 14, 12, 2); g.fill(); g.lineWidth = 1.2; g.strokeStyle = dark; g.stroke();
+    { const x = cx - d * 27, y = by - 63; const gr = g.createRadialGradient(x - 2, y - 2, 1, x, y, 7); gr.addColorStop(0, '#E8E4DA'); gr.addColorStop(1, '#77726A'); g.fillStyle = gr; g.beginPath(); g.arc(x, y, 6.5, 0, TAU); g.fill(); g.stroke(); }
+    wheel(cx - d * 16 - 2, by - 9, 10); wheel(cx + d * 16 - 2, by - 9, 10);
+    line(cx + d * 4, by - 46, cx + d * 4, by - 66, '#7A5128', 1.6); g.fillStyle = col; g.beginPath(); g.moveTo(cx + d * 4, by - 66); g.lineTo(cx + d * 4 - d * 13, by - 62); g.lineTo(cx + d * 4, by - 57); g.closePath(); g.fill(); g.lineWidth = 1; g.strokeStyle = dark; g.stroke();
+  }
+  // A figure of plain shapes for a world with no townsfolk sheet to borrow (or one that did not load).
+  function drawPawn(g, row, i, cx, by, col) {
+    const dark = 'rgba(40,24,10,.9)', ph = i / 8 * TAU, sw = row === 4 ? 0 : Math.sin(ph) * 5;
+    g.lineCap = 'round'; g.strokeStyle = dark; g.lineWidth = 7; g.beginPath(); g.moveTo(cx - 4, by - 22); g.lineTo(cx - 4 + sw, by - 2); g.moveTo(cx + 4, by - 22); g.lineTo(cx + 4 - sw, by - 2); g.stroke(); g.strokeStyle = '#8A6A4A'; g.lineWidth = 4.6; g.stroke();
+    g.beginPath(); g.roundRect(cx - 10, by - 48, 20, 28, 7); g.fillStyle = col; g.fill(); g.lineWidth = 1.5; g.strokeStyle = dark; g.stroke();
+    g.beginPath(); g.arc(cx, by - 56, 9, 0, TAU); g.fillStyle = '#E8B98A'; g.fill(); g.stroke();
+    g.beginPath(); g.arc(cx, by - 58, 9.4, Math.PI, TAU); g.fillStyle = '#8E949E'; g.fill(); g.stroke();
+  }
+  // -> { cv, cols, cell: { w, h }, baseline, figure (px from foot to crown), rows }
+  function drawStandIn(role, img, info, team, rival) {
+    const R = STAND[role], [cw, ch, base] = R.cell || [68, 86, 80], cols = 8, cv = canvas(cw * cols, ch * 5), out = cv.getContext('2d');
+    const col = R.rival ? rival : team, tmp = canvas(cw, ch), t = tmp.getContext('2d'), sil = canvas(cw, ch), sg = sil.getContext('2d'), band = canvas(cw, ch), bg = band.getContext('2d');
+    const src = img && info ? { w: info.cell.w, h: info.cell.h, base: info.baseline || info.cell.h } : null, edge = R.hero ? '#FFD23F' : '#2A1808';
+    for (let row = 0; row < 5; row++) for (let i = 0; i < (row === 4 ? 4 : 8); i++) {
+      t.clearRect(0, 0, cw, ch);
+      const cx = cw / 2, by = base, rider = R.gear === 'horse', lift = rider ? (row === 2 || row === 3 ? 20 : 24) + Math.abs(Math.sin(i / 8 * TAU)) * 1.5 : 0;
+      if (R.gear === 'engine') drawEngine(t, row, i, cx, by, col);
+      else {
+        if (rider) drawHorse(t, row, i, cx, by, col);
+        drawGear(t, R.gear, row, i, cx, by - lift, col, true);
+        if (src) {
+          const sx = i * src.w, sy = row * src.h, keep = rider ? Math.round(src.base * 0.66) : src.h;   // a rider's legs are the horse's
+          t.drawImage(img, sx, sy, src.w, keep, cx - src.w / 2, by - lift - src.base, src.w, keep);
+          // the tunic in the team colour: hue and saturation from the colour, light and shade from the photograph
+          bg.clearRect(0, 0, cw, ch); bg.globalCompositeOperation = 'source-over'; bg.fillStyle = R.pale ? '#F4F7FA' : col; bg.fillRect(0, by - lift - src.base * 0.72, cw, src.base * 0.34);
+          bg.globalCompositeOperation = 'destination-in'; bg.drawImage(tmp, 0, 0);
+          t.globalCompositeOperation = R.pale ? 'luminosity' : 'color'; t.globalAlpha = R.pale ? 0.5 : 0.52; t.drawImage(band, 0, 0); t.globalAlpha = 1; t.globalCompositeOperation = 'source-over';
+        } else drawPawn(t, row, i, cx, by - lift, col);
+        drawGear(t, R.gear, row, i, cx, by - lift, col, false);
+      }
+      // a dark edge all round (gold for a hero), so the figure stands off the grass at any size
+      sg.clearRect(0, 0, cw, ch); sg.globalCompositeOperation = 'source-over'; sg.drawImage(tmp, 0, 0); sg.globalCompositeOperation = 'source-in'; sg.fillStyle = edge; sg.fillRect(0, 0, cw, ch);
+      const x = i * cw, y = row * ch;
+      out.save(); out.beginPath(); out.rect(x, y, cw, ch); out.clip();
+      for (const [dx, dy] of [[1.2, 0], [-1.2, 0], [0, 1.2], [0, -1.2], [0.9, 0.9], [-0.9, 0.9], [0.9, -0.9], [-0.9, -0.9]]) out.drawImage(sil, x + dx, y + dy);
+      out.drawImage(tmp, x, y); out.restore();
+    }
+    brighten(cv, 1.22, 1.08);
+    return { cv, cols, cell: { w: cw, h: ch }, baseline: base, figure: R.gear === 'engine' ? 62 : R.gear === 'horse' ? 86 : R.hero ? 70 : 66, standin: true };
+  }
+
+  // ---------------------------------------------------------------- interface pieces
+  const SVG = {
+    star: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 1.8l3.1 6.6 7.1.9-5.2 5 1.3 7.1L12 17.9l-6.3 3.5 1.3-7.1-5.2-5 7.1-.9z"/></svg>',
+    trophy: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h10v2h3v3a4 4 0 0 1-4 4h-.4A5 5 0 0 1 13 14.9V18h3v3H8v-3h3v-3.1A5 5 0 0 1 8.4 12H8a4 4 0 0 1-4-4V5h3zm0 4H6v1a2 2 0 0 0 1 1.7zm10 0v2.7A2 2 0 0 0 18 8V7z"/></svg>',
+    flag: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 2h2v1h11l-2.5 4L18 11H7v11H5z"/></svg>',
+    play: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4l13 8-13 8z"/></svg>',
+    pause: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h4v16H6zm8 0h4v16h-4z"/></svg>',
+    close: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.3 3.9L12 10.6l6.7-6.7 1.4 1.4L13.4 12l6.7 6.7-1.4 1.4L12 13.4l-6.7 6.7-1.4-1.4L10.6 12 3.9 5.3z"/></svg>',
+    again: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4a8 8 0 1 1-7.7 10h2.1A6 6 0 1 0 8 7.5L10.5 10H4V3.5l2.6 2.6A8 8 0 0 1 12 4z"/></svg>',
+    medal: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 2h4l1 3 1-3h4l-3 7.3a6.5 6.5 0 1 1-4 0zm5 9a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9z"/></svg>',
+    coin: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18zm0 3.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11z"/></svg>',
+  };
+  // one mark a role, for the corner of its card (a sword, a bow, a wall of shields, ...)
+  const EMBLEM = {
+    line: 'M5 19l2-2 9-11 3-1-1 3-11 9zM5 14l5 5', ranged: 'M6 3c8 2 12 8 12 18M6 3l12 18M4 12h13l-3-3m3 3l-3 3', shield: 'M12 2l8 3v6c0 5-3.4 9-8 11-4.6-2-8-6-8-11V5z',
+    raider: 'M4 20l5-12 4 4zM13 4l7 7-3 3-7-7z', breaker: 'M4 20L14 10M11 5l8 8 2-2-8-8z', cavalry: 'M5 20v-8l4-6 5-2 1 3 4 3-2 3-4-1-1 8',
+    siege: 'M3 20a3 3 0 1 0 6 0 3 3 0 1 0-6 0zm12 0a3 3 0 1 0 6 0 3 3 0 1 0-6 0zM4 16h16M12 16L6 4', healer: 'M10 3h4v7h7v4h-7v7h-4v-7H3v-4h7z',
+    hero1: 'M3 18l2-11 4.5 5L12 5l2.5 7L19 7l2 11z', hero2: 'M3 18l2-11 4.5 5L12 5l2.5 7L19 7l2 11z',
+  };
+  const emblem = role => `<svg class="bv-emblem" viewBox="0 0 24 24" aria-hidden="true"><path d="${EMBLEM[role] || EMBLEM.line}"/></svg>`;
+  const mmss = ticks => { const s = Math.max(0, Math.ceil(ticks / 10)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+  const number = n => { try { return Math.round(n).toLocaleString('en-US'); } catch (e) { return String(Math.round(n)); } };
+
+  // ---------------------------------------------------------------- sound (ui/sound.js: short synthesized cues on its sfx bus, under its own settings)
+  const lastCue = {};
+  function cue(name, k) {
+    const S = glob.sound; if (!S) return;
+    let ok = false; try { ok = S._ok(); } catch (e) { ok = false; }
+    if (!ok) return;
+    const now = performance.now(), gap = { hit: 70, arrow: 60, thud: 50, bolt: 80, drop: 40, heal: 220, die: 90, crumble: 90 }[name] || 0;
+    if (gap && now - (lastCue[name] || 0) < gap) return;
+    lastCue[name] = now;
+    try {
+      const t = S._now(), T = (type, f0, at, dur, o) => S._tone(type, f0, t + at, dur, o), N = (at, dur, o) => S._noise(t + at, dur, o);
+      switch (name) {
+        case 'drop': T('sine', 190 + (k || 0) * 22, 0, 0.09, { f1: 90, gain: 0.16, a: 0.002 }); N(0, 0.07, { f0: 900, f1: 300, gain: 0.05 }); break;
+        case 'deny': T('square', 150, 0, 0.09, { f1: 110, gain: 0.07 }); break;
+        case 'hit': N(0, 0.05, { f0: 2400 + Math.random() * 1200, f1: 900, gain: 0.05, q: 2 }); break;
+        case 'thud': N(0, 0.09, { f0: 500, f1: 140, gain: 0.09 }); T('sine', 120, 0, 0.08, { f1: 60, gain: 0.1 }); break;
+        case 'arrow': N(0, 0.07, { f0: 3200, f1: 5200, gain: 0.03, q: 3 }); break;
+        case 'bolt': N(0, 0.06, { f0: 1500, f1: 3600, gain: 0.045, q: 2 }); T('triangle', 320, 0, 0.05, { f1: 160, gain: 0.05 }); break;
+        case 'sling': N(0, 0.22, { f0: 300, f1: 1400, gain: 0.07 }); T('sine', 90, 0, 0.16, { f1: 55, gain: 0.12 }); break;
+        case 'boom': N(0, 0.3, { f0: 700, f1: 90, gain: 0.16 }); T('sine', 85, 0, 0.28, { f1: 38, gain: 0.22 }); break;
+        case 'crumble': N(0, 0.42 + (k || 0) * 0.25, { f0: 900, f1: 110, gain: 0.12 + (k || 0) * 0.06 }); T('sine', 70, 0.02, 0.3, { f1: 34, gain: 0.16 + (k || 0) * 0.08 }); break;
+        case 'die': N(0, 0.12, { f0: 1200, f1: 300, gain: 0.04 }); break;
+        case 'heal': T('sine', 880, 0, 0.16, { f1: 1320, gain: 0.05 }); break;
+        case 'trap': T('square', 520, 0, 0.04, { f1: 180, gain: 0.1 }); N(0.02, 0.14, { f0: 3000, f1: 500, gain: 0.1, q: 2 }); break;
+        case 'horn': T('sawtooth', 147, 0, 0.5, { f1: 196, gain: 0.09, a: 0.05, r: 0.2, filter: { f0: 500, f1: 1400 } }); T('sawtooth', 220, 0.05, 0.45, { f1: 294, gain: 0.06, a: 0.05, r: 0.2, filter: { f0: 600, f1: 1600 } }); break;
+        case 'ability': T('sawtooth', 196, 0, 0.36, { f1: 392, gain: 0.1, a: 0.02, r: 0.16, filter: { f0: 700, f1: 2400 } }); T('sine', 784, 0.12, 0.3, { f1: 1568, gain: 0.07 }); N(0, 0.3, { f0: 400, f1: 3000, gain: 0.05 }); break;
+        case 'star': { const f = [660, 784, 988][clamp((k || 1) - 1, 0, 2)]; T('triangle', f, 0, 0.22, { gain: 0.16, r: 0.14 }); T('sine', f * 2, 0.03, 0.3, { gain: 0.09, r: 0.2 }); T('sine', f * 3, 0.06, 0.34, { gain: 0.04, r: 0.24 }); break; }
+        case 'tick': T('sine', 1040, 0, 0.04, { gain: 0.06 }); break;
+        case 'win': [523, 659, 784, 1047].forEach((f, i) => T('triangle', f, i * 0.11, 0.3, { gain: 0.13, r: 0.18 })); break;
+        case 'lose': [392, 349, 294].forEach((f, i) => T('triangle', f, i * 0.16, 0.34, { gain: 0.1, r: 0.2 })); break;
+        case 'ui': T('sine', 880, 0, 0.05, { f1: 1240, gain: 0.1 }); break;
+      }
+    } catch (e) { /* a sound that cannot play is no reason to stop a battle */ }
+  }
+
+  // ---------------------------------------------------------------- the view
+  let current = null;        // the one open view
+
+  class View {
+    constructor(o) {
+      this.o = o; this.B = globalThis.BattleCore; this.world = o.world || {}; this.words = this.world.words || {};
+      this.mode = o.mode === 'replay' ? 'replay' : 'fight';
+      this.team = this.world.teamColour || '#D8342C'; this.rival = this.world.rivalColour || rivalOf(this.team); this.teamInt = toInt(this.team);
+      this.given = this.mode === 'replay' ? (Array.isArray(o.commands) ? o.commands.slice() : []) : null;
+      this.commands = [];                                    // every command the core accepted, in order: what the server replays
+      this.speed = this.mode === 'replay' ? clamp(Number(o.speed) || 1, 1, 4) : 1;
+      this.phone = matchMedia('(max-width: 760px), ((pointer: coarse) and (max-width: 1023px))').matches;
+      this.reduced = glob.reduced;
+      this.q = glob.lowTier || this.reduced ? 0.45 : this.phone ? 0.7 : 1;   // how much decoration: particles and the picture's sharpness
+      this.dead = false; this.ready = false; this.ended = false; this.paused = false; this.lost = false;
+      this.acc = 0; this.vt = 0; this.last = 0; this.fps = 60; this.frameMs = 16; this.slow = 0;
+      this.S = []; this.U = []; this.parts = []; this.shots = []; this.timers = []; this.pool = []; this.barPool = [];
+      this.cam = { x: 0, y: 0, z: 1, min: 0.3, max: 3, start: 1 }; this.shakeAmp = 0; this.punch = 0;
+      this.ptr = new Map(); this.sel = null; this.zoneFlash = 0; this.listeners = [];
+      this.tex = { fx: {}, piece: new Map(), unit: {}, geom: new Map(), own: [] };
+      this.outcome = null; this.resultShown = false; this.endCalled = false;
+      this.newBattle();
+      this.buildDom();
+    }
+    newBattle() {
+      const o = this.o, c = { base: o.base, army: o.army, seed: o.seed };
+      if (o.townLevel != null) c.townLevel = o.townLevel;
+      this.battle = this.B.create(c);
+      this.ci = 0; this.commands = []; this.ended = false; this.acc = 0;
+      this.shownStars = 0; this.shownPct = -1; this.clockText = ''; this.firstDrop = false;
+    }
+    word(k, d) { const w = this.words[k]; return typeof w === 'string' && w ? w : d; }
+    unitName(role, plural) { const u = (this.world.units && this.world.units[role]) || (this.world.heroes && this.world.heroes[role]); return (u && ((plural && u.plural) || u.name)) || role; }
+
+    // ------------------------------------------------------------ the page
+    buildDom() {
+      const o = this.o, op = o.opponent || {}, W = this.words, replay = this.mode === 'replay';
+      const stars = `<span class="bv-stars" aria-hidden="true">${[0, 1, 2].map(() => `<i>${SVG.star}</i>`).join('')}</span>`;
+      const sub = [op.trophies != null ? `<span class="bv-tr">${SVG.trophy}<b class="num">${number(op.trophies)}</b></span>` : '', op.league ? `<span>${esc(op.league)}</span>` : ''].filter(Boolean).join('');
+      const html = `<div class="bv" data-mode="${this.mode}" data-phase="load" style="--bv-team:${esc(this.team)};--bv-rival:${esc(this.rival)}">` +
+        `<div class="bv-stage"><canvas class="bv-canvas" role="img" aria-label="${esc((W.battle || 'Battle') + ': ' + (op.name || W.rival || 'Rival Town'))}"></canvas></div>` +
+        `<div class="bv-top">` +
+          `<div class="bv-rival"><span class="bv-kicker">${esc(replay ? (W.replay || 'Replay') : (W.rival || 'Rival Town'))}</span><span class="bv-name">${esc(op.name || W.rival || 'Rival Town')}</span>${sub ? `<span class="bv-sub">${sub}</span>` : ''}</div>` +
+          `<div class="bv-clock" role="timer"><span class="bv-clock-label"></span><span class="bv-clock-time num">0:30</span></div>` +
+          `<div class="bv-score">${stars}<span class="bv-pct num" aria-live="off">0%</span></div>` +
+          (replay ? `<button type="button" class="bv-btn bv-x" data-bv="close" aria-label="Close">${SVG.close}</button>`
+            : `<button type="button" class="bv-btn bv-end" data-bv="end">${SVG.flag}<span>${esc(W.surrender || 'End Battle')}</span></button>`) +
+        `</div>` +
+        `<div class="bv-hint" role="status"></div><div class="bv-banner" aria-hidden="true"></div>` +
+        (replay
+          ? `<div class="bv-replay"><button type="button" class="bv-btn bv-round" data-bv="pause" aria-label="Pause">${SVG.pause}</button>` +
+            `<div class="bv-speeds" role="group" aria-label="Speed">${[1, 2, 4].map(n => `<button type="button" class="bv-btn bv-speed" data-bv="speed" data-n="${n}" aria-pressed="${n === this.speed}">${n}x</button>`).join('')}</div>` +
+            `<div class="bv-track" aria-hidden="true"><i></i></div><button type="button" class="bv-btn bv-round" data-bv="again" aria-label="Watch again">${SVG.again}</button></div>`
+          : `<div class="bv-bar" role="toolbar" aria-label="${esc(W.army || 'Army')}"></div>`) +
+        `<div class="bv-confirm" hidden><div class="bv-card"><p class="bv-q"></p><div class="bv-row"><button type="button" class="bv-btn bv-ghost" data-bv="stay">Keep Fighting</button><button type="button" class="bv-btn bv-danger" data-bv="quit"></button></div></div></div>` +
+        `<div class="bv-result" hidden></div>` +
+        `<div class="bv-veil" role="status"><span>${esc(replay ? 'Opening the replay' : 'Launching at ' + (op.name || 'the rival station')   /*ps*/)}</span></div>` +
+        `</div>`;
+      const O = glob.overlays;
+      this.sheet = false;
+      if (O) {
+        O.sheet({ id: 'battle', hue: 'amber', wide: true, dismissible: false, html, onClose: () => { this.sheet = false; this.shutdown(); } });
+        const box = document.querySelector('#sheet .sheet-box[data-sheet="battle"]');
+        this.root = box && box.querySelector('.bv');
+        this.sheet = !!this.root;
+      }
+      if (!this.root && !(O && O._modal && O._modal.lock)) {   // no overlay layer on this page (the dev page): a layer of its own
+        const host = document.createElement('div'); host.className = 'bv-host'; host.innerHTML = html; document.body.appendChild(host);
+        this.host = host; this.root = host.firstChild;
+      }
+      if (!this.root) return;
+      const $ = s => this.root.querySelector(s);
+      this.el = { stage: $('.bv-stage'), canvas: $('.bv-canvas'), clock: $('.bv-clock-time'), clockLabel: $('.bv-clock-label'), pct: $('.bv-pct'), stars: [...this.root.querySelectorAll('.bv-top .bv-stars i')],
+        hint: $('.bv-hint'), banner: $('.bv-banner'), bar: $('.bv-bar'), replay: $('.bv-replay'), confirm: $('.bv-confirm'), result: $('.bv-result'), veil: $('.bv-veil'), top: $('.bv-top'), track: $('.bv-track i') };
+      this.on(this.root, 'click', e => this.onClick(e));
+      this.on(document, 'keydown', e => this.onKey(e), true);
+      this.on(document, 'visibilitychange', () => this.onVisibility());
+      this.on(window, 'resize', () => this.resize());
+      this.on(window, 'orientationchange', () => setTimeout(() => this.resize(), 120));
+      try { this.ro = new ResizeObserver(() => this.resize()); this.ro.observe(this.el.stage); } catch (e) { this.ro = null; }
+      this.bindPointer();
+    }
+    on(target, type, fn, opt) { target.addEventListener(type, fn, opt); this.listeners.push([target, type, fn, opt]); }
+
+    // ------------------------------------------------------------ the renderer
+    async initPixi() {
+      const cv = this.el.canvas, r = this.el.stage.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+      this.res = Math.min(dpr, this.q < 0.6 ? 1.5 : 2);
+      const app = new PIXI.Application();
+      await app.init({ canvas: cv, width: Math.max(2, r.width), height: Math.max(2, r.height), resolution: this.res, autoDensity: true, background: this.world.field ? toInt(this.world.field.background) : 0x29521f,   /*ps*/ antialias: !this.phone,
+        preference: 'webgl', powerPreference: 'high-performance', autoStart: false, sharedTicker: false });
+      try { app.ticker.stop(); } catch (e) { /* never started */ }
+      this.app = app; this.vw = r.width; this.vh = r.height;
+      const C = () => new PIXI.Container(), L = this.L = {};
+      L.world = C(); app.stage.addChild(L.world);
+      for (const k of ['ground', 'tint', 'zone', 'decor', 'decal', 'shade', 'sorted', 'over', 'bars']) { L[k] = C(); L.world.addChild(L[k]); }
+      L.sorted.sortableChildren = true;
+      app.stage.eventMode = 'none';
+      if (!this._ctx) {
+        this._ctx = true;
+        this.on(cv, 'webglcontextlost', e => { e.preventDefault(); this.lost = true; this.lostAt = performance.now(); });
+        this.on(cv, 'webglcontextrestored', () => { this.lost = false; });
+      }
+    }
+    own(cvs) { const t = PIXI.Texture.from(cvs); t.source.autoGenerateMipmaps = true; t.source.scaleMode = 'linear'; this.tex.own.push(t); return t; }
+    sub(t, x, y, w, h) { const s = new PIXI.Texture({ source: t.source, frame: new PIXI.Rectangle(x, y, w, h) }); this.tex.own.push(s); return s; }
+    load(url) {
+      if (!url) return Promise.resolve(null);
+      return PIXI.Assets.load(url).then(t => { if (t && t.source) { t.source.autoGenerateMipmaps = true; t.source.scaleMode = 'linear'; } return t || null; }, () => null);
+    }
+    packUrl(group, id, size) { const P = glob.pack; if (!P) return null; try { const u = P.url(group, id, size); return u && String(id).includes('@') ? u.replace('@', '%40') : u; } catch (e) { return null; } }
+    hasBattleArt(id) { const P = glob.pack; return !!(P && P.groups && P.groups.battle && Array.isArray(P.groups.battle.ids) && P.groups.battle.ids.includes(id)); }
+
+    // The opaque box of a picture (texture px), measured once: buildings stand on their footprint as in engine/world.js.
+    box(tex) {
+      const src = tex.source; let b = this.tex.geom.get(src);
+      if (b) return b;
+      const W = tex.width, H = tex.height;
+      b = { x0: 0, y0: 0, x1: W, y1: H, w: W, h: H, W, H };
+      try {
+        const N = 96, c = canvas(N, N), g = c.getContext('2d', { willReadFrequently: true });
+        g.drawImage(src.resource, 0, 0, N, N);
+        const d = g.getImageData(0, 0, N, N).data; let x0 = N, y0 = N, x1 = -1, y1 = -1;
+        for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (d[(y * N + x) * 4 + 3] >= 96) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+        if (x1 >= 0) { b = { x0: x0 / N * W, y0: y0 / N * H, x1: (x1 + 1) / N * W, y1: (y1 + 1) / N * H, W, H }; b.w = b.x1 - b.x0; b.h = b.y1 - b.y0; }
+      } catch (e) { /* not readable: the whole frame stands in */ }
+      this.tex.geom.set(src, b);
+      return b;
+    }
+    // world px a texture px, and the anchor that puts the footprint's centre on the cell's centre
+    stand(tex, width) { const b = this.box(tex), k = width / Math.max(1, b.w); return { tex, k, ax: (b.x0 + b.w / 2) / b.W, ay: (b.y1 - b.w * RATIO / 2) / b.H, top: (b.y1 - b.w * RATIO / 2 - b.y0) * k }; }
+
+    // ------------------------------------------------------------ coordinates
+    toWorld(fx, fy) { const gx = fx / FX, gy = fy / FX; return { x: (gx - gy) * HW, y: (gx + gy) * HH }; }
+    toFixed(wx, wy) { return { x: Math.round((wx / HW + wy / HH) / 2 * FX), y: Math.round((wy / HH - wx / HW) / 2 * FX) }; }
+    screenToWorld(sx, sy) { const c = this.cam; return { x: (sx - this.cx) / c.z + c.x, y: (sy - this.cy) / c.z + c.y }; }
+
+    // ------------------------------------------------------------ the scene
+    async start() {
+      if (!this.root) return;
+      try {
+        await this.prepareScene();
+        if (this.dead) return;
+      } catch (e) { this.fail(e); return; }
+      this.buildBar();
+      this.ready = true;
+      this.root.dataset.phase = this.battle.phase;
+      if (this.el.veil) { this.el.veil.classList.add('bv-out'); setTimeout(() => { if (this.el && this.el.veil) this.el.veil.remove(); }, 420); }
+      this.town = glob.townTicker; if (this.town && this.town.started) { try { this.town.stop(); } catch (e) { this.town = null; } } else this.town = null;   // the town is covered: its frames are saved for the fight
+      if (this.mode === 'fight') { this.hint(`Tap outside the red line to send in your ${String(this.word('units', 'units')).toLowerCase()}`, 0); cue('horn'); }
+      this.last = performance.now();
+      const loop = now => { if (this.dead) return; this.raf = requestAnimationFrame(loop); this.frame(now); };
+      this.raf = requestAnimationFrame(loop);
+    }
+    fail(e) {
+      try { console.warn('[battle-view]', e); } catch (x) { /* no console */ }
+      if (this.el && this.el.veil) { this.el.veil.classList.remove('bv-out'); this.el.veil.innerHTML = `<span>The battlefield could not be drawn.</span><button type="button" class="bv-btn" data-bv="close">Close</button>`; if (!this.el.veil.isConnected) this.root.appendChild(this.el.veil); }
+      this.broken = true;
+    }
+
+    buildGround() {
+      const b = this.battle, L = this.L, U = 64, M = 18, W = b.W, H = b.H, th = glob.theme.ground || {};
+      this.M = M;
+      const iso = new PIXI.Container(); iso.setFromMatrix(new PIXI.Matrix(HW / U, HH / U, -HW / U, HH / U, 0, 0));
+      L.ground.addChild(iso); this.iso = iso; this.U64 = U;
+      // until the painted ground is in (or if it never comes): the theme's own green, in one flat field
+      /*ps*/ // world.field (Port Solace): station deck plates under the map only, open space beyond (BATTLE.field in js/battle-data.js)
+      const F = this.world.field || null;
+      const flat = F ? new PIXI.Graphics().rect(0, 0, W * U, H * U).fill({ color: toInt(F.deck) }) : new PIXI.Graphics().rect(-M * U, -M * U, (W + 2 * M) * U, (H + 2 * M) * U).fill({ color: toInt(lighten(th.fertile || '#7DAA46', 0.12)) });
+      iso.addChild(flat);
+      const P = (x, y) => [(x - y) * HW, (x + y) * HH], quad = (g, x0, y0, x1, y1) => g.poly([...P(x0, y0), ...P(x1, y0), ...P(x1, y1), ...P(x0, y1)]);
+      const t = new PIXI.Graphics();
+      // the land beyond the field lies in shade, so the field itself is the brightest thing on the screen
+      for (const [x0, y0, x1, y1] of [[-M, -M, W + M, 0], [-M, H, W + M, H + M], [-M, 0, 0, H], [W, 0, W + M, H]]) quad(t, x0, y0, x1, y1).fill({ color: F ? toInt(F.shade) : 0x0E2A12, alpha: F ? 0.3 : 0.42 });   /*ps*/
+      for (let i = 1; i <= 3; i++) quad(t, -i * 0.22, -i * 0.22, W + i * 0.22, H + i * 0.22).stroke({ width: 5, color: 0x0E2A12, alpha: 0.09 });
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if ((x + y) % 2 === 0) quad(t, x, y, x + 1, y + 1).fill({ color: 0xFFFFFF, alpha: 0.05 });
+      quad(t, 0, 0, W, H).stroke({ width: 2.5, color: 0xFFFFFF, alpha: 0.55 });
+      if (F) {   /*ps*/ // the deck's seams, the slab's two sides where the deck ends and guide lights along its edge
+        for (let i = 0; i <= W; i++) t.moveTo(...P(i, 0)).lineTo(...P(i, H)); for (let j = 0; j <= H; j++) t.moveTo(...P(0, j)).lineTo(...P(W, j)); t.stroke({ width: 1.2, color: toInt(F.seam), alpha: 0.45 });
+        const D = 14; t.poly([...P(0, H), ...P(W, H), P(W, H)[0], P(W, H)[1] + D, P(0, H)[0], P(0, H)[1] + D]).fill({ color: toInt(F.edge) }); t.poly([...P(W, 0), ...P(W, H), P(W, H)[0], P(W, H)[1] + D, P(W, 0)[0], P(W, 0)[1] + D]).fill({ color: toInt(darken(F.edge, 0.3)) });
+        for (let i = 0; i < W; i++) t.circle(...P(i + 0.5, H), 2.2).circle(...P(i + 0.5, 0), 2.2); for (let j = 0; j < H; j++) t.circle(...P(0, j + 0.5), 2.2).circle(...P(W, j + 0.5), 2.2); t.fill({ color: toInt(F.light), alpha: 0.9 });
+      }
+      L.tint.addChild(t);
+      // where no one may be dropped: red when a tap lands there, and its edge always in sight while units are left
+      const fill = new PIXI.Graphics(), line = new PIXI.Graphics(), under = new PIXI.Graphics(), no = (x, y) => x >= 0 && y >= 0 && x < W && y < H && !!b.nodrop[y * W + x];
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        if (!no(x, y)) continue;
+        quad(fill, x, y, x + 1, y + 1).fill({ color: 0xFF3B30, alpha: 1 });
+        for (const [a, c, d, e, f] of [[!no(x, y - 1), x, y, x + 1, y], [!no(x, y + 1), x, y + 1, x + 1, y + 1], [!no(x - 1, y), x, y, x, y + 1], [!no(x + 1, y), x + 1, y, x + 1, y + 1]]) if (a) { line.moveTo(...P(c, d)).lineTo(...P(e, f)); under.moveTo(...P(c, d)).lineTo(...P(e, f)); }
+      }
+      under.stroke({ width: 6, color: 0xB01208, alpha: 0.5, cap: 'round' }); line.stroke({ width: 2.4, color: 0xFFD0C8, alpha: 1, cap: 'round' }); line.addChildAt(under, 0);
+      fill.alpha = 0; line.alpha = this.mode === 'fight' ? 0.85 : 0;
+      L.zone.addChild(fill, line); this.zone = { fill, line };
+    }
+    async loadGround() {
+      const WA = glob.worldArt, RA = glob.regionArt, reg = this.o.region && RA && RA.regions && RA.regions[this.o.region];
+      let url = null, cells = 7;
+      if (this.world.field && !reg && !(WA && WA.ground && WA.ground.land)) {   /*ps*/ // the sector's painted nebula behind the station, dimmed
+        const t = this.world.field.backdrop ? await this.load(this.world.field.backdrop) : null; if (!t || this.dead) return;
+        const b = this.battle, c = this.toWorld(b.W * 500, b.H * 500), sp = new PIXI.Sprite(t), span = (b.W + b.H + 4 * this.M) * HW;
+        sp.anchor.set(0.5); sp.position.set(c.x, c.y); sp.scale.set(span / Math.max(1, Math.min(t.width, t.height))); sp.alpha = 0.85;
+        this.L.ground.addChildAt(sp, 0); return;
+      }
+      if (reg && reg.ground && reg.ground.land) { url = RA.base + ((this.phone && reg.ground.land.small) || reg.ground.land.url); cells = reg.ground.land.cells || 7; }
+      else if (WA && WA.ground && WA.ground.land) { url = WA.base + WA.ground.land.url; cells = WA.ground.land.cells || 7; }
+      const t = await this.load(url);
+      if (!t || this.dead) return;
+      // the painted ground, lifted: a fight is played in full daylight whatever the hour in the town
+      const n = Math.min(this.phone ? 512 : 1024, t.width), c = canvas(n, n), g = c.getContext('2d');
+      let tex = t;
+      try { g.drawImage(t.source.resource, 0, 0, n, n); brighten(c, 1.2, 1.1); tex = this.own(c); } catch (e) { tex = t; }
+      tex.source.addressMode = 'repeat';
+      const b = this.battle, U = this.U64, M = this.M, ts = new PIXI.TilingSprite({ texture: tex, width: (b.W + 2 * M) * U, height: (b.H + 2 * M) * U });
+      ts.position.set(-M * U, -M * U); ts.tileScale.set(cells * U / tex.width);
+      this.iso.addChild(ts);
+    }
+    async loadDecor() {
+      const P = glob.pack, ids = P && P.groups && P.groups.decor && P.groups.decor.ids;
+      if (!ids || !ids.length || this.q < 0.5) return;
+      const size = P.groups.decor.sizes[0], tex = await Promise.all(ids.map(id => this.load(this.packUrl('decor', id, size))));
+      if (this.dead) return;
+      const b = this.battle, got = tex.filter(Boolean); if (!got.length) return;
+      let st = (b.rng ^ 0x5bd1e995) >>> 0 || 7; const r = () => { st ^= st << 13; st >>>= 0; st ^= st >>> 17; st ^= st << 5; st >>>= 0; return st / 4294967296; };
+      const spots = [], n = this.phone ? 30 : 54;
+      for (let i = 0; i < n * 4 && spots.length < n; i++) {
+        const side = Math.floor(r() * 4), along = r(), out = 1.6 + r() * r() * 6;
+        const x = side < 2 ? along * (b.W + 6) - 3 : side === 2 ? -out : b.W + out, y = side < 2 ? (side === 0 ? -out : b.H + out) : along * (b.H + 6) - 3;
+        if (spots.some(s => Math.abs(s.x - x) + Math.abs(s.y - y) < 1.5)) continue;
+        spots.push({ x, y, t: got[Math.floor(r() * got.length)], k: 0.8 + r() * 0.5 });
+      }
+      spots.sort((a, c) => (a.x + a.y) - (c.x + c.y));
+      const layer = new PIXI.Container();
+      for (const s of spots) {
+        const g = this.stand(s.t, 1.25 * HW * s.k), sp = new PIXI.Sprite(s.t), sh = new PIXI.Sprite(this.tex.fx.shade), p = { x: (s.x - s.y) * HW, y: (s.x + s.y) * HH };
+        sh.anchor.set(0.5); sh.position.set(p.x, p.y); sh.scale.set(HW * s.k * 1.5 / 64, HW * s.k * 0.8 / 32); sh.alpha = 0.4;
+        sp.anchor.set(g.ax, Math.min(0.97, g.ay + 0.04)); sp.scale.set(g.k); sp.position.set(p.x, p.y); sp.tint = 0xC8D6C0;
+        layer.addChild(sh, sp);
+      }
+      this.L.decor.addChild(layer);
+    }
+
+    // A structure's view. Everything it shows comes from battle.S[i]; `hp` and `alive` are what has been SHOWN so far
+    // (an arrow still in the air has already counted in the core).
+    buildStructures() {
+      const b = this.battle, L = this.L, fx = this.tex.fx;
+      for (const v of this.S) this.dropStructure(v);
+      this.S = [];
+      this.wallAt = new Map();
+      for (const s of b.S) if (s.kind === 1) this.wallAt.set(s.r * 100 + s.c, s.i);
+      for (const s of b.S) {
+        const p = this.toWorld(s.x, s.y), v = { i: s.i, id: s.id, kind: s.kind, lvl: s.lvl, x: p.x, y: p.y, hp: s.hp, max: s.max, alive: s.alive, top: 40, k: 1, sx: 1, shake: 0, flash: 0, fire: 0, bar: null, barAt: -1e9, crack: null, smokeAt: 0, fall: -1, sp: null, shade: null, big: s.id === 'hub' };
+        v.sp = new PIXI.Sprite(); v.sp.zIndex = Math.round(p.y * 10); v.sp.position.set(p.x, p.y);
+        if (s.kind !== 4) { v.shade = new PIXI.Sprite(fx.shade); v.shade.anchor.set(0.5); v.shade.position.set(p.x + 3, p.y + 2); v.shade.scale.set(s.kind === 1 ? 0.8 : 1.25, s.kind === 1 ? 0.8 : 1.3); v.shade.alpha = 0.5; L.shade.addChild(v.shade); }
+        L.sorted.addChild(v.sp);
+        this.S.push(v);
+        this.dress(v);
+        if (!s.alive) { v.alive = false; v.sp.visible = false; if (v.shade) v.shade.visible = false; if (s.kind !== 4 && s.max > 1) this.rubble(v, true); else if (s.kind === 4) this.trapDecal(v); }
+        else if (s.kind === 4) v.sp.visible = false;         // a trap is not seen until it springs
+      }
+    }
+    dropStructure(v) { for (const k of ['sp', 'shade', 'crack', 'rub']) if (v[k]) { v[k].destroy(); v[k] = null; } if (v.bar) this.freeBar(v); }
+    wallMask(v) { const s = this.battle.S[v.i], at = (r, c) => { const j = this.wallAt.get(r * 100 + c); return j != null && this.battle.S[j].alive; }; return (at(s.r - 1, s.c) ? 1 : 0) | (at(s.r, s.c + 1) ? 2 : 0) | (at(s.r + 1, s.c) ? 4 : 0) | (at(s.r, s.c - 1) ? 8 : 0); }
+    piece(id, lvl, mask) {
+      const key = id + '@' + lvl + ':' + mask; let p = this.tex.piece.get(key);
+      if (!p) { const d = drawPiece(id, lvl, this.rival, mask); const t = this.own(d.cv); p = { tex: t, ax: d.ax, ay: d.ay, k: 1 / BAKE, top: (d.ay * d.cv.height - this.box(t).y0) / BAKE }; this.tex.piece.set(key, p); }
+      return p;
+    }
+    // Gives a structure its picture: the real one when it is in, the stand-in until then (or for good).
+    dress(v) {
+      const s = this.battle.S[v.i]; let g = null;
+      if (v.art) g = v.art;
+      else if (s.kind === 0) { const d = this.houseTex || (this.houseTex = {}), key = this.B.BUILDINGS[s.id] + ':' + s.lvl; if (!d[key]) { const h = drawHouse(this.B.BUILDINGS[s.id], s.lvl); const t = this.own(h.cv); d[key] = { tex: t, ax: h.ax, ay: h.ay, k: 1 / BAKE, top: (h.ay * h.cv.height - this.box(t).y0) / BAKE }; } g = d[key]; }
+      else g = this.piece(s.id, s.lvl, s.kind === 1 ? this.wallMask(v) : 0);
+      v.sp.texture = g.tex; v.sp.anchor.set(g.ax, g.ay); v.k = g.k; v.top = g.top; v.sp.scale.set(g.k);
+    }
+    async loadBuildings() {
+      const b = this.battle, P = glob.pack; if (!P) return;
+      const size = !this.phone && (window.devicePixelRatio || 1) * this.cam.start * 2 * HW * 1.6 > 280 ? 512 : 256, jobs = [];
+      for (const v of this.S) {
+        const s = b.S[v.i]; let url = null, width = 0;
+        if (s.kind === 0) {
+          for (let n = s.lvl; n > 1 && !url; n--) url = this.packUrl('modules', s.id + '@' + n, size);
+          url = url || this.packUrl('modules', s.id, size);
+          // engine/world.js: 0.86 of the cell's width at level 1, 0.95 at level 2, a little over the whole cell at level 3; the hub starts larger
+          const k0 = s.id === 'hub' ? 0.95 : 0.86, t = s.lvl >= 3 ? 1 : s.lvl === 2 ? 0.5 : 0; width = k0 * 2 * HW * (1 + (1.04 / k0 - 1) * t);
+        } else {
+          for (let n = s.lvl; n >= 1 && !url; n--) if (this.hasBattleArt(s.id + '@' + n)) url = this.packUrl('battle', s.id + '@' + n, 256);
+          width = 2 * HW * ({ wall: 1.02, tower: 0.78, artillery: 0.9, trap: 0.72, guard: 0.9 }[s.id] || 0.86);
+        }
+        if (!url) continue;
+        jobs.push(this.load(url).then(t => { if (!t || this.dead || !v.sp) return; v.art = this.stand(t, width); v.real = true; if (v.alive || v.fall >= 0) this.dress(v); }));
+      }
+      await Promise.all(jobs);
+    }
+
+    // The units' pictures: the world's battle sheets (art pack sheets battle_<role>, with their attack rows) when it
+    // has them, else a stand-in made from a townsfolk sheet. Either way: tex.unit[role] = { frames, px per world px, ... }.
+    async loadUnits() {
+      const P = glob.pack, b = this.battle, roles = Object.keys(STAND), jobs = [];
+      const atlas = (role, tex, d, k, h) => {
+        const frames = {}, rows = d.animations || { front: { row: 0, frames: 8 }, back: { row: 1, frames: 8 }, left: { row: 2, frames: 8 }, right: { row: 3, frames: 8 }, idle: { row: 4, frames: 4 } };
+        for (const name of Object.keys(rows)) { frames[name] = []; for (let i = 0; i < rows[name].frames; i++) frames[name].push(this.sub(tex, i * d.cell.w * k, rows[name].row * d.cell.h * k, d.cell.w * k, d.cell.h * k)); }
+        const figure = (d.figure || (d.baseline || d.cell.h) - 4) * k;
+        this.tex.unit[role] = { frames, scale: h / figure, ay: (d.baseline || d.cell.h) / d.cell.h, h, attack: !!frames.attackRight, real: !d.standin };
+      };
+      const people = {};
+      const person = id => { if (!(id in people)) { const s = P && P.sheets && P.sheets[id] && P.sheets[id].kind === 'person' ? P.sheet(id) : null; people[id] = s ? this.load(s.url).then(t => (t ? { t, s } : null)) : Promise.resolve(null); } return people[id]; };
+      for (const role of roles) {
+        const R = STAND[role], real = P && P.sheets && P.sheets['battle_' + (role === 'guard' ? 'line' : role)];
+        jobs.push((async () => {
+          if (real) {
+            const two = real.file2x && (window.devicePixelRatio || 1) > 1.3 && !this.phone, t = await this.load(P.base + (two ? real.file2x : real.file));
+            if (t) { atlas(role, t, real, two ? 2 : 1, real.big ? R.h * 1.08 : R.h); this.tex.unit[role].tint = role === 'guard' ? toInt(mix('#ffffff', this.rival, 0.4)) : 0xFFFFFF; return; }
+          }
+          let got = null;
+          for (const id of R.from) { got = await person(id); if (got) break; }
+          if (this.dead) return;
+          let img = null; try { img = got && got.t.source.resource; } catch (e) { img = null; }
+          const d = drawStandIn(role, img, got && got.s, this.team, this.rival);
+          atlas(role, this.own(d.cv), d, 1, R.h); this.tex.unit[role].card = d;
+        })());
+      }
+      await Promise.all(jobs);
+      for (const u of this.U) u.atlas = this.tex.unit[u.role] || u.atlas;
+    }
+
+    // ------------------------------------------------------------ units
+    unitView(u) {
+      const L = this.L, fx = this.tex.fx, h = (u.i * 2654435761) >>> 0, an = (h % 628) / 100, rr = ((h >>> 10) % 100) / 100 * 0.2, dx = Math.cos(an) * rr, dy = Math.sin(an) * rr;
+      const hero = u.role === 'hero1' || u.role === 'hero2';
+      const v = { i: u.i, role: u.role, team: u.team, hero, px: u.x, py: u.y, x: u.x, y: u.y, ox: (dx - dy) * HW, oy: (dx + dy) * HH, wx: 0, wy: 0, row: 'front', dir: 1, dist: 0, lastX: null, lastY: 0,
+        hp: u.hp, max: u.max, alive: true, dying: -1, born: this.vt, atk: -1e9, lunge: -1e9, lx: 0, ly: 0, hurt: -1e9, bar: null, still: 0, atlas: this.tex.unit[u.role] || null, sp: new PIXI.Sprite(), shade: new PIXI.Sprite(fx.shade), ring: new PIXI.Sprite(fx.tring), aura: null };
+      v.shade.anchor.set(0.5); v.ring.anchor.set(0.5); v.ring.tint = toInt(u.team === 0 ? this.team : this.rival);
+      L.shade.addChild(v.shade, v.ring); L.sorted.addChild(v.sp);
+      if (hero || u.role === 'healer') { v.aura = new PIXI.Sprite(hero ? fx.aura : fx.glow); v.aura.anchor.set(0.5); v.aura.tint = hero ? 0xFFD23F : 0x7CFF8A; v.aura.blendMode = 'add'; L.shade.addChild(v.aura); }
+      this.U[u.i] = v;
+      return v;
+    }
+    freeUnit(v) { for (const k of ['sp', 'shade', 'ring', 'aura']) if (v[k]) { v[k].destroy(); v[k] = null; } if (v.bar) this.freeBar(v); v.gone = true; }
+    // what every unit is doing now, between the last tick and this one
+    drawUnits(a, dt) {
+      const b = this.battle, vt = this.vt;
+      for (let i = 0; i < this.U.length; i++) {
+        const v = this.U[i]; if (!v || v.gone) continue;
+        const A = v.atlas || (v.atlas = this.tex.unit[v.role]); if (!A) { v.sp.visible = false; continue; }
+        const u = b.U[i], w = this.toWorld(lerp(v.px, v.x, a), lerp(v.py, v.y, a)), wx = w.x + v.ox, wy = w.y + v.oy, h = A.h;
+        if (v.lastX == null) { v.lastX = wx; v.lastY = wy; }
+        const mx = wx - v.lastX, my = wy - v.lastY, step = Math.hypot(mx, my), moving = step > 0.02 && v.dying < 0;
+        v.lastX = wx; v.lastY = wy; v.wx = wx; v.wy = wy;
+        if (moving) { v.dist += step; v.still = 0; v.row = Math.abs(mx) >= Math.abs(my) ? (mx >= 0 ? 'right' : 'left') : (my >= 0 ? 'front' : 'back'); v.dir = mx >= 0 ? 1 : -1; } else v.still += dt;
+        let tex, rot = 0, ox = 0, oy = 0, sc = A.scale;
+        const at = vt - v.atk, stride = h * 0.95;
+        if (A.attack && at >= 0 && at < 440) tex = (v.dir >= 0 ? A.frames.attackRight : A.frames.attackLeft)[Math.min(3, Math.floor(at / 110))];
+        else if (moving || v.still < 140 || (u && u.tgt >= 0)) { const f = A.frames[v.row] || A.frames.front; tex = f[moving || v.still < 140 ? Math.floor(v.dist / stride * 8) % f.length : 0]; }
+        else { const f = A.frames.idle || A.frames.front; tex = f[Math.floor(vt / 250 + i) % f.length]; }
+        if (moving) { oy -= Math.abs(Math.sin(v.dist / stride * TAU)) * h * 0.04; rot = v.dir * 0.055; }
+        if (!A.attack && at >= 0 && at < 260) { const p = at / 260, s = Math.sin(p * Math.PI); if (u && u.rng >= 1500) rot = -v.dir * 0.2 * (p < 0.5 ? s : -s * 0.5); else { ox += v.lx * s * h * 0.26; oy += v.ly * s * h * 0.26; rot = v.dir * 0.16 * s; } }
+        else if (A.attack && at >= 110 && at < 330 && u && u.rng < 1500) { const s = Math.sin((at - 110) / 220 * Math.PI); ox += v.lx * s * h * 0.16; oy += v.ly * s * h * 0.16; }
+        const born = vt - v.born; if (born < 200) { const p = born / 200; oy -= (1 - p) * (1 - p) * 22; sc *= 0.6 + 0.4 * ease(p) + Math.sin(p * Math.PI) * 0.12; }
+        const hurt = vt - v.hurt, healed = vt - (v.healed == null ? -1e9 : v.healed); v.sp.tint = hurt >= 0 && hurt < 110 ? 0xFF8A80 : healed >= 0 && healed < 180 ? 0xB4FFBC : (A.tint || 0xFFFFFF);
+        let alpha = 1;
+        if (v.dying >= 0) {                                   // no blood: the figure tips over and is gone in a puff
+          const p = (vt - v.dying) / 420; if (p >= 1) { this.freeUnit(v); continue; }
+          rot = v.dir * 1.45 * ease(p); alpha = 1 - p * p; oy += p * 3;
+        }
+        const sp = v.sp; sp.visible = true; sp.texture = tex; sp.anchor.set(0.5, A.ay); sp.scale.set(sc); sp.rotation = rot; sp.alpha = alpha; sp.position.set(wx + ox, wy + oy); sp.zIndex = Math.round(wy * 10) + 2;
+        const k = h / 38; v.shade.position.set(wx, wy); v.shade.scale.set(0.5 * k, 0.5 * k); v.shade.alpha = 0.5 * alpha;
+        const boosted = u && (u.rally > b.t || u.ward > b.t || u.charge > b.t), pulse = boosted ? 1 + 0.12 * Math.sin(vt / 90) : 1;
+        v.ring.position.set(wx, wy); v.ring.scale.set(0.42 * k * pulse * (boosted ? 1.35 : 1)); v.ring.alpha = (boosted ? 1 : 0.85) * alpha;
+        if (v.team === 0) v.ring.tint = u && u.ward > b.t ? 0x5CC8FF : u && (u.rally > b.t || u.charge > b.t) ? 0xFFC83D : this.teamInt;
+        if (v.aura) { const p = 0.5 + 0.5 * Math.sin(vt / 320 + i); v.aura.position.set(wx, v.hero ? wy : wy - h * 0.5); v.aura.scale.set(v.hero ? 0.62 + p * 0.06 : 0.75 + p * 0.2); v.aura.alpha = (v.hero ? 0.75 : 0.3 + p * 0.2) * alpha; }
+        if (u && u.charge > b.t && moving && this.budget()) this.part('spark', wx + rand(-3, 3), wy, h * 0.4, -mx * 8, -my * 8, rand(10, 40), 320, { tint: 0xFFB13D, add: true, s0: 0.9, s1: 0.2 });
+        if (v.bar) this.placeBar(v, wx, wy - h - 6, v.hero ? 30 : 18, v.hp / v.max, v.team === 0 ? 0x57E36B : 0xFF6B4A, alpha);
+      }
+    }
+
+    // ------------------------------------------------------------ health bars (only on what has been hurt)
+    showBar(v) { if (v.bar) return; const b = this.barPool.pop() || { bg: new PIXI.Sprite(this.tex.fx.white), fg: new PIXI.Sprite(this.tex.fx.white) }; b.bg.tint = 0x1A1208; b.bg.anchor.set(0, 0.5); b.fg.anchor.set(0, 0.5); this.L.bars.addChild(b.bg, b.fg); v.bar = b; }
+    freeBar(v) { const b = v.bar; if (!b) return; v.bar = null; b.bg.removeFromParent(); b.fg.removeFromParent(); if (this.barPool.length < 80) this.barPool.push(b); else { b.bg.destroy(); b.fg.destroy(); } }
+    placeBar(v, x, y, w, f, colour, alpha) {
+      const b = v.bar, z = clamp(1 / this.cam.z, 0.55, 1.7), W = w * z, H = 3.6 * z; f = clamp(f, 0, 1);
+      b.bg.position.set(x - W / 2 - z, y); b.bg.scale.set((W + 2 * z) / 8, (H + 2 * z) / 8); b.bg.alpha = 0.85 * alpha;
+      b.fg.position.set(x - W / 2, y); b.fg.scale.set(Math.max(0.01, W * f) / 8, H / 8); b.fg.tint = colour; b.fg.alpha = alpha;
+    }
+
+    // ------------------------------------------------------------ particles and things in flight
+    budget() { return this.parts.length < 340 * this.q; }
+    part(name, x, y, z, vx, vy, vz, life, o) {
+      o = o || {};
+      const sp = this.pool.pop() || new PIXI.Sprite(); sp.texture = this.tex.fx[name]; sp.anchor.set(0.5); sp.tint = o.tint == null ? 0xFFFFFF : o.tint; sp.blendMode = o.add ? 'add' : 'normal'; sp.rotation = o.rot || 0; sp.visible = true;
+      (o.ground ? this.L.decal : this.L.over).addChild(sp);
+      const p = { sp, x, y, z, vx, vy, vz, g: o.g || 0, t0: this.vt + (o.delay || 0), life, s0: o.s0 == null ? 1 : o.s0, s1: o.s1 == null ? 1 : o.s1, a0: o.a0 == null ? 1 : o.a0, a1: o.a1 == null ? 0 : o.a1, vr: o.vr || 0, flat: o.flat || 0, drag: o.drag || 0 };
+      sp.alpha = 0; this.parts.push(p);
+      return p;
+    }
+    dust(x, y, n, size, tint, up) {
+      n = Math.max(1, Math.round(n * this.q));
+      for (let i = 0; i < n && this.budget(); i++) { const a = rand(0, TAU), v = rand(8, 38) * size; this.part('puff', x + Math.cos(a) * 4 * size, y + Math.sin(a) * 3 * size, rand(0, 6) * size, Math.cos(a) * v, Math.sin(a) * v * RATIO, rand(6, 26) * (up || 1), rand(480, 900), { tint: tint || 0xE8D9B4, s0: 0.14 * size, s1: 0.5 * size, a0: 0.75, drag: 2.2, delay: rand(0, 90) }); }
+    }
+    chips(x, y, z, n, tints, power) {
+      n = Math.max(1, Math.round(n * this.q));
+      for (let i = 0; i < n && this.budget(); i++) { const a = rand(0, TAU), v = rand(20, 70) * (power || 1); this.part('chunk', x, y, z + rand(0, 8), Math.cos(a) * v, Math.sin(a) * v * RATIO, rand(60, 150) * (power || 1), rand(520, 880), { tint: tints[i % tints.length], g: 420, s0: rand(0.5, 1.1), s1: 0.5, a0: 1, a1: 0.2, vr: rand(-9, 9), rot: rand(0, TAU) }); }
+    }
+    ring(x, y, r, tint, dur, o) { o = o || {}; const k = r / 56; return this.part('ring', x, y, 0, 0, 0, 0, dur, { tint, ground: !o.over, add: !!o.add, s0: k * (o.from == null ? 0.15 : o.from), s1: k, a0: o.a0 == null ? 0.95 : o.a0, flat: RATIO, delay: o.delay || 0 }); }
+    glow(x, y, z, size, tint, dur, a) { return this.part('glow', x, y, z, 0, 0, 0, dur, { tint, add: true, s0: size * 0.6, s1: size, a0: a == null ? 0.9 : a }); }
+    drawParts(dt) {
+      const vt = this.vt, P = this.parts, s = dt / 1000;
+      for (let i = P.length - 1; i >= 0; i--) {
+        const p = P[i], age = vt - p.t0;
+        if (age < 0) continue;
+        const t = age / p.life;
+        if (t >= 1) { p.sp.visible = false; p.sp.removeFromParent(); if (this.pool.length < 260) this.pool.push(p.sp); else p.sp.destroy(); P[i] = P[P.length - 1]; P.pop(); continue; }
+        if (p.drag) { const d = Math.max(0, 1 - p.drag * s); p.vx *= d; p.vy *= d; }
+        p.x += p.vx * s; p.y += p.vy * s; p.vz -= p.g * s; p.z += p.vz * s; if (p.z < 0 && p.g) { p.z = 0; p.vz = -p.vz * 0.3; p.vx *= 0.5; p.vy *= 0.5; }
+        const sc = lerp(p.s0, p.s1, ease(t)), sp = p.sp;
+        sp.position.set(p.x, p.y - p.z); sp.scale.set(sc, p.flat ? sc * p.flat : sc); sp.alpha = lerp(p.a0, p.a1, t * t); if (p.vr) sp.rotation += p.vr * s;
+      }
+    }
+    // something thrown from a to b (world px, z up), landing `dur` ms of battle time from now
+    shoot(name, a, b, dur, arc, o) {
+      o = o || {};
+      const sp = this.pool.pop() || new PIXI.Sprite(); sp.texture = this.tex.fx[name]; sp.anchor.set(0.5); sp.tint = o.tint == null ? 0xFFFFFF : o.tint; sp.blendMode = o.add ? 'add' : 'normal'; sp.alpha = 1; sp.rotation = 0; sp.visible = true; sp.scale.set(o.scale || 1);
+      this.L.over.addChild(sp);
+      let sh = null; if (o.shadow) { sh = this.pool.pop() || new PIXI.Sprite(); sh.texture = this.tex.fx.shade; sh.anchor.set(0.5); sh.tint = 0xFFFFFF; sh.blendMode = 'normal'; sh.rotation = 0; sh.visible = true; sh.alpha = 0.45; sh.scale.set(0.22); this.L.decal.addChild(sh); }
+      this.shots.push({ sp, sh, a, b, t0: this.vt, dur, arc, spin: o.spin || 0, land: o.land || null, trail: o.trail || 0 });
+    }
+    drawShots() {
+      const vt = this.vt, S = this.shots;
+      for (let i = S.length - 1; i >= 0; i--) {
+        const s = S[i], t = (vt - s.t0) / s.dur;
+        if (t >= 1) {
+          for (const k of ['sp', 'sh']) if (s[k]) { s[k].visible = false; s[k].removeFromParent(); if (this.pool.length < 260) this.pool.push(s[k]); else s[k].destroy(); }
+          S[i] = S[S.length - 1]; S.pop(); if (s.land) s.land(); continue;
+        }
+        const x = lerp(s.a.x, s.b.x, t), y = lerp(s.a.y, s.b.y, t), z = lerp(s.a.z, s.b.z, t) + 4 * s.arc * t * (1 - t);
+        const vz = (s.b.z - s.a.z) + 4 * s.arc * (1 - 2 * t);
+        s.sp.position.set(x, y - z);
+        if (s.spin) s.sp.rotation += s.spin; else s.sp.rotation = Math.atan2((s.b.y - s.a.y) - vz, s.b.x - s.a.x);
+        if (s.sh) { s.sh.position.set(x, y); s.sh.scale.set(0.2 + 0.1 * (1 - z / (s.arc + 1))); }
+        if (s.trail && this.budget() && Math.random() < 0.6) this.part('puff', x, y, z, 0, 0, 0, 260, { tint: s.trail, s0: 0.1, s1: 0.03, a0: 0.5 });
+      }
+    }
+    after(ms, fn) { if (ms <= 0) fn(); else this.timers.push({ at: this.vt + ms, fn }); }
+    runTimers() { const T = this.timers, vt = this.vt; for (let i = 0; i < T.length; i++) if (T[i].at <= vt) { const f = T[i].fn; T[i] = T[T.length - 1]; T.pop(); i--; f(); } }
+    shake(a) { if (!this.reduced) this.shakeAmp = Math.max(this.shakeAmp, a); }
+
+    // ------------------------------------------------------------ the tick's events, turned into what is seen
+    // The core's shots land at once; here an arrow takes a tick or two to arrive, and what it does (the bar, the
+    // flash, the fall) is shown when it lands. Nothing here changes the battle.
+    play(ev) {
+      const b = this.battle, vt = this.vt, shotAt = new Map(), sAt = new Map(), uAt = new Map();
+      let lastFall = 0;
+      for (const e of ev) {
+        switch (e.e) {
+          case 'spawn': {
+            const u = b.U[e.u], p = this.toWorld(e.x, e.y); if (!this.U[e.u]) this.unitView(u);
+            if (e.team === 0) { this.dust(p.x, p.y, 3, 0.6); } else { this.dust(p.x, p.y, 4, 0.7, 0xD9D2C0); const g = this.S[e.s]; if (g) { g.fire = vt; } if (!this._guardCue || vt - this._guardCue > 500) { this._guardCue = vt; cue('horn'); } }
+            break;
+          }
+          case 'move': { const v = this.U[e.u]; if (v && e.tx !== e.x) v.dir = (e.tx - e.x) - (e.ty - e.y) >= 0 ? 1 : -1; break; }
+          case 'shot': {
+            const from = this.toWorld(e.x, e.y), to = this.toWorld(e.tx, e.ty), d = Math.hypot(to.x - from.x, to.y - from.y) / (2 * HW);   // roughly cells
+            let dur, key;
+            if (e.k === 'u') {
+              key = 'u' + e.id; const v = this.U[e.id], u = b.U[e.id], h = v && v.atlas ? v.atlas.h : 30;
+              if (v) { v.atk = vt; v.dir = to.x >= from.x ? 1 : -1; v.row = Math.abs(to.x - from.x) >= Math.abs(to.y - from.y) ? (to.x >= from.x ? 'right' : 'left') : (to.y >= from.y ? 'front' : 'back'); from.x += v.ox; from.y += v.oy; }
+              if (e.splash) { dur = clamp(d * 55, 260, 420); cue('sling'); this.shoot('stone', { x: from.x, y: from.y, z: h * 0.9 }, { x: to.x, y: to.y, z: 6 }, dur, 34 + d * 7, { shadow: true, spin: 0.25, scale: 0.8, land: () => this.blast(to.x, to.y, e.splash, false) }); }
+              else { dur = clamp(d * 34, 90, 200); cue('arrow'); const hero = u && u.role === 'hero2'; this.shoot('arrow', { x: from.x, y: from.y, z: h * 0.7 }, { x: to.x + rand(-4, 4), y: to.y, z: rand(8, 22) }, dur, 6 + d * 4, { scale: hero ? 1.25 : 0.95, tint: hero ? 0xFFE9A0 : 0xFFFFFF, trail: hero ? 0xFFE9A0 : 0 }); }
+            } else {
+              key = 's' + e.id; const v = this.S[e.id]; if (v) { v.fire = vt; this.glow(v.x, v.y, v.top * 0.9, 0.55, 0xFFE2A0, 160, 0.9); }
+              const z0 = v ? v.top * 0.9 : 30;
+              if (e.splash) { dur = clamp(d * 50, 280, 440); cue('sling'); this.shoot('stone', { x: from.x, y: from.y, z: z0 }, { x: to.x, y: to.y, z: 2 }, dur, 40 + d * 8, { shadow: true, spin: 0.3, land: () => this.blast(to.x, to.y, e.splash, true) }); }
+              else { dur = clamp(d * 30, 80, 180); cue('bolt'); this.shoot('bolt', { x: from.x, y: from.y, z: z0 }, { x: to.x, y: to.y, z: 12 }, dur, 3 + d * 2, { scale: 1.05 }); }
+            }
+            shotAt.set(key, dur);
+            break;
+          }
+          case 'hit': {
+            const key = e.by >= 0 ? 'u' + e.by : e.by <= -1000 ? 's' + (-1000 - e.by) : null, fly = key && shotAt.has(key) ? shotAt.get(key) : -1;
+            const striker = e.by >= 0 ? this.U[e.by] : e.by > -1000 ? this.U[-1 - e.by] : null, melee = fly < 0 && striker && b.U[striker.i].rng < 1500;
+            const wait = fly >= 0 ? fly : melee ? 70 : 0;
+            if (e.k === 's') {
+              const v = this.S[e.id]; if (!v) break;
+              if (melee) this.lunge(striker, v.x, v.y);
+              sAt.set(e.id, Math.max(sAt.get(e.id) || 0, wait));
+              this.after(wait, () => this.hitStructure(v, e.hp, e.dmg, striker));
+            } else {
+              const v = this.U[e.id]; if (!v) break;
+              if (melee) this.lunge(striker, v.wx, v.wy);
+              uAt.set(e.id, Math.max(uAt.get(e.id) || 0, wait));
+              this.after(wait, () => this.hitUnit(v, e.hp));
+            }
+            break;
+          }
+          case 'heal': {
+            const v = this.U[e.u], h = this.U[e.by]; if (!v) break;
+            v.hp = e.hp; if (v.hp >= v.max && v.bar) this.freeBar(v);
+            v.healed = vt;
+            if (this.budget()) for (let i = 0; i < 3; i++) this.part('plus', v.wx + rand(-9, 9), v.wy, rand(10, 26), 0, 0, rand(26, 44), 700, { tint: 0x8CFF98, add: i === 0, s0: 0.75, s1: 1.15, a0: 1, delay: i * 70 });
+            // the healer's hand is seen: a green light leaves the healer for the one healed, and a ring opens where it lands
+            if (h && !h.gone && (!h.beam || vt - h.beam > 300)) {
+              h.beam = vt; h.atk = vt; const hh = h.atlas ? h.atlas.h : 34, tx = v.wx, ty = v.wy;
+              this.glow(h.wx, h.wy, hh * 0.9, 1.1, 0x7CFF8A, 460, 0.85); this.ring(h.wx, h.wy, 16, 0x7CFF8A, 420, { a0: 0.8, add: true });
+              if (h !== v) this.shoot('glow', { x: h.wx, y: h.wy, z: hh * 0.95 }, { x: tx, y: ty, z: 16 }, 240, 14, { tint: 0x7CFF8A, scale: 0.34, spin: 0.01, trail: 0x7CFF8A, add: true, land: () => { this.ring(tx, ty, 1.2 * 2 * HW * 0.72, 0x7CFF8A, 560, { a0: 0.85, add: true }); this.glow(tx, ty, 14, 1.0, 0x9CFFA8, 300, 0.8); } });
+              else this.ring(tx, ty, 1.2 * 2 * HW * 0.72, 0x7CFF8A, 560, { a0: 0.85, add: true });
+              cue('heal');
+            }
+            break;
+          }
+          case 'die': { const v = this.U[e.u]; if (v) this.after(uAt.get(e.u) || 0, () => this.killUnit(v)); break; }
+          case 'destroy': { const v = this.S[e.s], w = sAt.get(e.s) || 0; lastFall = Math.max(lastFall, w); if (v) this.after(w, () => this.collapse(v)); break; }
+          case 'trap': { const v = this.S[e.s], p = this.toWorld(e.x, e.y); this.springTrap(v, p, e.radius); break; }
+          case 'ability': this.ability(e); break;
+          case 'star': this.after(lastFall + 220, () => this.star(e.stars)); break;
+        }
+      }
+    }
+    lunge(v, x, y) { if (!v || v.gone) return; const dx = x - v.wx, dy = y - v.wy, d = Math.hypot(dx, dy) || 1; v.lx = dx / d; v.ly = dy / d; v.atk = this.vt; v.dir = dx >= 0 ? 1 : -1; v.row = Math.abs(dx) >= Math.abs(dy) ? (dx >= 0 ? 'right' : 'left') : (dy >= 0 ? 'front' : 'back'); }
+    hitStructure(v, hp, dmg, striker) {
+      if (!v.alive) return;
+      const vt = this.vt, heavy = dmg > v.max * 0.08;
+      v.hp = Math.min(v.hp, hp); v.shake = vt; v.flash = vt; v.barAt = vt; v.heavy = heavy;
+      if (v.kind !== 4) this.showBar(v);
+      let px = v.x, py = v.y + 4; if (striker && !striker.gone) { const dx = striker.wx - v.x, dy = striker.wy - v.y, d = Math.hypot(dx, dy) || 1; px = v.x + dx / d * 14; py = v.y + dy / d * 10; }
+      if (this.budget()) { this.part('spark', px, py, v.top * rand(0.25, 0.6), rand(-20, 20), rand(-10, 10), rand(20, 60), 220, { tint: 0xFFF2C4, add: true, s0: 1.3, s1: 0.3 }); if (heavy || Math.random() < 0.35) this.chips(px, py, v.top * 0.4, heavy ? 4 : 1, [0xD8CDB4, 0xA8926C, 0xC26A44], 0.7); }
+      if (heavy) { this.dust(px, py, 2, 0.6); cue('thud'); } else cue('hit');
+    }
+    hitUnit(v, hp) {
+      if (v.gone || !v.alive) return;
+      v.hp = Math.min(v.hp, hp); v.hurt = this.vt; this.showBar(v);
+      if (this.budget()) this.part('spark', v.wx + rand(-4, 4), v.wy, (v.atlas ? v.atlas.h : 30) * rand(0.4, 0.8), rand(-30, 30), 0, rand(20, 50), 200, { tint: 0xFFFFFF, add: true, s0: 1.1, s1: 0.3 });
+      cue('hit');
+    }
+    killUnit(v) {
+      if (v.gone || v.dying >= 0) return;
+      v.alive = false; v.dying = this.vt; v.hp = 0; if (v.bar) this.freeBar(v);
+      const tint = toInt(lighten(v.team === 0 ? this.team : this.rival, 0.35));
+      this.dust(v.wx, v.wy, 4, 0.55, 0xF4F0E6, 1.6);
+      if (this.budget()) for (let i = 0; i < 3; i++) this.part('spark', v.wx + rand(-5, 5), v.wy, rand(6, 18), rand(-8, 8), 0, rand(30, 60), 700, { tint, add: true, s0: 0.9, s1: 0.2, delay: i * 60 });
+      if (v.hero) { this.ring(v.wx, v.wy, 60, 0xFFD23F, 600); this.shake(3); }
+      cue('die');
+    }
+    collapse(v) {
+      if (!v.alive) return;
+      const vt = this.vt, s = this.battle.S[v.i], wall = v.kind === 1, size = v.big ? 1.9 : wall ? 0.6 : 1;
+      v.alive = false; v.hp = 0; v.fall = vt; if (v.bar) this.freeBar(v); if (v.crack) { v.crack.destroy(); v.crack = null; }
+      this.dust(v.x, v.y, wall ? 5 : 12, size, 0xE2D2AE, 1.4);
+      this.dust(v.x, v.y - v.top * 0.4, wall ? 2 : 6, size * 0.8, 0xCFC3A6, 2);
+      this.chips(v.x, v.y, v.top * 0.5, wall ? 5 : 12, wall ? [0xD8CDB4, 0xA8926C] : [0xD8CDB4, 0xC26A44, 0x9A6C3A, 0xEDE4CF], size * 0.9 + 0.3);
+      this.glow(v.x, v.y, v.top * 0.4, 1.3 * size, 0xFFE9B0, 260, 0.75);
+      this.ring(v.x, v.y, HW * 1.5 * size, 0xFFF4D6, 420, { a0: 0.6 });
+      this.shake(v.big ? 11 : wall ? 1.2 : 4.5); if (v.big) this.punch = vt;
+      cue('crumble', v.big ? 1 : wall ? 0 : 0.4);
+      this.rubble(v, false);
+      if (wall) for (const [dr, dc] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) { const j = this.wallAt.get((s.r + dr) * 100 + s.c + dc), n = j != null && this.S[j]; if (n && n.alive && !n.real) this.dress(n); }   // the rampart's ends close up
+    }
+    rubble(v, now) {
+      if (v.rub) return;
+      const big = v.big || v.kind === 0, key = (v.i % 3) + (big ? 3 : 0), R = this.rubTex || (this.rubTex = {});
+      if (!R[key]) { const d = drawRubble(key + 1, big); R[key] = { tex: this.own(d.cv), ax: d.ax, ay: d.ay }; }
+      const sp = new PIXI.Sprite(R[key].tex); sp.anchor.set(R[key].ax, R[key].ay); sp.position.set(v.x, v.y); sp.scale.set((v.big ? 0.62 : v.kind === 1 ? 0.36 : 0.5)); sp.alpha = now ? 1 : 0;
+      this.L.decal.addChild(sp); v.rub = sp; v.rubAt = now ? -1e9 : this.vt;
+    }
+    trapDecal(v) { const g = this.piece('trap', v.lvl, 0), sp = v.sp; sp.texture = v.art ? v.art.tex : g.tex; const a = v.art || g; sp.anchor.set(a.ax, a.ay); sp.scale.set(a.k); sp.visible = true; sp.alpha = 1; sp.zIndex = Math.round(v.y * 10) - 300; }
+    springTrap(v, p, radius) {
+      const r = radius / FX * 2 * HW * 0.72;
+      if (v) { v.alive = false; this.trapDecal(v); v.shake = this.vt; }
+      this.ring(p.x, p.y, r, 0xFFE08A, 380, { a0: 1 }); this.ring(p.x, p.y, r * 0.6, 0xFFFFFF, 300, { delay: 60 });
+      this.dust(p.x, p.y, 9, 1, 0xD9C59A, 1.5); this.chips(p.x, p.y, 4, 8, [0xD9C59A, 0x8A6A3C, 0x6E5234], 1.1);
+      this.glow(p.x, p.y, 8, 1.2, 0xFFF0C0, 200, 0.8); this.shake(3.5); cue('trap');
+    }
+    blast(x, y, radius, onUnits) {
+      const r = radius / FX * 2 * HW * 0.72;
+      this.ring(x, y, r, onUnits ? 0xFFD9A0 : 0xFFF4D6, 360, { a0: 0.8 }); this.glow(x, y, 6, 1.1, 0xFFE2A0, 200, 0.85);
+      this.dust(x, y, 6, 0.9, 0xE2D2AE, 1.5); this.chips(x, y, 3, 5, [0x8A8478, 0xB8AE98], 0.9);
+      this.shake(2.2); cue('boom');
+    }
+    star(n) {
+      if (n <= this.shownStars) return;
+      for (let i = this.shownStars; i < n; i++) if (this.el.stars[i]) { this.el.stars[i].classList.add('on'); }
+      this.shownStars = n; this.banner(`<span class="bv-bigstar">${SVG.star}</span>`, 'star', 1100); cue('star', n);
+    }
+    ability(e) {
+      const p = this.toWorld(e.x, e.y), v = this.U[e.u], r = (e.radius || 2500) / FX * 2 * HW * 0.72, hero = (this.world.heroes && this.world.heroes[e.hero]) || {};
+      const colour = { rally: 0xFFC83D, ward: 0x5CC8FF, charge: 0xFF8A3D, volley: 0xFFE9A0, fire: 0xFF6A2B }[e.ability] || 0xFFD23F;
+      cue('ability'); this.shake(e.ability === 'fire' ? 8 : 4); this.punch = this.vt;
+      this.banner(esc(hero.abilityName || e.ability), 'ability', 1300);
+      this.root.style.setProperty('--bv-flash', '#' + colour.toString(16).padStart(6, '0')); this.root.classList.remove('bv-flash'); void this.root.offsetWidth; this.root.classList.add('bv-flash');
+      const x = v ? v.wx : p.x, y = v ? v.wy : p.y;
+      this.glow(x, y, 20, 2.4, colour, 520, 0.9);
+      for (let i = 0; i < 3; i++) this.ring(x, y, e.ability === 'charge' ? 50 : r, colour, 620 + i * 90, { delay: i * 110, add: true, a0: 0.9 });
+      const n = Math.round(22 * this.q); for (let i = 0; i < n; i++) { const a = i / n * TAU; this.part('star', x + Math.cos(a) * 10, y + Math.sin(a) * 8, 14, Math.cos(a) * 90, Math.sin(a) * 90 * RATIO, rand(30, 90), 760, { tint: colour, add: true, s0: 0.7, s1: 0.2, vr: 6, drag: 1.6 }); }
+      if (e.ability === 'fire') {
+        const u = this.battle.U[e.u], t = u && u.tgt >= 0 ? this.S[u.tgt] : null, fx = t ? t.x : x, fy = t ? t.y : y;
+        this.ring(fx, fy, r, 0xFFB03D, 520, { add: true }); this.glow(fx, fy, 10, 3.2, 0xFF7A2B, 520, 1);
+        const m = Math.round(26 * this.q); for (let i = 0; i < m; i++) { const a = rand(0, TAU), d = rand(0, r * 0.8); this.part('puff', fx + Math.cos(a) * d, fy + Math.sin(a) * d * RATIO, rand(0, 10), 0, 0, rand(40, 120), rand(420, 800), { tint: [0xFF7A2B, 0xFFB03D, 0xFFE08A][i % 3], add: true, s0: 0.25, s1: 0.6, a0: 0.9, delay: rand(0, 160) }); }
+        this.dust(fx, fy, 10, 1.6, 0x6A5A4A, 2);
+      }
+    }
+
+    // ------------------------------------------------------------ structures, frame by frame
+    drawStructures() {
+      const vt = this.vt, b = this.battle;
+      for (const v of this.S) {
+        const sp = v.sp; if (!sp) continue;
+        if (v.rub && v.rubAt > -1e8) { const p = clamp((vt - v.rubAt - 120) / 320, 0, 1); v.rub.alpha = p; if (p >= 1) v.rubAt = -1e9; }
+        if (v.fall >= 0) {                                    // down it comes: it sinks into its own dust
+          const p = (vt - v.fall) / 520;
+          if (p >= 1) { v.fall = -1; sp.visible = false; if (v.shade) v.shade.visible = false; continue; }
+          const e = p * p; sp.visible = true; sp.scale.set(v.k * (1 + 0.06 * Math.sin(p * 20) * (1 - p)), v.k * (1 - 0.72 * e)); sp.position.set(v.x + Math.sin(p * 46) * 2.2 * (1 - p), v.y + e * 4); sp.alpha = p < 0.55 ? 1 : 1 - (p - 0.55) / 0.45; sp.tint = 0xD8C8B0;
+          if (v.shade) v.shade.alpha = 0.5 * (1 - p);
+          continue;
+        }
+        if (!v.alive) continue;
+        const sh = vt - v.shake, fi = vt - v.fire;
+        let x = v.x, sx = 1, sy = 1;
+        if (sh >= 0 && sh < 240) { const k = 1 - sh / 240; x += Math.sin(sh / 14) * (v.heavy ? 2.4 : 1.3) * k; sy -= 0.035 * k * (v.heavy ? 1.6 : 1); sx += 0.02 * k; }
+        if (fi >= 0 && fi < 200) { const k = Math.sin(fi / 200 * Math.PI); sy += 0.07 * k; sx -= 0.03 * k; }
+        sp.position.set(x, v.y); sp.scale.set(v.k * sx, v.k * sy);
+        const f = v.hp / v.max, fl = vt - v.flash;
+        sp.tint = fl >= 0 && fl < 90 ? 0xFFD9C8 : f < 0.3 ? 0xC9B6A6 : f < 0.6 ? 0xE6DACE : 0xFFFFFF;
+        if (f < 0.6 && v.kind !== 1 && v.kind !== 4) {
+          if (!v.crack) { v.crack = new PIXI.Sprite(this.tex.fx.crack); v.crack.anchor.set(0.5); this.L.sorted.addChild(v.crack); }
+          v.crack.position.set(x, v.y - v.top * 0.42); v.crack.zIndex = sp.zIndex + 1; v.crack.scale.set(Math.min(0.62, v.top / 96) * (v.big ? 1.3 : 1)); v.crack.alpha = f < 0.3 ? 0.95 : 0.55;
+          if (f < 0.3 && vt - v.smokeAt > 260 && this.budget()) { v.smokeAt = vt; this.part('puff', x + rand(-10, 10), v.y - 4, v.top * rand(0.5, 0.9), rand(-4, 4), 0, rand(20, 34), 1100, { tint: 0x4A4640, s0: 0.14, s1: 0.42, a0: 0.55 }); }
+        }
+        if (v.bar) {
+          const age = vt - v.barAt, alpha = age > 3600 ? Math.max(0, 1 - (age - 3600) / 500) : 1;
+          if (alpha <= 0 && f >= 0.999) this.freeBar(v); else this.placeBar(v, v.x, v.y - v.top - 8, v.big ? 48 : v.kind === 1 ? 22 : 32, f, f > 0.5 ? 0xFFC93D : f > 0.25 ? 0xFF8A3D : 0xFF4B3A, Math.max(alpha, age > 3600 ? 0 : 1));
+          if (v.bar && alpha <= 0) this.freeBar(v);
+        }
+      }
+    }
+
+    // After ticks that were not drawn (the tab was away): everything is put as the battle now stands.
+    syncAll() {
+      const b = this.battle;
+      this.timers.length = 0;
+      for (const s of this.shots) for (const k of ['sp', 'sh']) if (s[k]) { s[k].removeFromParent(); s[k].destroy(); }
+      this.shots.length = 0;
+      for (const v of this.S) {
+        const s = b.S[v.i]; v.hp = s.hp;
+        if (!s.alive && (v.alive || v.fall >= 0)) { v.alive = false; v.fall = -1; if (v.bar) this.freeBar(v); if (v.crack) { v.crack.destroy(); v.crack = null; } if (v.kind === 4) this.trapDecal(v); else { v.sp.visible = false; if (v.shade) v.shade.visible = false; this.rubble(v, true); } }
+        else if (s.alive && s.hp < s.max && v.kind !== 4) { this.showBar(v); v.barAt = this.vt; }
+      }
+      for (const v of this.S) if (v.alive && v.kind === 1 && !v.real) this.dress(v);
+      for (const u of b.U) {
+        let v = this.U[u.i];
+        if (!u.alive) { if (v && !v.gone) this.freeUnit(v); else if (!v) this.U[u.i] = { gone: true }; continue; }
+        if (!v) v = this.unitView(u);
+        v.px = v.x = u.x; v.py = v.y = u.y; v.lastX = null; v.hp = u.hp; if (u.hp < u.max) this.showBar(v);
+      }
+      for (let i = this.shownStars; i < b.stars; i++) if (this.el.stars[i]) this.el.stars[i].classList.add('on');
+      this.shownStars = b.stars;
+      this.refreshBar();
+    }
+
+    // ------------------------------------------------------------ the clock
+    // The battle is counted in ticks, not in seconds on the wall: `acc` gathers real time and gives it out 100 ms at
+    // a time. A fight goes on in real time while the tab is away (a timer keeps it going, and on return the missed
+    // ticks are run at once, undrawn), so every battle ends; a replay simply waits for its watcher.
+    frame(now) {
+      let dt = now - this.last; this.last = now;
+      if (!(dt > 0)) dt = 0;
+      if (this.broken) return;
+      if (dt < 250) { this.frameMs = lerp(this.frameMs, dt, 0.06); this.tune(); }
+      if (this.hold && this.ptr.size === 1 && now >= this.hold.next) { const p = this.ptr.values().next().value; this.hold.next = now + HOLD_EVERY; this.tryDrop(p.x, p.y, this.hold.n++ > 0); }
+      else if (!this.hold && this.gesture === 'tap' && this.ptr.size === 1 && now - this.downAt >= HOLD_MS && this.mode === 'fight') this.hold = { next: now, n: 0 };
+      this.advance(dt, false);
+      this.draw(Math.min(dt, 100));
+    }
+    speedNow() { return this.mode === 'replay' ? this.speed : (BattleViewDebug.speed || 1); }
+    advance(dt, undrawn) {
+      const b = this.battle;
+      if (!this.ready || this.paused || this.dead) return;
+      let away = undrawn || dt > 400;
+      if (this.mode === 'replay' && away) { dt = 50; away = false; }
+      if (b.over) { this.acc = Math.min(TICK, this.acc + dt); if (!this.ended) this.finish(); return; }
+      this.acc += dt * this.speedNow();
+      let n = 0, skipped = false;
+      while (this.acc >= TICK && !b.over) {
+        if (this.given) this.feed();
+        if (b.over) break;
+        for (let i = 0; i < this.U.length; i++) { const v = this.U[i]; if (v && !v.gone) { v.px = v.x; v.py = v.y; } }
+        const ev = this.B.step(b);
+        this.acc -= TICK; n++;
+        for (let i = 0; i < b.U.length; i++) { const u = b.U[i], v = this.U[i]; if (v) { if (!v.gone && u.alive) { v.x = u.x; v.y = u.y; } } else if (away || n > MAX_STEPS) { skipped = true; } }
+        if (away || n > MAX_STEPS) skipped = true; else this.play(ev);
+      }
+      if (skipped) this.syncAll();
+      if (b.over) { this.acc = Math.min(this.acc, TICK); this.finish(); }
+    }
+    // a replay's commands, each at its own tick (as BattleCore.replay gives them)
+    feed() {
+      const b = this.battle, G = this.given;
+      while (this.ci < G.length && !b.over) {
+        const c = G[this.ci]; if (c && typeof c === 'object' && Number.isInteger(c.t) && c.t > b.t) break;
+        this.ci++;
+        if (!this.B.command(b, c)) continue;
+        this.commands.push(c);
+        if (c.kind === 'drop') { const p = this.toWorld(c.x, c.y); this.ripple(p.x, p.y, true); cue('drop'); if (!this.U[b.U.length - 1]) this.unitView(b.U[b.U.length - 1]); }
+      }
+    }
+    tune() {                                                  // a device that cannot keep up gets fewer puffs, then a softer picture
+      if (this.frameMs > 30) this.slow++; else this.slow = Math.max(0, this.slow - 2);
+      if (this.slow < 150 || !this.app) return;
+      this.slow = 0;
+      if (this.q > 0.45) this.q = Math.max(0.4, this.q - 0.25);
+      else if (this.res > 1) { this.res = Math.max(1, this.res - 0.5); try { this.app.renderer.resolution = this.res; this.app.renderer.resize(this.vw, this.vh); } catch (e) { /* stays as it was */ } }
+    }
+
+    draw(dt) {
+      if (!this.app || !this.ready) return;
+      if (this.lost) { if (performance.now() - this.lostAt > 2500 && !this.rebuilding) this.rebuild(); return; }
+      const b = this.battle, sdt = this.paused ? 0 : dt * this.speedNow();
+      this.vt += sdt;
+      this.runTimers(); this.drawStructures(); this.drawUnits(clamp(this.acc / TICK, 0, 1), sdt); this.drawShots(); this.drawParts(sdt);
+      // the camera: a little shake on big hits, a breath of zoom on the biggest
+      const c = this.cam; let ox = 0, oy = 0, zp = 1;
+      if (this.shakeAmp > 0.05) { ox = rand(-1, 1) * this.shakeAmp; oy = rand(-1, 1) * this.shakeAmp; this.shakeAmp *= Math.pow(0.004, dt / 1000); } else this.shakeAmp = 0;
+      const pu = this.vt - this.punch; if (pu >= 0 && pu < 300 && !this.reduced) zp = 1 + 0.02 * Math.sin(pu / 300 * Math.PI);
+      this.L.world.scale.set(c.z * zp); this.L.world.position.set(this.cx - c.x * c.z * zp + ox, this.cy - c.y * c.z * zp + oy);
+      const zf = this.vt - this.zoneFlash, left = this.mode === 'fight' && !b.over && this.anyLeft;
+      this.zone.fill.alpha = zf >= 0 && zf < 900 ? 0.34 * (1 - zf / 900) : this.hold && left ? 0.12 : 0;
+      this.zone.line.alpha = lerp(this.zone.line.alpha, left ? (b.start < 0 ? 0.7 + 0.25 * Math.sin(this.vt / 260) : 0.6) : 0, 0.15);
+      this.hud();
+      try { this.app.renderer.render(this.app.stage); } catch (e) { if (!this.lost) { this.lost = true; this.lostAt = performance.now() - 2000; } }
+    }
+    // The drawing surface was lost and did not come back by itself: a new canvas, and the scene again from the battle.
+    async rebuild() {
+      this.rebuilding = true;
+      try {
+        const old = this.el.canvas, cv = document.createElement('canvas'); cv.className = old.className; cv.setAttribute('role', 'img'); cv.setAttribute('aria-label', old.getAttribute('aria-label') || '');
+        this.freeScene(); old.replaceWith(cv); this.el.canvas = cv; this._ctx = false;
+        await this.prepareScene();
+        if (this.dead) return;
+        this.syncAll(); this.lost = false;
+      } catch (e) { this.fail(e); }
+      this.rebuilding = false;
+    }
+    freeScene() {
+      this.S = []; this.U = []; this.parts = []; this.shots = []; this.timers = []; this.pool = []; this.barPool = [];
+      try { if (this.app) this.app.destroy({ removeView: false }, { children: true, texture: false, textureSource: false, context: true }); } catch (e) { /* already gone */ }
+      this.app = null;
+      for (const t of this.tex.own.slice().reverse()) { try { t.destroy(t.source && t.frame && t.frame.width === t.source.width && t.frame.height === t.source.height); } catch (e) { /* shared source already freed */ } }
+      this.tex = { fx: {}, piece: new Map(), unit: {}, geom: new Map(), own: [] }; this.houseTex = null; this.rubTex = null;
+    }
+    async prepareScene() {
+      await this.initPixi();
+      if (this.dead) return;
+      const fx = this.own(drawFxSheet());
+      for (const k of Object.keys(FX_CELLS)) { const c = FX_CELLS[k]; this.tex.fx[k] = this.sub(fx, c[0], c[1], c[2], c[3]); }
+      this.buildGround(); this.buildStructures(); this.measure(); this.fit(!this.fitted); this.fitted = true;
+      await Promise.race([Promise.all([this.loadGround(), this.loadBuildings(), this.loadUnits(), this.loadDecor()]), new Promise(r => setTimeout(r, 7000))]);   // a slow picture arrives when it arrives: the fight does not wait for it
+    }
+
+    // ------------------------------------------------------------ the camera
+    measure() {
+      const r = this.el.stage.getBoundingClientRect(), top = this.el.top ? this.el.top.getBoundingClientRect().bottom - r.top : 0, low = this.el.bar || this.el.replay, bottom = low ? r.bottom - low.getBoundingClientRect().top : 0;
+      this.vw = Math.max(2, r.width); this.vh = Math.max(2, r.height); this.rect = r;
+      this.inTop = clamp(top, 0, this.vh * 0.4) + 4; this.inBottom = clamp(bottom, 0, this.vh * 0.45) + 4;
+      this.cx = this.vw / 2; this.cy = this.inTop + (this.vh - this.inTop - this.inBottom) / 2;
+      this.root.style.setProperty('--bv-top', Math.round(this.inTop) + 'px');
+    }
+    // Where the camera starts: the town and the ground no one may be dropped on (the red line) wholly between the two
+    // bars, with room round it to send units in (that room may run a little under the bars, which are see-through).
+    // A town too big for that at a size a finger can aim at starts at that size instead, centred, and is panned.
+    fit(first) {
+      const b = this.battle, c = this.cam, aw = this.vw - 12, ah = this.vh - this.inTop - this.inBottom;
+      const mw = (b.W + b.H) * HW, mh = (b.W + b.H) * HH + 40, TALL = 52;
+      let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+      const see = (gx, gy) => { const px = (gx - gy) * HW, py = (gx + gy) * HH; if (px < x0) x0 = px; if (px > x1) x1 = px; if (py < y0) y0 = py; if (py > y1) y1 = py; };
+      for (let y = 0; y < b.H; y++) for (let x = 0; x < b.W; x++) if (b.nodrop && b.nodrop[y * b.W + x]) { see(x, y); see(x + 1, y); see(x, y + 1); see(x + 1, y + 1); }
+      if (x1 < x0) for (const s of b.S) { see(s.x / FX - 1, s.y / FX - 1); see(s.x / FX + 1, s.y / FX + 1); see(s.x / FX + 1, s.y / FX - 1); see(s.x / FX - 1, s.y / FX + 1); }
+      const tw = x1 - x0, th = y1 - y0 + TALL, room = 1.3;
+      const inside = Math.min(aw / tw, ah / th), around = Math.min(aw / (tw + 2 * room * HW), (ah + (this.inTop + this.inBottom) * 0.5) / (th + 2 * room * HH));
+      c.min = Math.min(aw / mw, ah / mh) * 0.97;
+      c.start = clamp(Math.min(inside, around), Math.max(c.min, 0.42), 1.7);
+      c.max = clamp(Math.max(2.4, c.start * 2.4), 2.4, 4);
+      if (first) { c.z = c.start; c.x = (x0 + x1) / 2; c.y = (y0 + y1) / 2 - TALL / 2; }
+      c.z = clamp(c.z, c.min, c.max);
+      this.clampCam();
+    }
+    clampCam() { const b = this.battle, c = this.cam; c.x = clamp(c.x, -b.H * HW, b.W * HW); c.y = clamp(c.y, 0, (b.W + b.H) * HH); }
+    zoomAt(sx, sy, z) { const c = this.cam, w = this.screenToWorld(sx, sy); c.z = clamp(z, c.min, c.max); c.x = w.x - (sx - this.cx) / c.z; c.y = w.y - (sy - this.cy) / c.z; this.clampCam(); }
+    resize() {
+      if (this.dead || !this.app || !this.el) return;
+      const r = this.el.stage.getBoundingClientRect(); if (r.width < 2 || r.height < 2) return;
+      if (Math.abs(r.width - this.vw) < 0.5 && Math.abs(r.height - this.vh) < 0.5) { this.measure(); return; }
+      const rel = this.cam.z / this.cam.start;
+      try { this.app.renderer.resize(r.width, r.height); } catch (e) { return; }
+      this.measure(); this.fit(false); this.cam.z = clamp(this.cam.start * rel, this.cam.min, this.cam.max); this.clampCam();
+      if (this.raf && this.ready) this.draw(0);
+    }
+
+    // ------------------------------------------------------------ hands
+    bindPointer() {
+      const st = this.el.stage, at = e => { const r = this.rect || st.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+      this.on(st, 'pointerdown', e => {
+        if (!this.ready || (e.pointerType === 'mouse' && e.button !== 0)) return;
+        this.rect = st.getBoundingClientRect();
+        const p = at(e); try { st.setPointerCapture(e.pointerId); } catch (x) { /* a synthetic pointer */ }
+        this.ptr.set(e.pointerId, { x: p.x, y: p.y, sx: p.x, sy: p.y });
+        this.hold = null;
+        if (this.ptr.size === 1) { this.gesture = 'tap'; this.downAt = performance.now(); }
+        else { this.gesture = 'pinch'; const [a, c] = [...this.ptr.values()]; this.pinch = { d: Math.hypot(a.x - c.x, a.y - c.y) || 1, z: this.cam.z, mx: (a.x + c.x) / 2, my: (a.y + c.y) / 2 }; }
+        e.preventDefault();
+      });
+      this.on(st, 'pointermove', e => {
+        const q = this.ptr.get(e.pointerId); if (!q) return;
+        const p = at(e), dx = p.x - q.x, dy = p.y - q.y; q.x = p.x; q.y = p.y;
+        if (this.ptr.size === 1) {
+          if (this.gesture === 'tap' && !this.hold && Math.hypot(p.x - q.sx, p.y - q.sy) > TAP_SLOP) this.gesture = 'pan';
+          if (this.gesture === 'pan') { this.cam.x -= dx / this.cam.z; this.cam.y -= dy / this.cam.z; this.clampCam(); }
+        } else if (this.ptr.size === 2 && this.pinch) {
+          const [a, c] = [...this.ptr.values()], d = Math.hypot(a.x - c.x, a.y - c.y) || 1, mx = (a.x + c.x) / 2, my = (a.y + c.y) / 2;
+          this.cam.x -= (mx - this.pinch.mx) / this.cam.z; this.cam.y -= (my - this.pinch.my) / this.cam.z; this.pinch.mx = mx; this.pinch.my = my;
+          this.zoomAt(mx, my, this.pinch.z * d / this.pinch.d);
+        }
+      });
+      const up = e => {
+        const q = this.ptr.get(e.pointerId); if (!q) return;
+        this.ptr.delete(e.pointerId);
+        if (this.gesture === 'tap' && !this.hold && e.type === 'pointerup') this.tryDrop(q.x, q.y, false);
+        this.hold = null; this.gesture = this.ptr.size ? 'rest' : null; this.pinch = null;
+      };
+      this.on(st, 'pointerup', up); this.on(st, 'pointercancel', up);
+      this.on(st, 'wheel', e => { if (!this.ready) return; e.preventDefault(); const p = at(e); this.zoomAt(p.x, p.y, this.cam.z * Math.exp(-clamp(e.deltaY, -240, 240) * 0.0016)); }, { passive: false });
+      this.on(st, 'contextmenu', e => e.preventDefault());
+    }
+    left(role) { const b = this.battle, H = b.heroes[role]; return H ? (H.has && H.u < 0 ? 1 : 0) : (b.pool[role] || 0); }
+    get anyLeft() { return this.order ? this.order.some(r => this.left(r) > 0) : false; }
+    ripple(x, y, ok) { const c = ok ? toInt(lighten(this.team, 0.35)) : 0xFF4B3A; this.ring(x, y, 26, c, 420, { a0: 1 }); this.ring(x, y, 40, 0xFFFFFF, 520, { delay: 70, a0: 0.7 }); if (!ok && this.budget()) this.part('cross', x, y, 6, 0, 0, 20, 520, { tint: 0xFF4B3A, s0: 0.8, s1: 1.1 }); }
+    // A tap on the field. The core says yes or no; only a yes is kept.
+    tryDrop(sx, sy, spread) {
+      const b = this.battle;
+      if (this.mode !== 'fight' || !this.ready || b.over || this.confirming) return false;
+      let role = this.sel;
+      if (!role || !this.left(role)) { role = this.order.find(r => this.left(r) > 0); if (!role) { this.hint('Everyone is on the field', 1500); return false; } this.select(role); }
+      const w = this.screenToWorld(sx, sy); let f = this.toFixed(w.x, w.y);
+      if (spread && !b.heroes[role]) { const j = { x: f.x + Math.round(rand(-300, 300)), y: f.y + Math.round(rand(-300, 300)) }; if (this.B.canDrop(b, j.x, j.y)) f = j; }
+      return this.drop(role, f.x, f.y);
+    }
+    drop(role, x, y) {
+      const b = this.battle, B = this.B, p = this.toWorld(x, y);
+      if (this.mode !== 'fight' || b.over || this.commands.length >= B.rules.maxCommands - 3) return false;
+      if (!B.canDrop(b, x, y)) { this.zoneFlash = this.vt; this.ripple(p.x, p.y, false); cue('deny'); this.hint('Too close to the station. Send them in outside the red line', 1800);   /*ps*/ return false; }
+      const cmd = { t: b.t, kind: 'drop', role, x, y };
+      if (!B.command(b, cmd)) return false;
+      this.commands.push(cmd);
+      const u = b.U[b.U.length - 1]; if (u && !this.U[u.i]) this.unitView(u);
+      this.ripple(p.x, p.y, true); cue('drop', this.order.indexOf(role));
+      if (!this.firstDrop) { this.firstDrop = true; this.hint('', 0); this.banner(esc(this.word('battle', 'Battle')) + '!', 'go', 900); }
+      this.refreshBar();
+      return true;
+    }
+    fire(hero) {
+      const b = this.battle, cmd = { t: b.t, kind: 'ability', hero };
+      if (this.mode !== 'fight' || b.over || !this.B.command(b, cmd)) return false;
+      this.commands.push(cmd); this.refreshBar();
+      return true;
+    }
+    end() {
+      const b = this.battle, cmd = { t: b.t, kind: 'end' };
+      if (this.mode !== 'fight' || b.over || !this.B.command(b, cmd)) return false;
+      this.commands.push(cmd);
+      return true;
+    }
+
+    // ------------------------------------------------------------ the bars over the field
+    buildBar() {
+      const b = this.battle, B = this.B, bar = this.el.bar, ids = Object.keys(b.pool).filter(r => b.pool[r] > 0).concat(Object.keys(b.heroes).filter(h => b.heroes[h].has));
+      this.order = ids;
+      if (!bar) return;
+      bar.innerHTML = `<div class="bv-pick" aria-live="polite"></div><div class="bv-cards">` + ids.map((r, n) => {
+        const hero = !!b.heroes[r], H = hero ? (this.world.heroes && this.world.heroes[r]) || {} : null;
+        return `<button type="button" class="bv-unit${hero ? ' bv-hero' : ''}" data-bv="unit" data-role="${r}" aria-pressed="false" title="${esc(this.unitName(r))}" aria-label="${esc(this.unitName(r))}">` +
+          `<span class="bv-pic"><canvas width="192" height="224"></canvas></span>${emblem(r)}<span class="bv-lv num">${b.levels[r] || 1}</span>` +
+          (hero ? `<span class="bv-ab">${esc(H.abilityName || b.heroes[r].ability)}</span><span class="bv-hp"><i></i></span>` : `<span class="bv-n num"></span>`) + `</button>`;
+      }).join('') + `</div>`;
+      for (const btn of bar.querySelectorAll('.bv-unit')) this.cardPicture(btn.querySelector('canvas'), btn.dataset.role);
+      this.select(ids[0] || null); this.refreshBar();
+      this.measure(); this.fit(!this.firstFit); this.firstFit = true;
+    }
+    cardPicture(cv, role) {
+      const A = this.tex.unit[role], g = cv.getContext('2d'); if (!A) return;
+      try {
+        const t = (A.frames.idle || A.frames.front)[0], f = t.frame, k = Math.min(cv.width / f.width, cv.height / f.height) * 1.12;
+        g.imageSmoothingQuality = 'high'; g.drawImage(t.source.resource, f.x, f.y, f.width, f.height, (cv.width - f.width * k) / 2, cv.height - f.height * k + (1 - A.ay) * f.height * k - 2, f.width * k, f.height * k);
+      } catch (e) { /* a card without its picture still has its mark and its number */ }
+    }
+    select(role) {
+      this.sel = role;
+      if (!this.el.bar) return;
+      for (const btn of this.el.bar.querySelectorAll('.bv-unit')) btn.setAttribute('aria-pressed', String(btn.dataset.role === role));
+      const pick = this.el.bar.querySelector('.bv-pick'); if (pick && role) pick.innerHTML = `<b>${esc(this.unitName(role))}</b><span>Level ${this.battle.levels[role] || 1}</span>`;
+    }
+    refreshBar() {
+      const b = this.battle, bar = this.el && this.el.bar; if (!bar || !this.order) return;
+      for (const btn of bar.querySelectorAll('.bv-unit')) {
+        const r = btn.dataset.role, H = b.heroes[r];
+        if (H) {
+          const u = H.u >= 0 ? b.U[H.u] : null, state = !u ? 'ready' : !u.alive ? 'down' : H.fired ? 'used' : 'ability';
+          if (btn.dataset.state !== state) { btn.dataset.state = state; btn.disabled = state === 'down' || state === 'used'; if (state === 'ability') btn.setAttribute('aria-label', (this.world.heroes && this.world.heroes[r] && this.world.heroes[r].abilityName) || H.ability); }
+        } else {
+          const n = b.pool[r] || 0, t = btn.querySelector('.bv-n'); if (t.textContent !== 'x' + n) t.textContent = 'x' + n;
+          btn.disabled = n <= 0; btn.dataset.state = n > 0 ? 'ready' : 'out';
+        }
+      }
+      if (this.sel && !this.left(this.sel) && !(b.heroes[this.sel] && b.heroes[this.sel].u >= 0)) { const next = this.order.find(r => this.left(r) > 0); if (next) this.select(next); }
+    }
+    hud() {
+      const b = this.battle, el = this.el;
+      let label, ticks;
+      if (b.start < 0) { label = this.word('scout', 'Scout'); ticks = this.B.rules.SCOUT_TICKS - b.t; } else { label = b.over ? this.word('battle', 'Battle') : 'Time left'; ticks = this.B.rules.FIGHT_TICKS - (b.t - b.start); }
+      const text = mmss(ticks);
+      if (text !== this.clockText) {
+        this.clockText = text; el.clock.textContent = text;
+        const low = b.start >= 0 && ticks <= 300 && !b.over; el.clock.parentNode.classList.toggle('low', low);
+        if (low && ticks <= 100 && ticks > 0 && this.mode === 'fight') cue('tick');
+      }
+      if (label !== this.clockLabel) { this.clockLabel = label; el.clockLabel.textContent = label; }
+      if (this.phase !== b.phase) { if (this.phase === 'scout' && b.phase === 'fight' && !this.firstDrop && this.mode === 'fight') { this.banner(esc(this.word('battle', 'Battle')) + '!', 'go', 900); this.hint('', 0); } this.phase = b.phase; this.root.dataset.phase = b.phase; }
+      // the percent follows what has been seen to fall, not what the core already knows
+      let down = 0; for (const v of this.S) if (!v.alive && v.fall < 0 && b.S[v.i].counts) down++; else if (v.fall >= 0 && b.S[v.i].counts) down++;
+      const pct = b.over && this.resultShown ? Math.floor(b.down * 100 / b.total) : Math.floor(down * 100 / b.total);
+      if (pct !== this.shownPct) { this.shownPct = pct; el.pct.textContent = pct + '%'; el.pct.classList.remove('bump'); void el.pct.offsetWidth; el.pct.classList.add('bump'); }
+      if (el.track) { const f = b.start < 0 ? 0 : clamp((b.t - b.start) / this.B.rules.FIGHT_TICKS, 0, 1); if (Math.abs(f - (this.trackF || 0)) > 0.002 || b.over) { this.trackF = f; el.track.style.transform = `scaleX(${b.over ? 1 : f})`; } }
+      if (this.el.bar && this.vt - (this.heroAt || 0) > 200) {   // the heroes' cards: health, and how long an ability still holds
+        this.heroAt = this.vt;
+        for (const h of Object.keys(b.heroes)) { const H = b.heroes[h]; if (!H.has || H.u < 0) continue; const u = b.U[H.u], btn = this.el.bar.querySelector(`.bv-unit[data-role="${h}"]`); if (!btn) continue; const i = btn.querySelector('.bv-hp i'); if (i) i.style.transform = `scaleX(${clamp(u.hp / u.max, 0, 1)})`; const st = !u.alive ? 'down' : H.fired ? 'used' : 'ability'; if (btn.dataset.state !== st) this.refreshBar(); }
+      }
+    }
+    hint(text, ms) { const h = this.el && this.el.hint; if (!h) return; clearTimeout(this.hintT); h.textContent = text || ''; h.classList.toggle('on', !!text); if (text && ms) this.hintT = setTimeout(() => h.classList.remove('on'), ms); }
+    banner(html, kind, ms) { const n = this.el && this.el.banner; if (!n) return; clearTimeout(this.bannerT); n.innerHTML = html; n.dataset.kind = kind; n.classList.remove('on'); void n.offsetWidth; n.classList.add('on'); this.bannerT = setTimeout(() => n.classList.remove('on'), ms); }
+
+    // ------------------------------------------------------------ buttons and keys
+    onClick(e) {
+      const btn = e.target.closest('[data-bv]'); if (!btn || btn.disabled) return;
+      const b = this.battle;
+      switch (btn.dataset.bv) {
+        case 'unit': { const r = btn.dataset.role, H = b.heroes[r]; cue('ui'); if (H && H.u >= 0) { if (!this.fire(r)) this.hint('', 0); } else this.select(r); break; }
+        case 'end': if (b.over) break; cue('ui'); this.confirming = true; this.el.confirm.hidden = false; this.el.confirm.querySelector('.bv-q').textContent = b.start < 0 ? 'Leave without a fight?' : `End the battle now? You keep the ${String(this.word('stars', 'stars')).toLowerCase()} you have won.`; this.el.confirm.querySelector('[data-bv="quit"]').textContent = this.word('surrender', 'End Battle'); this.el.confirm.querySelector('[data-bv="stay"]').focus(); break;
+        case 'stay': cue('ui'); this.confirming = false; this.el.confirm.hidden = true; break;
+        case 'quit': this.confirming = false; this.el.confirm.hidden = true; this.end(); break;
+        case 'pause': this.setPaused(!this.paused); break;
+        case 'speed': this.speed = clamp(Number(btn.dataset.n) || 1, 1, 4); for (const x of this.root.querySelectorAll('.bv-speed')) x.setAttribute('aria-pressed', String(Number(x.dataset.n) === this.speed)); if (this.paused) this.setPaused(false); cue('ui'); break;
+        case 'again': cue('ui'); this.restart(); break;
+        case 'close': case 'home': cue('ui'); this.close(); break;
+      }
+    }
+    setPaused(p) { this.paused = !!p; const btn = this.root.querySelector('[data-bv="pause"]'); if (btn) { btn.innerHTML = this.paused ? SVG.play : SVG.pause; btn.setAttribute('aria-label', this.paused ? 'Play' : 'Pause'); } this.root.classList.toggle('bv-paused', this.paused); }
+    onKey(e) {
+      if (this.dead || e.defaultPrevented) return;
+      const used = () => { e.preventDefault(); e.stopPropagation(); };
+      if (e.key === 'Escape') { used(); if (this.confirming) { this.confirming = false; this.el.confirm.hidden = true; } else if (this.mode === 'replay' || this.battle.over || this.broken) this.close(); else { const end = this.root.querySelector('[data-bv="end"]'); if (end) end.click(); } }
+      else if (e.key === ' ' && this.mode === 'replay' && !/^(BUTTON|INPUT)$/.test(e.target.tagName || '')) { used(); this.setPaused(!this.paused); }
+      else if (this.mode === 'fight' && /^[1-9]$/.test(e.key) && this.order && this.order[e.key - 1] && !e.ctrlKey && !e.metaKey && !e.altKey) { used(); const btn = this.el.bar.querySelector(`.bv-unit[data-role="${this.order[e.key - 1]}"]`); if (btn) btn.click(); }
+    }
+    onVisibility() {
+      clearInterval(this.awayT); this.awayT = null;
+      const run = () => { if (this.dead || !this.ready) return; const now = performance.now(), dt = now - this.last; this.last = now; this.advance(dt, true); };
+      if (document.hidden) { this.hold = null; this.ptr.clear(); if (this.mode === 'fight' && !this.battle.over) this.awayT = setInterval(run, 500); }
+      else if (this.mode === 'fight') run(); else this.last = performance.now();
+    }
+
+    // ------------------------------------------------------------ the end
+    finish() {
+      if (this.ended) return;
+      this.ended = true; this.hold = null; this.confirming = false; if (this.el.confirm) this.el.confirm.hidden = true;
+      this.hint('', 0); this.root.dataset.phase = 'over';
+      this.result = this.B.result(this.battle);
+      this.callEnd();
+      clearTimeout(this.resultT); this.resultT = setTimeout(() => this.showResult(), document.hidden ? 0 : 1400);
+    }
+    callEnd() {
+      if (this.endCalled) return;
+      this.endCalled = true;
+      let back; try { back = typeof this.o.onEnd === 'function' ? this.o.onEnd(this.result || this.B.result(this.battle), this.commands.slice()) : undefined; } catch (e) { try { console.warn('[battle-view] onEnd', e); } catch (x) { /* no console */ } }
+      this.waiting = this.mode === 'fight' && back != null && typeof back.then === 'function';
+      if (back != null && this.mode === 'fight') Promise.resolve(back).then(o => { this.waiting = false; this.setOutcome(o && typeof o === 'object' ? o : {}); }, () => { this.waiting = false; this.setOutcome({ note: 'The result could not be sent. It will be sent again when you are back.' }); });
+    }
+    showResult() {
+      if (this.dead || this.resultShown || !this.el) return;
+      this.resultShown = true;
+      const r = this.result, replay = this.mode === 'replay', win = r.stars >= 1, W = this.words;
+      const title = replay ? (W.replay || 'Replay') : win ? (W.victory || 'Victory') : (W.defeat || 'Defeat');
+      this.el.result.innerHTML = `<div class="bv-card bv-res" data-win="${win ? 1 : 0}" data-replay="${replay ? 1 : 0}"><div class="bv-res-rays" aria-hidden="true"></div>` +
+        `<h2 class="bv-res-title">${esc(title)}</h2>` +
+        `<div class="bv-stars bv-res-stars" role="img" aria-label="${r.stars} of 3 ${esc(W.stars || 'Stars')}">${[0, 1, 2].map(() => `<i>${SVG.star}</i>`).join('')}</div>` +
+        `<div class="bv-res-pct"><b class="num">0%</b><span>destroyed</span></div>` +
+        `<div class="bv-res-rows"></div><p class="bv-res-note"></p>` +
+        `<div class="bv-row">${replay ? `<button type="button" class="bv-btn bv-ghost" data-bv="again">${SVG.again}<span>${esc(W.replay || 'Watch Again')}</span></button>` : ''}<button type="button" class="bv-btn bv-primary" data-bv="home">${replay ? 'Close' : 'Return Home'}</button></div></div>`;
+      this.el.result.hidden = false;
+      const stars = [...this.el.result.querySelectorAll('.bv-res-stars i')], pct = this.el.result.querySelector('.bv-res-pct b');
+      if (!replay) cue(win ? 'win' : 'lose');
+      this.resT = [];
+      for (let i = 0; i < r.stars; i++) this.resT.push(setTimeout(() => { if (stars[i].isConnected) { stars[i].classList.add('on'); cue('star', i + 1); } }, 520 + i * 420));
+      const t0 = performance.now(), count = () => { if (this.dead || !pct.isConnected) return; const p = clamp((performance.now() - t0 - 300) / 900, 0, 1); pct.textContent = Math.round(r.pct * ease(p)) + '%'; if (p < 1) requestAnimationFrame(count); };
+      count();
+      this.paintOutcome();
+      const home = this.el.result.querySelector('[data-bv="home"]'); if (home) home.focus({ preventScroll: true });
+    }
+    setOutcome(o) { this.outcome = Object.assign(this.outcome || {}, o || {}); this.paintOutcome(); }
+    paintOutcome() {
+      if (!this.resultShown || !this.el || this.mode === 'replay') return;
+      const o = this.outcome, rows = this.el.result.querySelector('.bv-res-rows'), note = this.el.result.querySelector('.bv-res-note'); if (!rows) return;
+      if (!o) { rows.innerHTML = this.waiting ? `<div class="bv-res-wait">Counting the ${esc(String(this.word('loot', 'spoils')).toLowerCase())}</div>` : ''; return; }
+      const W = this.words, out = [], sign = n => (n > 0 ? '+' : n < 0 ? '−' : '') + number(Math.abs(n));
+      if (typeof o.trophies === 'number') out.push(`<div class="bv-res-row" data-k="trophies" data-up="${o.trophies >= 0 ? 1 : 0}">${SVG.trophy}<span>${esc(W.trophies || 'Trophies')}</span><b class="num">${sign(o.trophies)}</b>${typeof o.trophiesNow === 'number' ? `<small class="num">${number(o.trophiesNow)}</small>` : ''}</div>`);
+      const L = o.loot || {};
+      if (o.moneyText || L.money > 0) out.push(`<div class="bv-res-row" data-k="money" data-up="1">${SVG.coin}<span>${esc(W.loot || 'Loot')}</span><b class="num">${esc(o.moneyText || '+' + number(L.money))}</b></div>`);
+      if (L.medals > 0) out.push(`<div class="bv-res-row" data-k="medals" data-up="1">${SVG.medal}<span>${esc(W.medals || 'Medals')}</span><b class="num">+${number(L.medals)}</b></div>`);
+      if (o.league) out.push(`<div class="bv-res-row" data-k="league" data-up="1">${SVG.flag}<span>${esc(W.league || 'League')}</span><b>${esc(o.league)}</b>${o.promoted ? '<small>Promoted</small>' : ''}</div>`);
+      rows.innerHTML = out.join('');
+      if (note) note.textContent = o.note || '';
+    }
+    // a replay, from the top
+    restart() {
+      if (this.mode !== 'replay' || this.dead || !this.ready) return;
+      clearTimeout(this.resultT); for (const t of this.resT || []) clearTimeout(t);
+      this.el.result.hidden = true; this.el.result.innerHTML = ''; this.resultShown = false; this.result = null;
+      for (const v of this.U) if (v && !v.gone) this.freeUnit(v);
+      this.U = []; this.timers.length = 0;
+      for (const p of this.parts) p.sp.destroy(); this.parts.length = 0;
+      for (const s of this.shots) for (const k of ['sp', 'sh']) if (s[k]) s[k].destroy(); this.shots.length = 0;
+      this.newBattle();
+      for (const s of this.el.stars) s.classList.remove('on');
+      for (const v of this.S) v.art0 = v.art;
+      const arts = this.S.map(v => v.art);
+      this.buildStructures();
+      this.S.forEach((v, i) => { if (arts[i]) { v.art = arts[i]; v.real = true; this.dress(v); } });
+      for (const c of this.L.decal.removeChildren()) c.destroy();
+      this.phase = null; this.setPaused(false);
+    }
+
+    close() { if (this.sheet && glob.overlays && document.body.getAttribute('data-sheet') === 'battle') glob.overlays.closeSheet(); else this.shutdown(); }
+    // Everything let go: called when the sheet closes (however it closes) and by close(). A fight that is still on is
+    // ended first, with the stars as they stand, and reported: closing the screen is End Battle.
+    shutdown() {
+      if (this.dead) return;
+      const b = this.battle;
+      if (this.mode === 'fight' && b && !b.over) { const cmd = { t: b.t, kind: 'end' }; if (this.B.command(b, cmd)) this.commands.push(cmd); }
+      if (b) { this.result = this.B.result(b); this.callEnd(); }
+      this.dead = true;
+      cancelAnimationFrame(this.raf); clearInterval(this.awayT); clearTimeout(this.resultT); clearTimeout(this.hintT); clearTimeout(this.bannerT); for (const t of this.resT || []) clearTimeout(t);
+      for (const [t, type, fn, opt] of this.listeners) t.removeEventListener(type, fn, opt);
+      this.listeners = []; if (this.ro) this.ro.disconnect();
+      this.freeScene();
+      if (this.town) { try { this.town.start(); } catch (e) { /* the town's own loop will say */ } this.town = null; }
+      if (this.host) this.host.remove(); else if (this.root) this.root.remove();
+      else if (this.sheet && glob.overlays && document.body.getAttribute('data-sheet') === 'battle') { this.sheet = false; glob.overlays.closeSheet(); }
+      if (this.el && this.el.canvas) { this.el.canvas.width = this.el.canvas.height = 0; }
+      this.el = null;
+      if (current === this) current = null;
+      if (typeof this.o.onClose === 'function') { try { this.o.onClose(this.result); } catch (e) { /* the caller's own */ } }
+    }
+  }
+
+  // ---------------------------------------------------------------- the seam
+  const BattleViewDebug = { speed: 1 };                      // tools only: a fight played faster than life, through the same code
+  function open(o) {
+    if (!o || typeof o !== 'object' || !globalThis.BattleCore || typeof PIXI === 'undefined' || typeof BattlePieces === 'undefined') return false;
+    if (current) current.close();
+    let v;
+    try { v = new View(o); } catch (e) { try { console.warn('[battle-view] open', e); } catch (x) { /* no console */ } return false; }
+    if (!v.root) return false;                               // a notice that must be answered held the sheet back
+    current = v;
+    v.start();
+    return true;
+  }
+  return {
+    open,
+    close() { if (current) current.close(); },
+    // What the battle paid, when the caller knows it (the server's answer). The same as returning it, or a promise of it, from onEnd.
+    showOutcome(o) { if (current) current.setOutcome(o); },
+    get view() { return current; },
+    debug: BattleViewDebug,
+  };
+})();
+if (typeof window !== 'undefined') window.BattleView = BattleView;

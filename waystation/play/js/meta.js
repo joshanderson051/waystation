@@ -85,6 +85,7 @@ const Meta = {
     p.rank.level = Math.max(this._rankFor(p.rank.xp).level, p.rank.level || 1);
     if (typeof p.credits !== 'number' || !isFinite(p.credits)) p.credits = p.sectors[p.activeSector].credits || 0;
     if (typeof p.am !== 'number' || !isFinite(p.am)) p.am = 0;
+    if (typeof Battle !== 'undefined' && Battle.on) Battle.fixup(p, now);   /*bt:fixup*/ // battles (battle.js): profile.battle, defaults only
     return p;
   },
 
@@ -1435,6 +1436,7 @@ const Meta = {
     if (ca !== this._convoyWas) { this._convoyWas = ca; Sim.emit('convoy', { active: ca, endsAt: this.convoy().endsAt }); }
     this.evalMissions(now);
     this._syncWallet();
+    if (typeof Battle !== 'undefined' && Battle.on) Battle.tick(now);   /*bt:tick*/ // training, the season, results still to send
     if (now - a.lastSave >= TIMERS.AUTOSAVE_MS) this.save(now);
   },
 };

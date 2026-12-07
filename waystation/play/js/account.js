@@ -753,6 +753,18 @@ const Account = (() => {
     catch (err) { if (err.status === 401) setSignedOut('expired'); return netFail(err); }
   }
 
+  // ---------------------------------------------------------- battles (BATTLES.md section 6; battle.js holds the shapes)
+  // Signed in only. Never throws: {ok:false, code, status} on any failure, and a 401 signs out as everywhere else. Every call
+  // names the game (?game=portsolace, as the account Worker's routes read it), so a page served from any address battles
+  // as Port Solace.   /*bt:account*/
+  async function battleCall(path, o) {
+    if (!state.available) return unavailable();
+    if (!state.signedIn || !session) return fail('Not signed in', { code: 'signed-out' });
+    const q = `?game=${HANDOFF_GAME}` + (o && o.query ? '&' + o.query : '');
+    try { const data = await call(path + q, o || {}); return { ...data, ok: data.ok !== false }; }
+    catch (err) { if (err.status === 401) setSignedOut('expired'); return { ...(err.data && typeof err.data === 'object' ? err.data : {}), ...netFail(err) }; }   // a refusal's own fields go along (battle-open names the match that is open)
+  }
+
   const api = {
     ui: { choose: null },                                     // H sets Account.ui.choose({local, cloud}) -> Promise<'local'|'cloud'>
     configure,
@@ -768,6 +780,15 @@ const Account = (() => {
     treasury: () => treasuryCall('/treasury'),                                   // -> {ok, gold, hours, items, log}
     deposit: body => treasuryCall('/treasury/deposit', body),                    // {game, playerId, sessionId | sandbox} -> {ok, deposited, treasury, duplicate?}
     withdraw: body => treasuryCall('/treasury/withdraw', body),                  // {game, playerId, gold, hours} -> {ok, giftId, treasury}
+    battleMe: () => battleCall('/battle/me'),                                     // -> {ok, trophies, best, league, wins, losses, shieldUntil, season, rewards, log}   /*bt:account*/
+    battleBase: body => battleCall('/battle/base', { method: 'PUT', body }),      // {playerId, name, base}
+    battleMatch: body => battleCall('/battle/match', { method: 'POST', body }),   // {playerId, skip} -> {ok, matchId, seed, core, opponent, base, win, lose, expiresAt}
+    battleStart: body => battleCall('/battle/start', { method: 'POST', body }),   // {playerId, matchId}: the player pressed Attack
+    battleResult: body => battleCall('/battle/result', { method: 'POST', body }), // {matchId, army, commands, core} -> {ok, stars, pct, trophies, delta, loot, league, promoted}
+    battleReplay: id => battleCall('/battle/replay', { query: 'id=' + encodeURIComponent(String(id)) }),   // -> {ok, base, army, seed, core, commands}
+    battleLeaderboard: () => battleCall('/battle/leaderboard'),                   // -> {ok, top, me}
+    battleClaim: body => battleCall('/battle/claim', { method: 'POST', body }),   // {playerId, reward} -> {ok, reward, giftId, am, pack}
+    battleReport: body => battleCall('/battle/report', { method: 'POST', body }), // {matchId} | {battleId} | {name, trophies}: a station name another player should not see -> {ok}
     pull: () => runPull(),
     // "Keep this browser's": overwrite the newest cloud version we know of (state.cloud is never behind the marker)
     push: () => runPush({ force: true, baseVersion: state.cloud ? state.cloud.version : marker() ? marker().version : 0 }),
