@@ -222,6 +222,15 @@ body {
   font: 400 var(--fs-body)/1.5 var(--font-body);
   overflow: hidden; user-select: none; -webkit-font-smoothing: antialiased;
 }
+/* An app, not a web page (the store apps show this page full screen, and the owner's rule is that it must feel like
+   one): the page itself never zooms, never bounces, and its interface cannot be selected, long-pressed into a callout
+   or flashed grey by a tap. Pinch and double-tap zoom are off for the page (pan-x pan-y; the world keeps its own
+   pinch, engine/input.js), with the viewport line and main.js saying the same. iOS needs the -webkit- spellings.
+   Fields and the few texts meant to be copied stay selectable. */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; touch-action: pan-x pan-y; overscroll-behavior: none; }
+body { -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; touch-action: pan-x pan-y; overscroll-behavior: none; }
+input, textarea, [contenteditable] { -webkit-user-select: text; user-select: text; }
+a, img { -webkit-user-drag: none; }
 button, input, textarea { font: inherit; color: inherit; margin: 0; }
 button { cursor: pointer; background: none; border: 0; padding: 0; }
 h1, h2, h3, p { margin: 0; }
@@ -423,7 +432,7 @@ b, strong { font-weight: 500; color: var(--ink); }
 .input:focus, input:focus { border-color: var(--edge-2); box-shadow: 0 0 12px rgba(94,196,255,.18); }
 input::placeholder, textarea::placeholder { color: var(--ink-3); }
 input[type="number"]::-webkit-inner-spin-button { opacity: .5; }
-textarea.input.io { height: auto; min-height: 72px; padding: 10px 12px; font: 500 12px/1.5 var(--font-mono); resize: vertical; user-select: text; margin: 10px 0 4px; }
+textarea.input.io { height: auto; min-height: 72px; padding: 10px 12px; font: 500 12px/1.5 var(--font-mono); resize: vertical; -webkit-user-select: text; user-select: text; margin: 10px 0 4px; }
 
 .switch { position: relative; width: 52px; height: 32px; border-radius: 16px; background: rgba(4,5,10,.5); border: 1px solid var(--edge); flex: none; transition: background-color var(--dur-state) var(--ease-out), border-color var(--dur-state) var(--ease-out); }
 .switch i { position: absolute; left: 4px; top: 4px; width: 22px; height: 22px; border-radius: 50%; background: var(--ink-2); transition: transform var(--dur-state) var(--ease-out), background-color var(--dur-state) var(--ease-out); }
@@ -1174,7 +1183,7 @@ body[data-placing] .hint { color: var(--ivory); }
 #modal-tag { color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .modal-body { padding: 18px 24px 4px 26px; overflow-y: auto; min-height: 0; }
 #modal-title { margin: 0 0 10px; font: 700 24px/1.1 var(--font-cond); letter-spacing: .04em; text-transform: uppercase; color: var(--ink); }
-#modal-text { color: var(--ink-2); user-select: text; }
+#modal-text { color: var(--ink-2); -webkit-user-select: text; user-select: text; }
 #modal-text b, #modal-text strong { color: var(--ink); }
 #modal-text .num { color: var(--ink); }
 #modal-text .lock-why p { margin: 0 0 8px; }
@@ -1415,7 +1424,7 @@ body[data-motion="reduced"] .tour-dim, body[data-motion="reduced"] .tour-ring, b
 .perr .linkish { color: var(--ice); font: inherit; margin-left: 4px; }
 .phrase-in { font-family: var(--font-mono); margin: 0; }
 .phrase-box { display: flex; gap: 10px; align-items: flex-start; margin: 4px 0 14px; }
-.phrase { flex: 1; margin: 0; padding: 14px 16px; border-radius: 3px; background: rgba(4,5,10,.55); border: 1px solid var(--edge-amber); color: var(--amber-hi); font: 600 16px/1.7 var(--font-mono); white-space: pre-wrap; word-break: break-word; user-select: text; text-shadow: var(--glow-amber-2); }
+.phrase { flex: 1; margin: 0; padding: 14px 16px; border-radius: 3px; background: rgba(4,5,10,.55); border: 1px solid var(--edge-amber); color: var(--amber-hi); font: 600 16px/1.7 var(--font-mono); white-space: pre-wrap; word-break: break-word; -webkit-user-select: text; user-select: text; text-shadow: var(--glow-amber-2); }
 .gate { display: flex; align-items: center; gap: 10px; font: 400 var(--fs-body-lg)/1.4 var(--font-body); color: var(--ink); cursor: pointer; }
 .gate input { width: 20px; height: 20px; accent-color: var(--amber); }
 .sheet-box.locked .sheet-close { display: none; }
@@ -1652,7 +1661,7 @@ img.art { display: block; object-fit: contain; flex: none; user-select: none; -w
   :root { --sat: env(safe-area-inset-top, 0px); --sar: env(safe-area-inset-right, 0px); --sab: env(safe-area-inset-bottom, 0px); --sal: env(safe-area-inset-left, 0px);
           --sb-h: calc(52px + var(--sat)); --cb-h: 0px; --inset: 10px; --dock-h: calc(58px + var(--sab)); --peek-h: 74px; }
   html, body { overscroll-behavior: none; }
-  body { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+  body { -webkit-tap-highlight-color: transparent; touch-action: pan-x pan-y; }
   #world, #world canvas { touch-action: none; }
   #app { grid-template-rows: var(--sb-h) 1fr 0; }
   /* iOS zooms the page into any field under 16px */
@@ -2714,3 +2723,48 @@ span.pile.plain .art { width: 44px; height: 44px; }
 .offer-pop .pop-go::before, .offer-pop .pop-go .spine { display: none; }
 .offer-pop .pop-go:hover { filter: brightness(1.08); }
 @media (prefers-reduced-motion: reduce) { .rail-badge.am:not(.dot) { animation: none; } }
+/* === iPhone-app QA, December 2026 (start) === */
+/* Found with tools/ios-qa-*.mjs at the App Store app's phone sizes (393, 402, 440 and 375 px wide, and on its side).
+   Kept in one place at the end of the file so the two engine copies stay easy to compare. */
+/* a price on a gold button is written in the button's dark ink: bold text is pale everywhere else (b, strong), and pale
+   on gold read at 2:1 (the Muster and Place buttons of Battles) */
+.btn.primary b, .btn.primary strong, .btn.primary .num { color: inherit; }
+/* text buttons are buttons in a game, not web links: no underline, on any screen */
+.linkish:hover, .pop-off { text-decoration: none; }
+@media (max-width: 760px), ((pointer: coarse) and (max-width: 1023px)) {
+  /* a dialog is never wider than the screen. Its one-line heading (LOAN DESK · DAY 031 · <trading house>) used to set
+     the width of the whole dialog, so with a long house name the amount field and Cancel ran off the right edge */
+  #modal { grid-template-columns: minmax(0, 1fr); }
+  #modal .box { min-width: 0; }
+  #modal .modal-head, #modal-tag { min-width: 0; }
+  #modal-tag { flex: 0 1 auto; }
+  /* the two smallest buttons of the top bar (Store +, the menu) take a 44 px touch without growing on the bar */
+  .ro .plus, .sb-btn { position: relative; }
+  .ro .plus::after, .sb-btn::after { content: ''; position: absolute; inset: -6px; }
+  .sb-btn::after { inset: -4px; }
+  /* text buttons take a 44 px touch too (Forgot your password?, Back to sign in, Do not show offers) */
+  .pfoot .linkish, .perr .linkish, .pop-off { display: inline-flex; align-items: center; min-height: 44px; }
+  /* iOS zooms the page into any field written under 16 px: the recovery phrase and save-data boxes were 12 px */
+  textarea.input.io, .restore .input { font-size: 16px; }
+  label.gate { min-height: 44px; align-items: center; }
+  /* a celebration band never lies over a dialog or a sheet: it covered their title and their close button for its four seconds */
+  #modal.open ~ #celebrate, #sheet.open ~ #celebrate { visibility: hidden; }
+  /* and with a panel open it sits just above the dock, as a notice does: under the top bar it lay on the panel's title
+     and close button for as long as it played (several in a row after a big collect or a level-up) */
+  body[data-panel]:not([data-peek]) .cele-wrap { top: auto; bottom: calc(var(--dock-h) + 8px); }
+  /* nothing is written under 12 px */
+  .rail-lbl { font-size: 12px; letter-spacing: .03em; }
+  .rail-badge, .ptab-badge, .tier-chip, .lvl-n, .pips .pnum, .kit-era, .collect-fab .cf-key { font-size: 12px; }
+  #condition { font-size: 12px; letter-spacing: .06em; }
+  #sheet small, #modal small, #panel small { font-size: max(12px, .83em); }
+}
+/* a phone on its side is 370 px tall: the celebration card is one row there (picture beside the words), not a card that fills the screen */
+@media (max-height: 480px) and (orientation: landscape) and (max-width: 1023px) {
+  .cele-band { padding: 8px 18px 10px; }
+  .cele-inner { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 14px; row-gap: 2px; align-items: center; justify-items: start; text-align: left; }
+  .cele-img { grid-row: 1 / span 4; width: 48px; height: 48px; }
+  .cele-title { font-size: 20px; }
+  .cele-sub { display: none; }
+  .cele-rewards { justify-content: flex-start; }
+}
+/* === iPhone-app QA, December 2026 (end) === */

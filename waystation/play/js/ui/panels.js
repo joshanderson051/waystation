@@ -20,6 +20,10 @@
 // ============================================================
 'use strict';
 
+// Inside a store app (store.js appShell: the App Store, Google Play and Microsoft Store apps) there is no browser, tab or
+// site to speak of: the save lives on "this device". Wording that names the place a save is kept asks here.
+const IN_STORE_APP = () => { try { return typeof Store !== 'undefined' && !!Store && !!Store.shell; } catch (e) { return false; } };
+
 // Panel registry: order = rail order (settings pinned at the bottom by CSS)
 const PANEL_DEFS = [
   { id: 'build', label: 'Build', icon: 'build', key: 'B', hue: 'amber' },
@@ -1251,7 +1255,10 @@ const Panels = {
       h += shelf('Boosts', 'credits now', { hue: 'var(--amber)' }); h += `<div class="sku-list">${boosts.map(i => row(i, 'amber')).join('')}${reliefRow}</div>`;
       if (passes.length || cosm.length) { h += shelf('Passes and cosmetics', 'liveries show on your station', { hue: 'var(--rose)' }); h += `<div class="sku-list">${[...passes, ...cosm].map(i => row(i, i.kind === 'pass' ? 'am' : 'rose')).join('')}</div>`; }
       h += shelf('Restore purchases', null, { hue: 'var(--ice)' });
-      h += `<div class="restore"><input type="email" class="input" id="restore-email" placeholder="email used at checkout" aria-label="Email used at checkout" autocomplete="email"><button type="button" class="btn" data-act="restore">${icon('reroll', 14)}<span>Restore</span></button></div>`;
+      // a store app restores through its own store (Apple: what this Apple ID owns), so it asks for no email "used at checkout"
+      h += mode === 'native'
+        ? `<div class="restore"><button type="button" class="btn" data-act="restore">${icon('reroll', 14)}<span>Restore purchases</span></button></div>`
+        : `<div class="restore"><input type="email" class="input" id="restore-email" placeholder="email used at checkout" aria-label="Email used at checkout" autocomplete="email"><button type="button" class="btn" data-act="restore">${icon('reroll', 14)}<span>Restore</span></button></div>`;
       h += mode === 'native'
         // a store app: the store sets the price in the player's currency and handles refunds (Apple, Google Play, Microsoft)
         ? `<p class="legal micro">Prices are set by the ${nativeName()}, in your currency. Antimatter is a game currency with no cash value and cannot be transferred to another account. Refunds go through the ${nativeName()}.</p>`
@@ -1308,10 +1315,10 @@ const Panels = {
     const notifyApi = () => (typeof Notify !== 'undefined' && Notify && typeof Notify.state === 'function') ? Notify : null;
     const NOTIFY_CHIP = { on: ['good', 'On'], off: ['ink', 'Off'], pending: ['ice', 'Connecting'], blocked: ['warn', 'Blocked'], error: ['warn', 'Offline'], unsupported: ['ink', 'Unavailable'], unconfigured: ['ink', 'Not connected'] };
     const NOTIFY_SUB = {
-      off: 'A browser notification when a build, upgrade, expedition or clearing finishes, even with the tab closed',
-      pending: 'Asking the browser and the notification service',
-      blocked: 'Notifications are blocked for this site. Allow them in the browser\'s site settings, then switch this on again.',
-      unsupported: 'This browser cannot show notifications for a closed tab.',
+      off: IN_STORE_APP() ? 'A notification when a build, upgrade, expedition or clearing finishes, even with the game closed' : 'A browser notification when a build, upgrade, expedition or clearing finishes, even with the tab closed',
+      pending: IN_STORE_APP() ? 'Asking for permission and the notification service' : 'Asking the browser and the notification service',
+      blocked: IN_STORE_APP() ? 'Notifications are blocked for this app. Allow them in your device\'s settings, then switch this on again.' : 'Notifications are blocked for this site. Allow them in the browser\'s site settings, then switch this on again.',
+      unsupported: IN_STORE_APP() ? 'Notifications are not available in this version of the app yet.' : 'This browser cannot show notifications for a closed tab.',
       unconfigured: 'The notification service is not connected yet.',
     };
     /*qa:H3fpsFn*/ const fps = () => { const f = F.body.querySelector('[data-fps]'); if (!f) return; const p = ctx.engine.perf(), t = p ? ` ${MID} ${Math.round(p.fps)} fps` : ''; if (f.textContent !== t) f.textContent = t; };
@@ -1394,7 +1401,9 @@ const Panels = {
       }
       h += shelf('About', null, { hue: 'var(--ink-3)' });
       h += `<div class="actions"><button type="button" class="btn" data-act="replay-tour">${icon('play', 14)}<span>Replay the tour</span></button>${typeof Store !== 'undefined' && Store && Store.shell === 'ios' ? '' : `<a class="btn" href="../manual/" target="_blank" rel="noopener">${icon('registry', 14)}<span>Open the manual</span></a>`}${typeof HUB_URL !== 'undefined' && HUB_URL ? `<a class="btn" href="${esc(HUB_URL)}">${hubMark(14)}<span>All games</span></a>` : ''}</div>`;
-      h += `<p class="fine">Port Solace v2 ${MID} a browser space-station builder. Hand-written HTML, CSS and JavaScript with PixiJS for the world. Procedural audio, no trackers, saves on your device. ${MID} Licence: all original work; PixiJS under MIT.</p>`;
+      { // inside a store app it is a game, not a browser game made of web pages
+        const about = `Port Solace v2 ${MID} a browser space-station builder. Hand-written HTML, CSS and JavaScript with PixiJS for the world. Procedural audio, no trackers, saves on your device. ${MID} Licence: all original work; PixiJS under MIT.`;
+        h += `<p class="fine">${IN_STORE_APP() ? about.replace('a browser ', 'a ').replace('Hand-written HTML, CSS and JavaScript with PixiJS for the world. ', '') : about}</p>`; }
       paint(F.body, h, sig, 'st'); fps();   /*qa:H3fpsPaint*/
     };
     const click = e => {
@@ -1418,7 +1427,7 @@ const Panels = {
       const b = e.target.closest('button[data-act]'); if (!b) return;
       const io = host.querySelector('#save-io'), act = b.dataset.act;
       if (act === 'export') { const txt = ctx.meta.exportSave(); if (io) { io.value = txt || ''; io.focus(); io.select(); } ctx.ui.toast(txt ? 'Profile exported. Copy the text to keep it safe.' : 'Nothing to export yet', txt ? 'good' : 'warn'); }
-      else if (act === 'import') { const txt = io ? io.value.trim() : ''; if (!txt) { ctx.ui.toast('Paste a profile first', 'warn'); return; } ctx.ui.confirm('Import this profile?', 'The current profile in this browser will be replaced.', () => { /*qa:M3import*/ const res = ctx.meta.importSave(txt), ok = !!res && res.ok !== false; ctx.ui.toast(ok ? 'Profile imported' : (res && res.why) || 'That does not look like a Port Solace profile', ok ? 'good' : 'bad'); if (ok) ctx.ui.refresh(); }, { yes: 'Import', danger: true }); }
+      else if (act === 'import') { const txt = io ? io.value.trim() : ''; if (!txt) { ctx.ui.toast('Paste a profile first', 'warn'); return; } ctx.ui.confirm('Import this profile?', IN_STORE_APP() ? 'The current profile on this device will be replaced.' : 'The current profile in this browser will be replaced.', () => { /*qa:M3import*/ const res = ctx.meta.importSave(txt), ok = !!res && res.ok !== false; ctx.ui.toast(ok ? 'Profile imported' : (res && res.why) || 'That does not look like a Port Solace profile', ok ? 'good' : 'bad'); if (ok) ctx.ui.refresh(); }, { yes: 'Import', danger: true }); }
       else if (act === 'restore') ctx.ui.openPanel('store');
       else if (act === 'notify-test') { const N = notifyApi(); if (N) N.test().then(ok => ctx.ui.toast(ok ? 'A test notification is on its way. It can take up to a minute.' : 'The test could not be sent. Check the notification service.', ok ? 'good' : 'warn')); }
       else if (act === 'scrap-station') ctx.ui.scrapStation();

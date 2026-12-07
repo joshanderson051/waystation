@@ -17,6 +17,10 @@
 
 (function main() {
   const body = document.body;
+  // An app, not a web page: a pinch never zooms the page. The viewport line and the stylesheet (touch-action) say so
+  // too; iOS also sends its own gesture events for a pinch, and stopping those is what every iOS version honours.
+  // The world's own pinch runs on pointer events (engine/input.js) and is not touched by this.
+  for (const t of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(t, e => e.preventDefault(), { passive: false });
   const $ = (sel, root = document) => root.querySelector(sel);
   const has = (obj, fn) => !!(obj && typeof obj[fn] === 'function');
   const call = (obj, fn, ...args) => (has(obj, fn) ? obj[fn](...args) : undefined);
