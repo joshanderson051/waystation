@@ -776,6 +776,15 @@ const Store = (() => {
     const productId = productIdOf(entry.sku, offer ? offer.id : null);
     if (!nativePrices[productId]) await loadNativePrices(offer ? [productId] : []);
     if (!nativePrices[productId]) return fail(entry.sku, 'native', 'not-for-sale', 'This is not for sale in this version of the app yet.');
+    // a Special: the store Worker checks its rules now (a one-time offer's 24 hours, this week's specials), because the store
+    // charges before the Worker sees the purchase
+    if (offer) {
+      try { await callApi('/offers/check', { method: 'POST', body: { game: gameId(), playerId: playerId(), offer: offer.id, ...standing() } }); }
+      catch (err) {
+        if (err.code === 'offer-unavailable') { offersMemo = { at: 0, key: '', list: null }; return fail(entry.sku, 'native', err.code, err.message || 'That special is no longer available.'); }
+        return fail(entry.sku, 'native', err.code || 'network', 'The store could not be reached. Nothing was charged; try again in a moment.');
+      }
+    }
     let proof;
     try { proof = await n.buy(productId, await accountToken()); }
     catch (err) {
