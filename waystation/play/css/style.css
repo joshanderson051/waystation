@@ -2803,10 +2803,11 @@ span.pile.plain .art { width: 44px; height: 44px; }
 
 /* release-1208: a celebration card beside an open panel. On a computer the card is centred under the status bar, and on
    a window narrower than about 1620 px its left end lay on the open panel's top right corner, the close button, for as
-   long as it played (a rank-up). With a panel open it is centred in the room to the right of the panel instead. The card
+   long as it played (a rank-up). With a panel open it is centred in the room between the panel and the notices at the
+   right instead (at least 280 px wide: on the narrowest windows it reaches a little way over the notices). The card
    never takes a click either way (#celebrate has pointer-events: none). Phones have their own rule above. */
 @media (min-width: 1024px), (min-width: 761px) and (pointer: fine), (min-width: 761px) and (pointer: none) {
-  body[data-panel] .cele-wrap { left: calc(var(--rail-w) + var(--inset) + max(var(--panel-w), 360px) + 16px); right: 16px; width: auto; max-width: 560px; }
+  body[data-panel] .cele-wrap { left: calc(var(--rail-w) + var(--inset) + max(var(--panel-w), 360px) + 16px); right: calc(var(--notices-w) + var(--inset) + 16px); width: auto; max-width: 560px; min-width: 280px; }
 }
 /* release-1208: on a phone held sideways the map's last label ran past the right edge of the screen (the map is drawn
    edge to edge there, and a label is centred on its node); the map keeps a margin at each side */
