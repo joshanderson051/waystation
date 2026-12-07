@@ -150,20 +150,27 @@ const OfferPop = (() => {
   const RULES = {
     minLevel: 3,                 // never before the city's third level: the first two are for learning the game
     minPlayMs: 5 * 60e3,         // nor in the first five minutes after the page opened
-    gapMs: 24 * 3600e3,          // at most one notice in any 24 hours
-    quietAfter: 2,               // closed or left unanswered this many times in a row ...
-    quietMs: 7 * 24 * 3600e3,    // ... and none for a week
+    perVisit: 1,                 // OFFERS.md 7: at most one notice in a visit (the page opened once) ...
+    gapMs: 8 * 3600e3,           // ... and at most one in any eight hours, so reopening the game does not bring another
+    quietAfter: 3,               // closed or left unanswered this many times in a row ...
+    quietMs: 3 * 24 * 3600e3,    // ... and none for three days
     delayMs: 7000,               // it waits for the level-up's own celebration to pass
     showMs: 20000,               // then leaves by itself (a one-time offer's card stays until it is answered)
     sessionTries: 8,             // a one-time offer that became due while the game was closed: looked for this many times,
     sessionEveryMs: 2 * 60e3,    // this far apart, from minPlayMs on, whenever nothing is open
+    awayMs: 20 * 3600e3,         // OFFERS.md 7: back after this long away, the visit's notice may name any offer (weekly first)
+    retryMs: 5000,               // a moment that comes while a sheet or a panel is open (a battle's result) waits this long ...
+    retries: 24,                 // ... this many times for the town to be clear again
+    watchMs: 10 * 60e3,          // how often the Store button's count of running specials is brought up to date
   };
   const KEY = 'portsolace.offerpop', T0 = Date.now();
-  let el = null, timer = 0, current = null, ticker = 0, scrim = null, onKey = null;
+  let el = null, timer = 0, current = null, currentTrigger = '', ticker = 0, scrim = null, onKey = null, shownThisVisit = 0, visitShownAt = 0, shortThisVisit = false, live = [];
   const read = () => { try { const v = JSON.parse(localStorage.getItem(KEY) || '{}'); return v && typeof v === 'object' ? v : {}; } catch (e) { return {}; } };
   const write = v => { try { localStorage.setItem(KEY, JSON.stringify(v)); } catch (e) { /* no storage: it is kept for this visit only */ } mem = v; };
   let mem = null;
-  const state = () => mem || (mem = Object.assign({ last: 0, closed: 0, quietUntil: 0, off: false, seen: [] }, read()));
+  const state = () => mem || (mem = Object.assign({ last: 0, closed: 0, quietUntil: 0, off: false, seen: [], visit: 0 }, read()));
+  // when this device last opened the game, read once before this visit is written down (OFFERS.md 7, back after a day)
+  const AWAY = (() => { try { const s = state(), prev = Number(s.visit) || 0; s.visit = T0; write(s); return prev ? T0 - prev : 0; } catch (e) { return 0; } })();
   const storeOpen = () => { try { return typeof Store !== 'undefined' && Store && Store.mode !== 'off' && typeof Store.offersOn === 'function' ? Store.offersOn() : false; } catch (e) { return false; } };
   const level = () => { try { return Math.floor(Number(Sim.state.level) || 1); } catch (e) { return 1; } };
   const busy = () => {
@@ -177,23 +184,34 @@ const OfferPop = (() => {
     return null;
   };
   // why no notice may show now, or null when one may
+  // 'short' is the player's own tap on something they could not pay for: it may come at any time in a visit (once), and
+  // does not use up the visit's one notice; every other moment keeps every rule.
   function refuse(trigger) {
-    const s = state(), now = Date.now();
-    if (!storeOpen()) return 'no-store';                       // a store app (nothing is sold there) or no store behind this build
+    const s = state(), now = Date.now(), asked = trigger === 'short';
+    if (!storeOpen()) return 'no-store';                       // no store behind this build (or a store app without billing)
     if (s.off) return 'switched-off';
-    if (trigger === 'levelup' && level() < RULES.minLevel) return 'too-early';
-    if (now - T0 < api._minPlayMs) return 'just-arrived';
-    if (s.last && now - s.last < RULES.gapMs) return 'one-a-day';
+    if (asked) { if (shortThisVisit) return 'one-a-visit'; }
+    else {
+      if (trigger === 'levelup' && level() < RULES.minLevel) return 'too-early';
+      if (now - T0 < api._minPlayMs) return 'just-arrived';
+      if (shownThisVisit >= RULES.perVisit && now - visitShownAt < RULES.gapMs) return 'one-a-visit';   // a visit longer than the gap counts as a new one
+      if (s.last && now - s.last < RULES.gapMs) return 'one-a-day';
+    }
     if (s.quietUntil && now < s.quietUntil) return 'quiet-week';
     return busy();
   }
+  const BUSY = new Set(['something-open', 'panel-open', 'not-in-town', 'tour']);
   const isPack = o => /^packs?_/.test(o.id) || (o.content.items || []).length > 0;
   // what "shown before" remembers: a weekly special once for each week it runs (its end names the week), the rest once
   const seenId = o => (o.kind === 'weekly' && o.endsAt ? `${o.id}@${Math.round(o.endsAt / 864e5)}` : o.id);
   // the one offer to name: this week's specials not shown yet, else anything not shown yet, else the one that gives the
-  // most for a dollar. A running one-time offer is not named again (its card was the notice).
-  function pick(list) {
-    const s = state(), plain = list.filter(o => !isPack(o) && o.kind !== 'timed'); if (!plain.length) return null;
+  // most for a dollar. A running one-time offer is not named again (its card was the notice). A new account is shown the
+  // Founding Offer (its first purchase, double) when the store still lists it; a player short of the premium currency is
+  // shown the offers that bring some.
+  function pick(list, trigger) {
+    const s = state(); let plain = list.filter(o => !isPack(o) && o.kind !== 'timed'); if (!plain.length) return null;
+    if (trigger === 'account') { const w = plain.find(o => o.id === 'welcome'); if (w) return { offer: w, isNew: !s.seen.includes(seenId(w)) }; }
+    if (trigger === 'short') { const g = plain.filter(o => (o.content.gold || 0) > 0); if (!g.length) return null; plain = g; }
     const fresh = plain.filter(o => !s.seen.includes(seenId(o))), weekly = fresh.filter(o => o.kind === 'weekly');
     const pool = weekly.length ? weekly : fresh.length ? fresh : plain, at = OfferValue.best(pool);
     return { offer: pool[at >= 0 ? at : 0], isNew: fresh.length > 0 };
@@ -205,6 +223,7 @@ const OfferPop = (() => {
     if (!el) return;
     const s = state();
     if (how === 'look') s.closed = 0;
+    else if (currentTrigger === 'short') { /* the player asked: closing it says nothing about notices */ }
     else if (how === 'dismiss' || how === 'timeout') { s.closed = (s.closed || 0) + 1; if (s.closed >= RULES.quietAfter) { s.quietUntil = Date.now() + RULES.quietMs; s.closed = 0; } }
     write(s);
     const gone = el; el = null; current = null;
@@ -219,12 +238,21 @@ const OfferPop = (() => {
     for (const c of el.querySelectorAll('[data-until]')) { const left = +c.dataset.until - Date.now(); c.textContent = clock(left); if (left <= 0) { close('ended'); return; } }
   }
   const MID_DOT = () => (typeof MID !== 'undefined' ? MID : '·');
+  // the notice's first words: why it came now (OFFERS.md 7)
+  function kicker(offer, trigger, isNew) {
+    const said = { short: 'Short of Antimatter?', account: 'For your new account' }[trigger];
+    const why = said || (offer.kind === 'weekly' ? 'This week only' : null) || ({ age: 'A new age', battle: 'After the battle', return: 'Welcome back', account: 'For your new account', short: 'Short of Antimatter?' })[trigger] || `Level ${level()}`;
+    return `${why} ${MID_DOT()} ${isNew ? 'new in the Store' : 'in the Store'}`;
+  }
   function show(offer, isNew, trigger) {
     if (el) close('replace');
-    const s = state(); s.last = Date.now(); const sid = seenId(offer); if (!s.seen.includes(sid)) s.seen = [...s.seen, sid].slice(-60); write(s);
-    current = offer;
+    const s = state(), sid = seenId(offer);
+    if (trigger === 'short') shortThisVisit = true; else { s.last = Date.now(); shownThisVisit = Date.now() - visitShownAt < RULES.gapMs ? shownThisVisit + 1 : 1; visitShownAt = Date.now(); }
+    if (!s.seen.includes(sid)) s.seen = [...s.seen, sid].slice(-60); write(s);
+    current = offer; currentTrigger = trigger;
     const r = OfferValue.ratio(offer.content, offer.priceCents), val = OfferValue.label(r), moment = offer.kind === 'timed' && offer.endsAt;
-    const price = `<span class="pop-price"><span class="num">${esc(offer.priceLabel)}</span>${val ? `<span class="val-chip" title="${esc(Fmt.cap(OfferValue.sentence(r)))}">${esc(val)} value</span>` : ''}</span>`;
+    // the value in large letters (worked out from the amounts and the price, OfferValue): the first thing the eye meets
+    const price = `<span class="pop-price"><span class="num">${esc(offer.priceLabel)}</span>${val ? `<span class="val-chip big" title="${esc(Fmt.cap(OfferValue.sentence(r)))}">${esc(val)} value</span>` : ''}</span>`;
     el = document.createElement('aside');
     el.setAttribute('role', moment ? 'dialog' : 'complementary'); el.setAttribute('aria-label', moment ? 'A one-time offer' : 'An offer in the Store');
     if (moment) {
@@ -243,7 +271,7 @@ const OfferPop = (() => {
     } else {
       el.className = 'offer-pop glass';
       el.innerHTML = `<i class="spine"></i>${OfferArt.html(offer.content, { cls: 'offer-pic pop-pic' })}` +
-        `<div class="pop-main"><span class="pop-kicker">${offer.kind === 'weekly' ? 'This week' : trigger === 'age' ? 'A new age' : `Level ${level()}`} ${MID_DOT()} ${isNew ? 'new in the Store' : 'in the Store'}</span>` +
+        `<div class="pop-main"><span class="pop-kicker">${esc(kicker(offer, trigger, isNew))}</span>` +
         `<span class="pop-name">${esc(offer.title)}</span><span class="pop-what">${esc(Fmt.cap(shopContentLine(offer.content)))}</span>` +
         price + (offer.endsAt ? `<span class="pop-ends">${icon('clock', 12)}<span>Ends in ${ends(offer.endsAt)}</span></span>` : '') + `</div>` +
         `<div class="pop-acts"><button type="button" class="btn am pop-go" data-pop="look">See it</button><button type="button" class="pop-x" data-pop="dismiss" aria-label="Close this offer">${icon('close', 16)}</button></div>` +
@@ -268,12 +296,14 @@ const OfferPop = (() => {
   function why(trigger) {
     if (trigger === 'levelup') return `you reached level ${level()}`;
     if (trigger === 'region') return 'you reached a new sector';
+    if (trigger === 'battle') return 'after your battle';
+    if (trigger === 'return') return 'welcome back';
     if (trigger === 'rank') { let r = 0; try { r = Meta.rank.level; } catch (e) { /* no profile */ } return r ? `you reached rank ${r}` : 'you reached a new rank'; }
     return 'for how far you have come';
   }
   // The Store is open on a notice's offer: bring its card into view and light it for a moment.
   function point(id, tries = 0) {
-    const card = [...document.querySelectorAll('#panel [data-offer]')].find(b => b.dataset.offer === id);
+    const card = id === 'am-tiles' ? document.querySelector('#panel .am-tiles') : [...document.querySelectorAll('#panel [data-offer]')].find(b => b.dataset.offer === id);
     if (!card) { if (tries < 20) setTimeout(() => point(id, tries + 1), 150); return; }
     const box = card.closest('.offer') || card;
     try { box.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) { box.scrollIntoView(); }
@@ -288,7 +318,7 @@ const OfferPop = (() => {
     if (!r || !r.ok) return { shown: false, why: 'store-silent' };
     why = refuse(trigger); if (why) return { shown: false, why };   // something opened while the store answered
     const ready = (r.ready || []).filter(o => o.kind === 'timed');
-    if (ready.length && typeof Store.startOffer === 'function') {
+    if (ready.length && typeof Store.startOffer === 'function' && trigger !== 'short' && trigger !== 'account') {   // a one-time offer's clock starts at a moment of progress, not when the player is short or has just signed up
       let st; try { st = await Store.startOffer(ready[0].id); } catch (e) { st = null; }
       if (st && st.ok && st.offer) {
         why = refuse(trigger); if (why) return { shown: false, why, started: st.offer.id };   // something opened meanwhile: it runs, and the Store lists it
@@ -297,30 +327,50 @@ const OfferPop = (() => {
       }
     }
     if (trigger === 'region' || trigger === 'rank' || trigger === 'session') return { shown: false, why: 'nothing-to-show' };
-    const p = pick(r.offers || []); if (!p || !p.offer) return { shown: false, why: 'nothing-to-show' };
+    const p = pick(r.offers || [], trigger); if (!p || !p.offer) return { shown: false, why: 'nothing-to-show' };
     show(p.offer, p.isNew, trigger);
     return { shown: true, offer: p.offer.id, isNew: p.isNew };
   }
-  const later = trigger => setTimeout(() => { consider(trigger); }, RULES.delayMs);
+  // a moment that came while something was open (a battle's result sheet, a panel) waits for the town to be clear again
+  const later = (trigger, n = 0) => setTimeout(() => {
+    consider(trigger).then(res => { if (res && !res.shown && BUSY.has(res.why) && n < RULES.retries) later(trigger, n + 1); }, () => { /* the store's own trouble */ });
+  }, n ? RULES.retryMs : RULES.delayMs);
+  // The player tapped something they cannot pay for in the premium currency: the toast that says so offers the Store, and
+  // (once a visit) the notice names an offer that brings some. Answers what consider answers.
+  function short() { return consider('short'); }
+  // OFFERS.md 7: the running specials (a one-time offer's clock, this week's specials), counted on the Store button
+  async function watch() {
+    if (!storeOpen()) { live = []; return; }
+    let r; try { r = await Store.offers(); } catch (e) { r = null; }
+    live = r && r.ok ? (r.offers || []).filter(o => o.endsAt && (o.kind === 'timed' || o.kind === 'weekly') && o.endsAt > Date.now()) : [];
+    try { if (typeof UI !== 'undefined' && UI.started && typeof UI.refreshBadges === 'function') UI.refreshBadges(); } catch (e) { /* no HUD */ }
+  }
   // a one-time offer that became due while the game was closed: looked for a few times in a visit, when nothing is open
   let tries = 0;
   function visit() {
     if (tries++ >= RULES.sessionTries) return;
-    consider('session').then(res => {
+    // back after a day or more: this visit's notice may name any offer, this week's specials first (OFFERS.md 7)
+    consider(api._away >= RULES.awayMs ? 'return' : 'session').then(res => {
       if (res.shown || ['no-store', 'switched-off', 'one-a-day', 'quiet-week', 'nothing-to-show', 'store-silent'].includes(res.why)) return;
       setTimeout(visit, RULES.sessionEveryMs);
     }, () => { /* the store's own trouble */ });
   }
   function setOff(v) { const s = state(); s.off = !!v; write(s); if (v && el) close('off'); }
-  const api = { RULES, _minPlayMs: RULES.minPlayMs, consider, close, point, setOff, isOff: () => !!state().off, available: storeOpen, current: () => current,
-    reset() { clearTimeout(timer); clearInterval(ticker); ticker = 0; if (el) { el.remove(); el = null; } if (scrim) { scrim.remove(); scrim = null; } if (onKey) { document.removeEventListener('keydown', onKey, true); onKey = null; } mem = null; tries = 0; try { localStorage.removeItem(KEY); } catch (e) { /* no storage */ } } };
+  const api = { RULES, _minPlayMs: RULES.minPlayMs, consider, close, point, setOff, short, watch, afterAccount: () => later('account'), away: () => api._away, _away: AWAY, isOff: () => !!state().off, available: storeOpen, current: () => current,
+    // the specials with a real end running now (the Store button's count)
+    running: () => live.filter(o => o.endsAt > Date.now()),
+    reset() { clearTimeout(timer); clearInterval(ticker); ticker = 0; if (el) { el.remove(); el = null; } if (scrim) { scrim.remove(); scrim = null; } if (onKey) { document.removeEventListener('keydown', onKey, true); onKey = null; } mem = null; tries = 0; shownThisVisit = 0; shortThisVisit = false; try { localStorage.removeItem(KEY); } catch (e) { /* no storage */ } } };
   try {
     if (typeof Sim !== 'undefined' && Sim && typeof Sim.on === 'function') {
       Sim.on('levelup', () => later('levelup'));
       Sim.on('kit-era', () => later('age'));
       Sim.on('rank', () => later('rank'));
       Sim.on('sector', e => { if (e && (e.state === 'unlocked' || e.state === 'switched')) later('region'); });   // the region the game reports is the one it is in
+      // OFFERS.md 7: a battle won or lost (not one called off or still on its way); a save's first sign-in is told by the
+      // HUD when it pays the account's thank-you (OfferPop.afterAccount)
+      Sim.on('battle', e => { if (e && e.kind === 'result' && !e.cancelled && !e.refused && !e.waiting) later('battle'); });
       setTimeout(visit, RULES.minPlayMs + 10e3);
+      setTimeout(() => { watch(); setInterval(watch, RULES.watchMs); }, 20e3);
       Sim.on('change', () => { if (el && busy()) close('replace'); });   // a panel or a sheet opened over it: it steps aside and counts as nothing
     }
   } catch (e) { /* a preview page without the game */ }

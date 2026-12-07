@@ -316,10 +316,12 @@ function paint(el, html, store, key, meta) {
 }
 // Live readouts between renders: [data-until] countdowns, .ring-arc[data-until] arcs,
 // [data-live="bank:r,c" | "bankpct:r,c" | "banked"] hopper figures.
+// OFFERS.md 7: a special's end to the second ("23:59:41") while under two days, so the time is seen running
+const clockOf = ms => { const t = Math.max(0, Math.floor(ms / 1000)); if (t >= 48 * 3600) return Fmt.ms(ms); const p = n => String(n).padStart(2, '0'); return `${Math.floor(t / 3600)}:${p(Math.floor(t / 60) % 60)}:${p(t % 60)}`; };
 function tickTimers(root, meta) {
   if (!root) return;
   const now = Date.now();
-  for (const el of root.querySelectorAll('[data-until]')) { if (el.classList.contains('ring-arc')) continue; const s = Fmt.ms(+el.dataset.until - now); if (el.textContent !== s) el.textContent = s; }
+  for (const el of root.querySelectorAll('[data-until]')) { if (el.classList.contains('ring-arc')) continue; const s = el.classList.contains('clock') ? clockOf(+el.dataset.until - now) : Fmt.ms(+el.dataset.until - now); if (el.textContent !== s) el.textContent = s; }
   for (const el of root.querySelectorAll('.ring-arc[data-until]')) {
     const total = +el.dataset.total || 1, left = Math.max(0, +el.dataset.until - now), c = +el.dataset.c;
     el.setAttribute('stroke-dashoffset', (c * (left / total)).toFixed(2));
@@ -1164,7 +1166,24 @@ const Panels = {
       if (!o.list) return h + `<p class="fine shop-quiet">${icon('clock', 12)}<span>Looking for specials…</span></p>`;
       if (!o.list.length) return h + `<p class="fine shop-quiet">${icon('info', 12)}<span>No specials right now. New ones follow your station's level and sector.</span></p>`;
       // the one that gives the most for a dollar, by its own amounts and price, if it beats every bundle too (bestOf)
-      return h + `<div class="offer-list">${o.list.map((x, i) => offerCard(x, i === winner.offer)).join('')}</div>` + valueNote();
+      // OFFERS.md 7: the deal of the moment leads, large: a running one-time offer, else this week's special, else the best value
+      const at = featured(o.list), rest = o.list.map((x, i) => [x, i]).filter(([, i]) => i !== at);
+      return h + dealHero(o.list[at], at === winner.offer) + (rest.length ? `<div class="offer-list">${rest.map(([x, i]) => offerCard(x, i === winner.offer)).join('')}</div>` : '') + valueNote();
+    };
+    const timedAt = (list, kind) => list.findIndex(x => x.kind === kind && x.endsAt && x.endsAt > Date.now());
+    // a player who has never bought here is shown the Founding Offer (double on the first purchase) after a running one-time offer
+    const featured = list => { let i = timedAt(list, 'timed'); if (i >= 0) return i; i = list.findIndex(x => x.id === 'welcome'); if (i >= 0) return i; i = timedAt(list, 'weekly'); if (i >= 0) return i; if (winner.offer >= 0) return winner.offer; i = list.findIndex(x => !(x.content.items || []).length); return i >= 0 ? i : 0; };
+    // the hero: the ribbon says only what is true of it (a real 24-hour clock, a real week, the computed best value)
+    const dealHero = (o, best) => {
+      const r = OfferValue.ratio(o.content, o.priceCents), l = OfferValue.label(r), kind = o.kind === 'timed' && o.endsAt ? 'timed' : o.kind === 'weekly' && o.endsAt ? 'weekly' : '';
+      const ribbon = kind === 'timed' ? 'One-time offer' : kind === 'weekly' ? 'This week only' : o.id === 'welcome' ? 'First purchase: double' : best ? 'Best value' : 'Special';
+      const big = l ? `<b class="num">${esc(l)}</b><span>${l.endsWith('×') ? 'value' : 'more'}</span>` : '';
+      return `<div class="deal-hero offer${kind ? ' ' + kind : ''}${best ? ' best' : ''}"><i class="spine"></i><span class="deal-ribbon">${esc(ribbon)}</span>` +
+        `${OfferArt.html(o.content, { cls: 'offer-pic deal-pic', fallback: icon('am', 40) })}` +
+        `<div class="deal-head"><span class="deal-name">${esc(o.title)}</span><span class="deal-what">${esc(Fmt.cap(shopContentLine(o.content)))}</span></div>` +
+        (big ? `<div class="deal-val" title="${esc(Fmt.cap(OfferValue.sentence(r)))}"><span class="deal-big">${big}</span>${best && kind ? `<span class="val-chip best">Best value</span>` : ''}<span class="deal-small">${esc(Fmt.cap(OfferValue.sentence(r)))}.</span></div>` : '') +
+        (o.endsAt ? `<div class="deal-ends">${icon('clock', 16)}<span>${kind === 'timed' ? 'One time only, ends in' : 'Ends in'}</span> ${countdown(o.endsAt, 'clock')}</div>` : '') +
+        `<button type="button" class="deal-buy" data-offer="${esc(o.id)}" aria-label="${esc(o.title)} for ${esc(o.priceLabel)}"><span>Get it</span><span class="num">${esc(o.priceLabel)}</span></button></div>`;
     };
     // OFFERS.md: every card shows its own picture (a pile as large as the amount, a pack's own pictures), says plainly
     // what it brings, and how far a dollar goes in it against the smallest regular bundle. "Best value" is worked out
@@ -1243,7 +1262,7 @@ const Panels = {
     // that is than in the smallest tile (worked out from the amounts and prices, not read from a written percentage)
     const tile = (i, best) => {
       const am = amOf(i), r = OfferValue.ratio({ gold: am }, i.priceCents), more = OfferValue.label(r), per = Math.round(OfferValue.perDollar(am, i.priceCents));
-      return `<button type="button" class="am-tile${best ? ' lifted' : ''}${i.owned ? ' owned' : ''}" data-sku="${esc(i.sku)}"${i.owned ? ' disabled' : ''} aria-label="${Fmt.n(am)} Antimatter for ${esc(i.priceLabel)}${more ? `, ${esc(OfferValue.sentence(r))}` : ''}"><i class="spine"></i>${best ? `<span class="am-badge">Best value</span>` : ''}` +
+      return `<button type="button" class="am-tile${best ? ' lifted' : ''}${i.owned ? ' owned' : ''}" data-sku="${esc(i.sku)}"${i.owned ? ' disabled' : ''} aria-label="${Fmt.n(am)} Antimatter for ${esc(i.priceLabel)}${more ? `, ${esc(OfferValue.sentence(r))}` : ''}"><i class="spine"></i>${best ? `<span class="am-badge">Best value</span>` : more ? `<span class="am-badge more">${esc(more)} more</span>` : ''}` +
         `${OfferArt.html({ gold: am }, { cls: 'am-pic' })}<span class="am-amount num">${Fmt.n(am)}</span><span class="am-lbl">${per ? `${Fmt.n(per)} per $1` : 'AM'}${more ? ` <span class="c-good">${esc(more)}</span>` : ''}</span><span class="am-price num">${esc(i.priceLabel || '')}</span></button>`;
     };
     // A5: cosmetics are live (the engine renders liveries); an owned cosmetic row links to the Livery shelf in Settings
