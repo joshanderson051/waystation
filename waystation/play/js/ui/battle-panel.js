@@ -144,7 +144,7 @@ const BattlePanel = (() => {
     // wins in a row: said from the second on, with what the run pays now or how far the next step is
     const streakLine = () => {
       const s = Battle.streak(); if (s.n < 2) return '';
-      const pays = s.medals ? `each win pays ${s.medals} more ${esc(W('medals', 'Medals').toLowerCase())}` : s.next ? `${s.next.at - s.n} more for extra ${esc(W('medals', 'Medals').toLowerCase())}` : '';
+      const md = esc(W('medals', 'Medals').toLowerCase()), pays = s.medals ? `extra ${md} each win: +${s.medals}` : s.next ? `${s.next.at - s.n} more for extra ${md}` : '';
       return `<div class="bt-streak">${glyph('streak', 14)}<b class="num">${s.n}</b><span>wins in a row${pays ? ` ${MIDDOT} ${pays}` : ''}</span></div>`;
     };
     // the first battle: three plain steps until one has been fought
