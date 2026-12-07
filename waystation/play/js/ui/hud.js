@@ -752,18 +752,63 @@ const UI = {
     if (d) items.push(d.claimable ? { at: now, icon: 'calendar', label: 'Daily reward ready', go: 'daily', hue: 'amber', ready: true } : { at: now + Fmt.toMidnight(now), icon: 'calendar', label: 'Daily reward', go: 'daily', hue: 'amber' });
     const pl = MetaAdapter.plot();
     if (pl && pl.clearing) items.push({ at: pl.clearing.endsAt || now + (pl.clearing.remainingMs || 0), icon: 'territory', label: `Ring ${pl.clearing.ring} cleared`, go: 'plot', hue: 'ice' });
+    for (const x of this.shortages()) items.push(x);   // a shortage that leaves buildings dark or idle comes first
     items.sort((a, b) => a.at - b.at);
     const top = items.slice(0, 3);
-    const sig = top.map(i => i.go + i.label + (i.ready ? 'R' : '')).join('|');
+    const sig = top.map(i => i.go + i.label + (i.ready ? 'R' : '') + (i.alert ? 'A' : '')).join('|');
     const rows = host.querySelector('.nu-rows');
     if (this.sig.nextup !== sig) {
       this.sig.nextup = sig;
-      rows.innerHTML = top.map(i => `<button type="button" class="nu-row${i.ready ? ' ready' : ''}" data-go="${esc(i.go)}" style="--hue:var(--${i.hue})"><span class="nu-ic">${icon(i.icon, 16)}</span><span class="nu-lbl">${esc(i.label)}</span><span class="nu-time num" data-until="${Math.round(i.at)}">${i.ready ? 'now' : Fmt.ms(i.at - now)}</span></button>`).join('');
+      rows.innerHTML = top.map(i => `<button type="button" class="nu-row${i.ready ? ' ready' : ''}${i.alert ? ' alert' : ''}" data-go="${esc(i.go)}" style="--hue:var(--${i.hue})"><span class="nu-ic">${icon(i.icon, 16)}</span><span class="nu-lbl">${esc(i.label)}</span>${i.alert ? '<span class="nu-time num">Fix</span>' : `<span class="nu-time num" data-until="${Math.round(i.at)}">${i.ready ? 'now' : Fmt.ms(i.at - now)}</span>`}</button>`).join('');
       host.hidden = !top.length;
     }
     for (const el of rows.querySelectorAll('.nu-time[data-until]')) { const left = +el.dataset.until - now; const s2 = left <= 500 ? 'now' : Fmt.ms(left); if (el.textContent !== s2) el.textContent = s2; }
   },
+  // ---------------------------------------------------------- shortages: why buildings are dark or idle, and what fixes it
+  // Short of power (a world's water): every building that draws on it goes dark and earns less (engine/world.js
+  // 'powered'). Short of workers (a world with workers): the buildings at the bottom of the Workers list stand idle.
+  // Each shows as the first row of Next up; the row opens a sheet that says what is short, by how much, and what to build.
+  shortages() {
+    const s = S(); if (!s) return [];
+    const T = Sim.totals(), out = [], at = Date.now() - 864e5;
+    if (T.used > T.produced) {
+      const dark = Sim.cells().filter(x => MODULES[x.m.id] && MODULES[x.m.id].power < 0).length;
+      out.push({ at, icon: 'power', label: `${Fmt.n(dark)} modules dark ${MID2} short of power`, go: 'short:power', hue: 'bad', alert: true });
+    }
+    if (typeof Kit !== 'undefined' && Kit.on && Kit.workforce) {
+      const W = Kit.workforce(s);
+      if (W.short > 0) out.push({ at: at + 1, icon: 'people', label: `${Fmt.n(W.short)} jobs unfilled ${MID2} short of workers`, go: 'short:workers', hue: 'amber', alert: true });
+    }
+    return out;
+  },
+  // the modules that give the most of a thing and can be built now, best first
+  _bestFor(key) {
+    const lock = id => typeof Kit !== 'undefined' && Kit.on && Kit.moduleLock ? Kit.moduleLock(id) : null;
+    return MODULE_ORDER.filter(id => id !== 'hub' && MODULES[id] && MODULES[id][key] > 0 && Sim.tierUnlocked(MODULES[id].tier) && !lock(id)).sort((a, b) => MODULES[b][key] - MODULES[a][key]);
+  },
+  shortageSheet(kind) {
+    const s = S(); if (!s || typeof Overlays === 'undefined') return;
+    const T = Sim.totals(), build = id => () => { this.openPanel('build'); this.place(id); };
+    const row = (id, what) => `<li><b>${esc(MODULES[id].name)}</b> ${MID2} ${what} ${MID2} ${Fmt.n(Sim.costOf(id))} credits</li>`;
+    if (kind === 'power') {
+      const gens = this._bestFor('power'), g = gens[0], gap = Math.max(1, Math.ceil(T.used - T.produced));
+      let html = `<div class="lock-why"><p>Your modules use <b>${Fmt.n(Math.round(T.used))} power</b> and you make <b>${Fmt.n(Math.round(T.produced))}</b>. Every module that draws power goes dark and earns less until you make at least as much as you use.</p>`;
+      if (gens.length) html += `<p class="fine">Build one of these:</p><ol class="kit-steps">${gens.slice(0, 2).map(id => row(id, `+${MODULES[id].power} power`)).join('')}</ol>` +
+        `<p class="fine">About ${Fmt.n(Math.ceil(gap / MODULES[g].power))} more ${esc(MODULES[g].name)} would cover the gap of ${Fmt.n(gap)}. Upgrading one raises its output too, and scrapping a module you do not need lowers what you use.</p>`;
+      else html += `<p class="fine">Upgrade the power modules you have, or scrap a module you do not need.</p>`;
+      Overlays.modal({ kind: 'confirm', icon: 'power', tag: 'Shortage', title: 'Short of power: modules are dark', html: html + '</div>',
+        actions: (g ? [{ label: `Build ${Fmt.aOrAn(MODULES[g].name)}`, primary: true, fn: build(g) }] : []).concat([{ label: 'Close', ghost: true }]) });
+    } else if (kind === 'workers' && typeof Kit !== 'undefined' && Kit.on) {
+      const W = Kit.workforce(s), homes = this._bestFor('homes'), h = homes[0];
+      let html = `<div class="lock-why"><p>Your buildings offer <b>${Fmt.n(W.jobs)} jobs</b> and <b>${Fmt.n(W.citizens)}</b> people live here to fill them. The buildings at the bottom of the Workers list stand idle until there are enough hands.</p>`;
+      if (homes.length) html += `<p class="fine">More homes bring more people (they move in over the next days):</p><ol class="kit-steps">${homes.slice(0, 2).map(id => row(id, `${MODULES[id].homes} homes`)).join('')}</ol>`;
+      html += `<p class="fine">In Workers you choose which buildings are staffed first.</p></div>`;
+      Overlays.modal({ kind: 'confirm', icon: 'people', tag: 'Shortage', title: 'Short of workers: buildings stand idle', html,
+        actions: (h ? [{ label: `Build ${Fmt.aOrAn(MODULES[h].name)}`, primary: true, fn: build(h) }] : []).concat([{ label: 'Open Workers', fn: () => this.openPanel('workers') }, { label: 'Close', ghost: true }]) });
+    }
+  },
   nextUpGo(go) {
+    if (go.startsWith('short:')) return this.shortageSheet(go.slice(6));
     if (go === 'daily') return this.openDaily();
     if (go === 'plot') return this.plotConfirm();
     if (go.startsWith('panel:')) return this.openPanel(go.slice(6));
