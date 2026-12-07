@@ -467,7 +467,7 @@ const BattlePanel = (() => {
     if (M.tab === 'league') askBoard();
     if (Battle.signedIn()) Battle.refresh();
     M.render = render; M.setTab = setTab;
-    return { update: render, destroy() { if (M.tab === 'log') Battle.seenLog(); M.render = null; M.setTab = null; endEdit(); syncMode(true); }, setTab };
+    return { update: render, destroy() { const log = M.tab === 'log'; M.render = null; M.setTab = null; endEdit(); syncMode(true); if (log) Battle.seenLog(); }, setTab };
   }
 
   // ---------------------------------------------------------------- defences on the town: the mode, the taps, the strip
