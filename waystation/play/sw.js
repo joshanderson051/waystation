@@ -39,10 +39,21 @@ self.addEventListener('push', e => {
     tag: String(data.tag || 'portsolace').slice(0, 32),      // a newer notice replaces the previous one
     renotify: true,
     timestamp: Number(data.at) || Date.now(),
-    data: { url: self.registration.scope, kinds: Array.isArray(data.kinds) ? data.kinds.slice(0, 8) : [] },
+    data: { url: openUrl(data), open: /^[a-z]{2,16}$/.test(String(data.open || '')) ? String(data.open) : '', kinds: Array.isArray(data.kinds) ? data.kinds.slice(0, 8) : [] },
   };
   e.waitUntil(self.registration.showNotification(title, options));
 });
+
+// Where a tap lands: the play page. A notice may ask for a panel (open: 'store' -> ?open=store, read by main.js) or carry
+// an address of its own on this site.
+function openUrl(data) {
+  const scope = self.registration.scope;
+  try {
+    if (data.url) { const u = new URL(String(data.url), scope); if (u.origin === new URL(scope).origin) return u.href; }
+    if (/^[a-z]{2,16}$/.test(String(data.open || ''))) { const u = new URL(scope); u.searchParams.set('open', String(data.open)); return u.href; }
+  } catch (e) { /* the play page */ }
+  return scope;
+}
 
 // Click: focus the bridge if it is open anywhere, otherwise open /play/.
 self.addEventListener('notificationclick', e => {
@@ -51,7 +62,11 @@ self.addEventListener('notificationclick', e => {
   const url = (e.notification.data && e.notification.data.url) || scope;
   e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
     const open = list.find(c => c.url && c.url.indexOf(scope) === 0) || null;
-    if (open && 'focus' in open) return open.focus();
+    if (open && 'focus' in open) {
+      const what = e.notification.data && e.notification.data.open;              // the weekly specials notice: the Store
+      if (what) { try { open.postMessage({ type: 'bta-open', open: what }); } catch (err) { /* the game is open either way */ } }
+      return open.focus();
+    }
     if (self.clients.openWindow) return self.clients.openWindow(url);
     return null;
   }));

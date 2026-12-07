@@ -1330,6 +1330,16 @@ const Panels = {
         }
         return h2;
       };
+      // gate.js: marketing notifications are opt-in and have their own switch (only in a build that has them)
+      const offersRow = () => {
+        const G = typeof Gate !== 'undefined' && Gate && Gate.offers ? Gate.offers.state() : null;
+        if (!G || !G.enabled) return '';
+        const sub = !G.signedIn ? 'Sign in to choose. This week\'s specials, sent to this device at most once every few days.'
+          : G.blocked ? 'Notifications are blocked for this site. Allow them in the browser\'s site settings, then switch this on.'
+          : !G.supported ? 'This device cannot show notifications here.'
+          : 'This week\'s specials and news, at most once every few days and never at night.';
+        return sw('offersPush', G.on, 'Special offers and news', sub, { chip: G.on ? ['good', 'On'] : G.blocked ? ['warn', 'Blocked'] : ['ink', 'Off'], disabled: !G.signedIn || !G.supported || (G.blocked && !G.on) });
+      };
       const slider = (id, v, label) => `<div class="setting"><div class="setting-main"><span class="setting-lbl">${esc(label)}</span></div><input type="range" class="slider" min="0" max="100" value="${Math.round(v * 100)}" data-slider="${id}" aria-label="${esc(label)}"><span class="num slider-val">${Math.round(v * 100)}</span></div>`;
       const liveryRows = () => {
         const list = ctx.meta.liveries(), tokens = ctx.meta.liveryTokens(), active = list.find(l => l.active) || list[0];
@@ -1371,7 +1381,7 @@ const Panels = {
       h += seg('perf', st.perf == null ? 'auto' : st.perf, [['auto', 'Auto'], ['2', 'High'], ['1', 'Medium'], ['0', 'Low']], 'Effects tier').replace('Effects tier</span>', 'Effects tier<span data-fps></span></span>');   /*qa:H3fps*/ // the frame rate has its own element (fps() below): printed in the HTML it rebuilt the whole panel whenever it changed
       h += sw('perfTag', !!st.perfTag, 'Show performance readout', 'fps and tier in the context bar');
       h += shelf('Notifications', null, { hue: 'var(--ice)' });
-      h += notifyRows();
+      h += notifyRows() + offersRow();
       /*op*/ if (typeof OfferPop !== 'undefined' && OfferPop.available()) h += sw('offerPop', !OfferPop.isOff(), 'Store offers', 'A notice about one Store offer at a level-up or a new region, or a one-time offer, at most once a day');
       h += shelf('Save data', null, { hue: 'var(--amber)' });
       h += `<div class="actions"><button type="button" class="btn" data-act="export">${icon('export', 14)}<span>Export save</span></button><button type="button" class="btn" data-act="import">${icon('import', 14)}<span>Import save</span></button><button type="button" class="btn" data-act="restore">${icon('reroll', 14)}<span>Restore purchases</span></button></div>`;
@@ -1402,6 +1412,12 @@ const Panels = {
       if (sw) {
         const id = sw.dataset.switch, on = !sw.classList.contains('on');
         if (id === 'offerPop') { if (typeof OfferPop !== 'undefined') OfferPop.setOff(!on); ctx.sound.click(); sig.st = ''; render(); return; }
+        if (id === 'offersPush') {
+          if (sw.disabled || typeof Gate === 'undefined') return;
+          const p = on ? Gate.offers.allow() : Gate.offers.stop();   // allow() runs inside the click: the system prompt needs the gesture
+          p.then(r => { if (on && !(r && r.ok)) ctx.ui.toast(r && r.blocked ? 'Notifications are blocked for this site.' : 'Notifications could not be switched on just now.', 'warn'); sig.st = ''; render(); });
+          ctx.sound.click(); return;
+        }
         if (id === 'notify' || id === 'notifyDaily') {
           const N = notifyApi(); if (!N || sw.disabled) return;
           if (id === 'notify') { const p = on ? N.enable() : N.disable(); if (p && typeof p.then === 'function') p.then(() => { sig.st = ''; render(); }); }   // enable() must run inside the click: the permission prompt needs the gesture
