@@ -167,13 +167,35 @@ const Account = (() => {
     const override = readJson(KEYS.config, null);
     if (override && typeof override === 'object') apply(override);
     Object.assign(config, next);
-    // The App Store app's first version has no sign-in (store.js shell 'ios'): Apple lets a game use what was bought on
-    // the web only if it also sells it through in-app purchase, so the cloud save, which carries those purchases, waits
-    // for that. Unavailable hides every sign-in control and nudge; the game saves on the device as a guest's does.
-    const noAccountHere = typeof Store !== 'undefined' && !!Store && Store.shell === 'ios';
+    // The App Store app (store.js shell 'ios'): its first versions have no sign-in. A build with the native bridge
+    // (window.BTANative.accounts, from the app's WKUserScript) has one: email and Sign in with Apple, the cloud save syncing.
+    // Apple lets a game use what was bought on the web only if it also sells it through in-app purchase (guideline
+    // 3.1.3(b)): the app sells every product through Apple (store.js mode 'native'). Where it cannot (its billing did not
+    // answer: mode 'off'), gifts.js tells /presence it is the App Store app, which then sends no Treasury gift or keepsake.
+    // Unavailable hides every sign-in control and nudge; the game saves on the device as a guest's does.
+    const noAccountHere = typeof Store !== 'undefined' && !!Store && Store.shell === 'ios' && !nativeAccounts();
     setState({ available: !noAccountHere && /^https?:\/\/\S+$/.test(config.apiBase) });
     if (state.signedIn) startInterval();
     return api;
+  }
+
+  // ---------------------------------------------------------- the App Store app's native bridge (Sign in with Apple)
+  // window.BTANative = {accounts: true, apple: true, signInWithApple(rawNonce) -> Promise<{identityToken, authorizationCode}>}
+  // The app sets request.nonce to the SHA-256 of rawNonce; the account Worker checks the token's nonce against it.
+  function nativeBridge() { try { return hasWin() && window.BTANative && typeof window.BTANative === 'object' ? window.BTANative : null; } catch (e) { return null; } }
+  function nativeAccounts() { const n = nativeBridge(); return !!(n && n.accounts === true); }
+  function appleAvailable() { const n = nativeBridge(); return !!(n && n.apple === true && typeof n.signInWithApple === 'function'); }
+  async function askApple() {
+    if (!appleAvailable()) throw new AccountError('no-apple', 'Sign in with Apple is not available here.');
+    const nonce = Array.from(crypto.getRandomValues(new Uint8Array(24)), b => b.toString(16).padStart(2, '0')).join('');
+    let r;
+    try { r = await nativeBridge().signInWithApple(nonce); }
+    catch (e) {
+      const canceled = !!(e && e.code === 'canceled');
+      throw new AccountError(canceled ? 'canceled' : 'apple-failed', canceled ? 'Sign in with Apple was cancelled.' : 'Sign in with Apple did not finish. Try again.');
+    }
+    if (!r || typeof r.identityToken !== 'string' || !r.identityToken) throw new AccountError('apple-failed', 'Sign in with Apple did not finish. Try again.');
+    return { identityToken: r.identityToken, nonce, ...(typeof r.authorizationCode === 'string' && r.authorizationCode ? { authorizationCode: r.authorizationCode } : {}) };
   }
 
   // ---------------------------------------------------------- session
@@ -686,6 +708,45 @@ const Account = (() => {
     return { ok: true };
   }
 
+  // Sign in with Apple (the App Store app). An email that already has an account answers {linkNeeded, email, pending}: the
+  // HUD asks that account's password once and calls again with it and the same pending proof.
+  async function signInWithApple(password, pending) {
+    bindOnce();
+    if (!state.available) return unavailable();
+    let proof;
+    try { proof = pending && typeof pending === 'object' ? pending : await askApple(); }
+    catch (err) { return netFail(err); }
+    let data;
+    try { data = await call('/apple', { method: 'POST', auth: false, body: { ...proof, ...(password ? { password } : {}) } }); }
+    catch (err) {
+      const r = netFail(err);
+      if (err.code === 'apple-link-needed' || (pending && err.code === 'bad-credentials')) Object.assign(r, { linkNeeded: true, email: (err.data && err.data.email) || '', pending: proof });
+      return r;
+    }
+    if (data.created) {
+      clearMarker();
+      setSignedIn(data.user, data.token);
+      const r = meta() ? await runPush({ baseVersion: 0, force: true }) : fail('no-profile');
+      return { ok: true, created: true, user: { ...state.user }, status: r.ok ? 'local' : r.status || 'local' };
+    }
+    setSignedIn(data.user, data.token);
+    const r = await reconcile({ afterSignIn: true });
+    return { ok: true, created: false, user: { ...state.user }, status: r.status, choice: r.choice || null, why: r.why };
+  }
+
+  // Deleting an account by confirming with Apple (an Apple account may have no password); the Worker also revokes Apple's token.
+  async function deleteAccountWithApple() {
+    if (!state.available) return unavailable();
+    if (!state.signedIn) return fail('Not signed in', { code: 'signed-out' });
+    let proof;
+    try { proof = await askApple(); } catch (err) { return netFail(err); }
+    try { await call('/account', { method: 'DELETE', body: { apple: proof } }); }
+    catch (err) { if (err.status === 401 && err.code === 'unauthorised') setSignedOut('expired'); return netFail(err); }
+    clearMarker();
+    setSignedOut('deleted');
+    return { ok: true };
+  }
+
   async function syncNow() {
     if (!state.available) return unavailable();
     if (!state.signedIn) return fail('Not signed in', { code: 'signed-out' });
@@ -709,6 +770,8 @@ const Account = (() => {
     boot,
     takeHandoffError() { /*qa:L9api*/ const e = handoffError; handoffError = null; return e; },
     signup, login, logout, recover, deleteAccount,
+    signInWithApple, deleteAccountWithApple,                // the App Store app only (BTANative)
+    get appleAvailable() { return state.available && appleAvailable(); },
     forgot, reset,
     get resetToken() { return resetToken; },                 // the token from ?reset=<token>, until it is used or cleared
     clearResetToken() { resetToken = null; return api; },

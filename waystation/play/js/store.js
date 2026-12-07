@@ -33,9 +33,13 @@
 
 const Store = (() => {
   // ---------------------------------------------------------- constants
-  // 'off': the game runs inside a store app (appShell below). Google Play and the Microsoft Store want their own billing
-  // for a game's digital goods, so that build sells nothing: no checkout, no specials, no restore by email.
-  const MODES = new Set(['sandbox', 'stripe', 'off']);
+  // 'off': the game runs inside a store app (appShell below) that has no billing of its own here (the App Store app before
+  // 1.1.0, or a store app whose billing did not answer): it sells nothing, no checkout, no specials, no restore by email.
+  // 'native': the store app's own billing (Apple, Google Play, Microsoft), which Apple 3.1.1, Google's payments policy and
+  // Microsoft 10.8.1 require for a game's digital goods. Products: ../../workers/shared/products.js (bta.<sku>,
+  // bta.offer.<id>). The store Worker checks the store's proof (/claim/native) and writes the usual grant, so the Treasury,
+  // the Specials and the signed-out grant work as after a Stripe checkout.
+  const MODES = new Set(['sandbox', 'stripe', 'off', 'native']);
   const SHELLS = new Set(['android', 'windows', 'ios']);   // ?app=<shell> on the store app's start URL
   const NON_CONSUMABLE = new Set(['pass', 'cosmetic']);      // bought once, owned forever
   const SIM_EVENTS = new Set(['purchase']);                  // 0.6: only `purchase` crosses to the Sim bus
@@ -127,6 +131,77 @@ const Store = (() => {
     if (appParamInUrl()) stripQuery(['app']);
     return shell;
   }
+  // ---------------------------------------------------------- the store apps' own billing ('native' mode)
+  // One shape for every store: {store, products(ids) -> {id: priceLabel}, buy(productId, accountToken) -> proof,
+  // finish(proof), pending() -> [proof]}. A proof is {store, productId, transaction | purchaseToken, ref}.
+  const DG_GOOGLE = 'https://play.google.com/billing', DG_MICROSOFT = 'https://store.microsoft.com/billing';
+  let nativeMemo, nativePrices = {}, nativeDead = false;
+  function nativeStore() {
+    if (nativeMemo !== undefined) return nativeMemo;
+    nativeMemo = null;
+    const shell = appShell(), w = typeof window !== 'undefined' ? window : null;
+    try {
+      if (shell === 'ios' && w && w.BTANative && w.BTANative.store === true && typeof w.BTANative.storeBuy === 'function') nativeMemo = appleStore(w.BTANative);
+      else if ((shell === 'android' || shell === 'windows') && w && typeof w.getDigitalGoodsService === 'function' && typeof w.PaymentRequest === 'function') nativeMemo = digitalGoodsStore(shell === 'android' ? 'google' : 'microsoft', shell === 'android' ? DG_GOOGLE : DG_MICROSOFT);
+    } catch (e) { nativeMemo = null; }
+    return nativeMemo;
+  }
+  function appleStore(b) {
+    return {
+      store: 'apple',
+      async products(ids) { const l = await b.storeProducts(ids); const out = {}; (Array.isArray(l) ? l : []).forEach(p => { if (p && typeof p.id === 'string' && typeof p.price === 'string') out[p.id] = p.price; }); return out; },
+      async buy(productId, token) { const r = await b.storeBuy(productId, token); return { store: 'apple', productId: r.productId || productId, transaction: r.transaction, ref: String(r.transactionId || '') }; },
+      async finish(proof) { if (proof && proof.ref) await b.storeFinish(proof.ref); },
+      async pending() { const l = await b.storePending(); return (Array.isArray(l) ? l : []).map(r => ({ store: 'apple', productId: r.productId, transaction: r.transaction, ref: String(r.transactionId || '') })); },
+      // Restore Purchases: Apple syncs with the App Store, then lists what this Apple ID owns for good (non-consumables)
+      async restore() { if (typeof b.storeRestore !== 'function') return []; const l = await b.storeRestore(); return (Array.isArray(l) ? l : []).map(r => ({ store: 'apple', productId: r.productId, transaction: r.transaction, ref: String(r.transactionId || '') })); },
+    };
+  }
+  // Google Play (the Trusted Web Activity's Play Billing) and the Microsoft Store (an installed PWA), through the Digital
+  // Goods API and the Payment Request API.
+  function digitalGoodsStore(store, method) {
+    let service = null;
+    const svc = async () => service || (service = await window.getDigitalGoodsService(method));
+    const label = p => { try { return new Intl.NumberFormat(undefined, { style: 'currency', currency: p.currency }).format(Number(p.value)); } catch (e) { return `${p.value} ${p.currency}`; } };
+    return {
+      store,
+      async products(ids) { const l = await (await svc()).getDetails(ids); const out = {}; (l || []).forEach(d => { if (d && d.itemId && d.price) out[d.itemId] = label(d.price); }); return out; },
+      async buy(productId) {
+        await svc();
+        const req = new PaymentRequest([{ supportedMethods: method, data: { sku: productId } }], { total: { label: 'Total', amount: { currency: 'USD', value: '0' } } });
+        let res;
+        try { res = await req.show(); }
+        catch (e) { const err = new StoreError(e && e.name === 'AbortError' ? 'cancelled' : 'native-failed', e && e.name === 'AbortError' ? 'The purchase was cancelled.' : 'The store could not complete the purchase.'); throw err; }
+        const token = res.details && (res.details.purchaseToken || res.details.token);
+        try { await res.complete('success'); } catch (e) { /* the sheet is already closed */ }
+        return { store, productId, purchaseToken: token, ref: token };
+      },
+      // Google: the store Worker consumes after the grant. Microsoft: consumed here, once the grant is safe.
+      async finish(proof) { if (store === 'microsoft' && proof && proof.ref) { try { await (await svc()).consume(proof.ref); } catch (e) { /* tried again from pending() */ } } },
+      async restore() { return this.pending(); },
+      async pending() { const l = await (await svc()).listPurchases(); return (l || []).map(p => ({ store, productId: p.itemId, purchaseToken: p.purchaseToken, ref: p.purchaseToken })); },
+    };
+  }
+  // Apple's appAccountToken (and Google's account id): the same UUID the store Worker makes (workers/shared/products.js).
+  async function accountToken() {
+    const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`bta:${gameId()}:${playerId()}`))).slice(0, 16);
+    bytes[6] = (bytes[6] & 0x0f) | 0x50; bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const h = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+    return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+  }
+  const withStorePrice = e => { const p = config.mode === 'native' && e && nativePrices[`bta.${e.sku}`]; if (p) e.priceLabel = p; return e; };
+  const productIdOf = (sku, offerId) => (offerId ? `bta.offer.${offerId}` : `bta.${sku}`);
+  const productOf = id => { const m = /^bta\.(offer\.)?([a-z0-9_]{2,40})$/.exec(String(id || '')); return m ? (m[1] ? { offer: m[2] } : { sku: m[2] }) : null; };
+  // The store's own prices, shown instead of the catalog's dollars. A product the store does not list cannot be bought.
+  async function loadNativePrices(extraIds = []) {
+    const n = nativeStore();
+    if (!n || nativeDead) return nativePrices;
+    const ids = [...new Set([...entries().map(e => productIdOf(e.sku)), ...extraIds])];
+    try { nativePrices = { ...nativePrices, ...(await n.products(ids)) }; emit('config', { ...config }); }
+    catch (e) { nativeDead = true; warn('The store app\'s billing did not answer; nothing is for sale here.'); configure({}); }
+    return nativePrices;
+  }
+
   function appParamInUrl() { try { return hasLoc() && typeof location.search === 'string' && new URLSearchParams(location.search).has('app'); } catch (e) { return false; } }
 
   function storage() {
@@ -461,7 +536,8 @@ const Store = (() => {
     apply(readLocalOverride());          // localStorage['portsolace.store'] always wins: local testing against another origin
     if (!MODES.has(next.mode)) { warn(`Unknown store mode "${next.mode}"; using sandbox.`); next.mode = 'sandbox'; }
     if (next.mode === 'stripe' && !/^https?:\/\/\S+$/.test(next.apiBase)) { warn('Stripe mode needs an http(s) apiBase; using sandbox.'); next.mode = 'sandbox'; }
-    if (appShell()) next.mode = 'off';  // a store app sells nothing, whatever the page or a local override says
+    // a store app sells through its own billing, or nothing, whatever the page or a local override says
+    if (appShell()) next.mode = nativeStore() && !nativeDead ? 'native' : 'off';
     Object.assign(config, next);
     markBody();
     emit('config', { ...config });
@@ -503,7 +579,7 @@ const Store = (() => {
     try { if (typeof Meta !== 'undefined' && Meta && Meta.profile && Meta.rank) rank = Math.max(1, Math.floor(Number(Meta.rank.level) || 1)); } catch (e) { /* rank 1 */ }
     return { level, region, rank };
   }
-  const offersOn = () => config.mode !== 'off' && !!config.apiBase && (config.mode === 'stripe' || !!config.ownApi);
+  const offersOn = () => config.mode !== 'off' && !!config.apiBase && (config.mode === 'stripe' || config.mode === 'native' || !!config.ownApi);
   // {id, title, blurb, badge, sku, priceCents, priceLabel, content, endsAt, kind, hours}; an offer for a sku this build does not
   // sell is dropped. kind: 'timed' (a one-time offer, OFFERS.md 6), 'weekly' (this week's special) or 'special'
   function normaliseOffer(raw) {
@@ -517,7 +593,7 @@ const Store = (() => {
     const ends = Number(raw.endsAt);
     return {
       id: raw.id, sku: entry.sku, title: text(raw.title, 60) || entry.title, blurb: text(raw.blurb, 160), badge: text(raw.badge, 30) || null,
-      priceCents: cents, priceLabel: text(raw.priceLabel, 16) || priceLabelFor(cents), content, endsAt: Number.isFinite(ends) && ends > 0 ? ends : null,
+      priceCents: cents, priceLabel: (config.mode === 'native' && nativePrices[productIdOf(entry.sku, raw.id)]) || text(raw.priceLabel, 16) || priceLabelFor(cents), content, endsAt: Number.isFinite(ends) && ends > 0 ? ends : null,
       kind: raw.kind === 'timed' || raw.kind === 'weekly' ? raw.kind : 'special', hours: Number(raw.hours) > 0 ? Math.round(Number(raw.hours)) : null,
     };
   }
@@ -530,6 +606,12 @@ const Store = (() => {
     try {
       const data = await callApi(`/offers?game=${enc(gameId())}&playerId=${enc(pid)}&level=${level}&region=${region}&rank=${rank}`);
       if (!Array.isArray(data.offers)) throw new StoreError('bad-offers', 'The store backend did not list any offers.');
+      if (config.mode === 'native') {                        // the store's prices; a Special the store does not sell is not shown
+        const ids = [...data.offers, ...(Array.isArray(data.ready) ? data.ready : [])].filter(x => x && typeof x.id === 'string').map(x => productIdOf(x.sku, x.id));
+        await loadNativePrices(ids);
+        data.offers = data.offers.filter(x => x && nativePrices[productIdOf(x.sku, x.id)]);
+        if (Array.isArray(data.ready)) data.ready = data.ready.filter(x => x && nativePrices[productIdOf(x.sku, x.id)]);
+      }
       offersMemo = { at: Date.now(), key, list: data.offers.map(normaliseOffer).filter(Boolean).slice(0, 12), ready: (Array.isArray(data.ready) ? data.ready : []).map(normaliseOffer).filter(x => x && x.kind === 'timed').slice(0, 8) };
       return { ok: true, offers: live(offersMemo.list), ready: offersMemo.ready };
     } catch (err) {
@@ -689,6 +771,98 @@ const Store = (() => {
     }
   }
 
+  // ---------------------------------------------------------- the store app's billing: buy, claim, finish
+  async function nativePurchase(entry, offer) {
+    const n = nativeStore();
+    const productId = productIdOf(entry.sku, offer ? offer.id : null);
+    if (!nativePrices[productId]) await loadNativePrices(offer ? [productId] : []);
+    if (!nativePrices[productId]) return fail(entry.sku, 'native', 'not-for-sale', 'This is not for sale in this version of the app yet.');
+    // a Special: the store Worker checks its rules now (a one-time offer's 24 hours, this week's specials), because the store
+    // charges before the Worker sees the purchase
+    if (offer) {
+      try { await callApi('/offers/check', { method: 'POST', body: { game: gameId(), playerId: playerId(), offer: offer.id, ...standing() } }); }
+      catch (err) {
+        if (err.code === 'offer-unavailable') { offersMemo = { at: 0, key: '', list: null }; return fail(entry.sku, 'native', err.code, err.message || 'That special is no longer available.'); }
+        return fail(entry.sku, 'native', err.code || 'network', 'The store could not be reached. Nothing was charged; try again in a moment.');
+      }
+    }
+    let proof;
+    try { proof = await n.buy(productId, await accountToken()); }
+    catch (err) {
+      const cancelled = err && (err.code === 'canceled' || err.code === 'cancelled');
+      const payload = { sku: entry.sku, granted: false, mode: 'native', ...(cancelled ? { cancelled: true } : { error: (err && err.code) || 'native-failed', message: (err && err.message) || 'The store could not complete the purchase.' }), ...(offer ? { offer: offer.id } : {}) };
+      emit('purchase', payload);
+      return { ok: false, ...payload };
+    }
+    if (!proof || (!proof.transaction && !proof.purchaseToken)) return fail(entry.sku, 'native', 'native-failed', 'The store did not confirm the purchase.');
+    return claimNative(proof, entry, offer);
+  }
+  // A paid purchase becomes the usual grant. The store's transaction is finished only once the grant is on file and settled
+  // here; until then the store keeps offering it (pending()), and resume() claims it again.
+  async function claimNative(proof, entry, offer) {
+    const known = { sku: entry ? entry.sku : null, native: { store: proof.store, productId: proof.productId, ref: proof.ref }, at: Date.now(), unclaimed: true, ...(offer ? { offer: { id: offer.id, title: offer.title, content: offer.content } } : {}) };
+    writeJson(KEYS.inflight, known);
+    try {
+      let data;
+      if (proof.store === 'microsoft') {
+        // The Microsoft Store gives a web page no proof a server can check (its purchase token names the product, not the
+        // purchase). Its purchases go into this city alone, as a signed-out purchase does, and never into a Treasury.
+        const p = productOf(proof.productId), o = p && p.offer ? offerByIdLocal(p.offer) : null;
+        data = { sku: o ? o.sku : p && p.sku, offer: o ? o.id : null, content: o ? o.content : null, grantId: `ms_${uuid()}`, local: true };
+      } else {
+        data = await callApi('/claim/native', { method: 'POST', body: { store: proof.store, game: gameId(), playerId: playerId(), productId: proof.productId, ...(proof.transaction ? { transaction: proof.transaction } : { purchaseToken: proof.purchaseToken }) } });
+      }
+      if (!data || typeof data.sku !== 'string') throw new StoreError('bad-answer', 'The store has not confirmed the purchase yet.', 200);
+      const e = findEntry(data.sku);
+      if (!e) throw new StoreError('unknown-sku', `The backend granted an unknown item "${data.sku}".`, 200);
+      const offerId = typeof data.offer === 'string' && OFFER_RE.test(data.offer) ? data.offer : null;
+      const off = offerId ? { id: offerId, title: offer && offer.id === offerId && offer.title ? offer.title : e.title } : null;
+      const content = offerId ? (data.content && typeof data.content === 'object' ? data.content : offer && offer.id === offerId ? offer.content : null) : null;
+      const payload = data.local ? { ...(content && hasContent(content) && offerId ? applyContent(e, data.grantId, 'native', content, offerId) : applyGrant(e, data.grantId, 'native')), sku: e.sku, mode: 'native', grantId: data.grantId, ...(off ? { offer: off.id, title: off.title } : {}) }
+        : await settle(e, data.grantId, 'native', { offer: off, content });
+      try { await nativeStore().finish(proof); } catch (err) { /* finished again from pending() next time */ }
+      clearInflight();
+      emit('purchase', payload);
+      return { ok: true, ...payload };
+    } catch (err) {
+      const transient = err.code === 'network' || err.status >= 500 || err.code === 'bad-answer' || /^http-/.test(err.code || '');
+      if (!transient) clearInflight();
+      const payload = { sku: known.sku, granted: false, mode: 'native', error: err.code || 'network', message: transient ? 'Your purchase is safe. The store has not confirmed it yet; it will arrive the next time the game opens.' : err.message };
+      emit('purchase', payload);
+      return { ok: false, ...payload };
+    }
+  }
+  function offerByIdLocal(id) { const m = offersMemo.list && offersMemo.list.find(o => o.id === id); return m || null; }
+  async function nativeRestore() {
+    const n = nativeStore();
+    if (!n || nativeDead) return;
+    let list = [];
+    try { list = await n.restore(); } catch (e) { return; }
+    for (const proof of list) {
+      if (!proof || !proof.productId || (!proof.transaction && !proof.purchaseToken)) continue;
+      const p = productOf(proof.productId);
+      const o = p && p.offer ? offerByIdLocal(p.offer) : null;
+      const entry = p && p.sku ? findEntry(p.sku) : o ? findEntry(o.sku) : null;
+      if (entry) await claimNative(proof, entry, o);   // another city's purchase is refused by the Worker and changes nothing
+    }
+  }
+  // Purchases the store still holds unfinished (a claim that did not get through, an app closed mid-purchase): claim them.
+  async function resumeNative() {
+    const n = nativeStore();
+    if (!n || nativeDead) return { handled: false };
+    let list = [];
+    try { list = await n.pending(); } catch (e) { return { handled: false }; }
+    let last = { handled: false };
+    for (const proof of list) {
+      if (!proof || !proof.productId || (!proof.transaction && !proof.purchaseToken)) continue;
+      const p = productOf(proof.productId);
+      const o = p && p.offer ? offerByIdLocal(p.offer) : null;
+      const entry = p && p.sku ? findEntry(p.sku) : o ? findEntry(o.sku) : null;
+      last = { handled: true, ...(await claimNative(proof, entry, o)) };
+    }
+    return last;
+  }
+
   function fail(sku, mode, code, message) {
     const payload = { sku, granted: false, mode, error: code, message };
     emit('purchase', payload);
@@ -707,7 +881,7 @@ const Store = (() => {
     if (NON_CONSUMABLE.has(entry.kind) && owned(entry.sku)) return { ok: false, sku, granted: false, error: 'already-owned', message: `${entry.title} is already yours.` };
     if (busy) return { ok: false, sku, granted: false, error: 'busy', message: 'Another purchase is in progress.' };
     busy = true;
-    try { return config.mode === 'stripe' ? await stripePurchase(entry, offer) : await sandboxPurchase(entry, offer); }
+    try { return config.mode === 'native' ? await nativePurchase(entry, offer) : config.mode === 'stripe' ? await stripePurchase(entry, offer) : await sandboxPurchase(entry, offer); }
     finally { busy = false; }
   }
 
@@ -788,6 +962,7 @@ const Store = (() => {
     if (q.purchase === 'success' && q.sessionId) return claimSession(q.sessionId, { fromQuery: true });
     const stale = inflight();
     if (stale && stale.unclaimed && stale.sessionId && config.mode === 'stripe') return claimSession(stale.sessionId, { retry: true });
+    if (config.mode === 'native') { loadNativePrices(); return resumeNative(); }
     return { handled: false };
   }
 
@@ -797,7 +972,10 @@ const Store = (() => {
     flush();
     const applied = [];
     if (config.mode === 'off') return { ok: true, mode: 'off', applied, message: 'Purchases are not available in this version of the game.' };
-    if (config.mode !== 'stripe') return { ok: true, mode: config.mode, applied, message: 'Test mode: purchases live in this browser only.' };
+    if (config.mode !== 'stripe' && config.mode !== 'native') return { ok: true, mode: config.mode, applied, message: 'Test mode: purchases live in this browser only.' };
+    // a store app: the store's own restore first (unfinished purchases and, on Apple, what this Apple ID owns for good), each
+    // claimed for this city; then this city's grants on the store Worker, as on the web
+    if (config.mode === 'native') await nativeRestore();
     try {
       const pid = enc(playerId());
       const clean = email ? String(email).trim().toLowerCase() : '';
@@ -839,8 +1017,9 @@ const Store = (() => {
   const api = {
     ui: { confirm: null },                                   // H sets Store.ui.confirm(req) -> Promise<bool>
     configure,
-    catalog: () => entries().map(cloneEntry),
-    item: sku => { const e = findEntry(sku); return e ? cloneEntry(e) : null; },
+    // in a store app, the store's own price (native mode) instead of the catalog's dollars
+    catalog: () => entries().map(e => withStorePrice(cloneEntry(e))),
+    item: sku => { const e = findEntry(sku); return e ? withStorePrice(cloneEntry(e)) : null; },
     purchase,
     resume,
     restore,
@@ -869,7 +1048,9 @@ const Store = (() => {
     pending: () => pendingQueue(),
     on, off,
     get mode() { return config.mode; },
-    get shell() { return appShell(); },                       // 'android' | 'windows' | 'ios' inside a store app, else ''
+    get shell() { return appShell(); },
+    get nativeStore() { const n = nativeStore(); return n && !nativeDead ? n.store : null; },   // 'apple' | 'google' | 'microsoft' in native mode
+    nativePrice: sku => nativePrices[productIdOf(sku)] || null,                       // 'android' | 'windows' | 'ios' inside a store app, else ''
     get config() { return { ...config }; },
     get catalogSource() { entries(); return catalogSource; },
     get warnings() { return warnings.slice(); },
