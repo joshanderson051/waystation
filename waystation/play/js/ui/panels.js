@@ -713,10 +713,13 @@ const Panels = {
       else if (act === 'upgrade') ctx.ui.upgrade(sel.r, sel.c);
       else if (act === 'scrap') ctx.ui.demolish(sel.r, sel.c);
     };
+    // #panel outlives this panel: its listeners go in destroy(), or each opening adds another and one click acts once per
+    // opening (Look inside then built a viewer, and a WebGL context, per past opening until the map's own context was lost)
+    const keydown = e => { if (e.key === 'Enter' && e.target.id === 'station-name-input') { e.preventDefault(); ctx.ui.rename(e.target.value); } };
     host.addEventListener('click', click);
-    host.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'station-name-input') { e.preventDefault(); ctx.ui.rename(e.target.value); } });
+    host.addEventListener('keydown', keydown);
     render();
-    return { update() { tickTimers(F.body, ctx.meta); if (document.activeElement && document.activeElement.id === 'station-name-input') return; render(); }, destroy() { } };
+    return { update() { tickTimers(F.body, ctx.meta); if (document.activeElement && document.activeElement.id === 'station-name-input') return; render(); }, destroy() { host.removeEventListener('click', click); host.removeEventListener('keydown', keydown); } };
   },
 
   // ---------------------------------------------------------- Market (6.4 → 14px rows)
@@ -1394,7 +1397,7 @@ const Panels = {
       h += `<p class="fine">Port Solace v2 ${MID} a browser space-station builder. Hand-written HTML, CSS and JavaScript with PixiJS for the world. Procedural audio, no trackers, saves on your device. ${MID} Licence: all original work; PixiJS under MIT.</p>`;
       paint(F.body, h, sig, 'st'); fps();   /*qa:H3fpsPaint*/
     };
-    host.addEventListener('click', e => {
+    const click = e => {
       const sw = e.target.closest('[data-switch]');
       if (sw) {
         const id = sw.dataset.switch, on = !sw.classList.contains('on');
@@ -1427,14 +1430,16 @@ const Panels = {
       else if (act === 'signout') ctx.ui.accountSignOut();
       else if (act === 'delete-account') ctx.ui.accountDelete();
       else if (act === 'replay-tour') ctx.ui.replayTour();
-    });
-    host.addEventListener('input', e => {
+    };
+    const input = e => {
       const sl = e.target.closest('[data-slider]'); if (!sl) return;
       const v = (+sl.value) / 100; ctx.sound.set(sl.dataset.slider, v);
       const out = sl.parentElement.querySelector('.slider-val'); if (out) out.textContent = String(Math.round(v * 100));
       sig.st = '';
-    });
+    };
+    host.addEventListener('click', click);   // #panel outlives this panel: removed in destroy() (see Station)
+    host.addEventListener('input', input);
     render();
-    return { update() { /*qa:H3fpsTick*/ fps(); if (host.contains(document.activeElement) && document.activeElement.matches('input,textarea')) return; render(); }, destroy() { } };
+    return { update() { /*qa:H3fpsTick*/ fps(); if (host.contains(document.activeElement) && document.activeElement.matches('input,textarea')) return; render(); }, destroy() { host.removeEventListener('click', click); host.removeEventListener('input', input); } };
   },
 };
