@@ -725,7 +725,7 @@ body[data-placing] .tier-head.placing::after { content: ''; position: absolute; 
 .card-meta .m { display: inline-flex; align-items: center; gap: 4px; }
 .card-meta .m .ic { width: 12px; height: 12px; vertical-align: 0; color: var(--ink-3); }
 .card-meta .m.lock { color: var(--ink-3); }
-.card .desc { font: 400 13px/16px var(--font-body); color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card .desc { font: 400 13px/16px var(--font-body); color: var(--ink-2); }   /* 2026-12-07: read whole on a computer too (one line cut it: "Vessels wait off the harbou…") */
 .card .desc.wrap { white-space: normal; }
 .card .card-side { display: flex; flex-direction: column; align-items: flex-end; gap: 5px; }
 .card .cost { font: 600 var(--fs-num)/18px var(--font-mono); color: var(--amber-hi); font-variant-numeric: tabular-nums; }
@@ -778,7 +778,7 @@ table.market { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .market th.icon, .market td.icon { width: 24px; padding: 0 2px; }
 .market td.icon { color: var(--hue, var(--ink-2)); line-height: 0; }
 .market td.icon .ic { width: 16px; height: 16px; vertical-align: 0; }
-.market td.gname { overflow: hidden; text-overflow: ellipsis; }
+.market td.gname { white-space: normal; line-height: 1.15; }   /* 2026-12-07: a long name wraps (it lost its end: "Olives and Gr…") */
 .market td.num { font: 500 var(--fs-body)/1 var(--font-mono); text-align: right; font-variant-numeric: tabular-nums; }
 .market th.stock, .market td.stock { width: 44px; }
 .market th.price, .market td.price { width: 72px; }
@@ -978,7 +978,7 @@ table.market { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .sil { display: block; }
 .sil path { fill: rgba(4,5,10,.6); stroke: var(--ink-3); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; opacity: .55; }
 .sil.found path { fill: color-mix(in srgb, var(--hue) 18%, transparent); stroke: var(--hue); opacity: 1; filter: drop-shadow(0 0 5px var(--hue)); }
-.sil-name { font: 600 13px/16px var(--font-cond); letter-spacing: .02em; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.sil-name { font: 600 13px/16px var(--font-cond); letter-spacing: .02em; color: var(--ink-2); max-width: 100%; }   /* 2026-12-07: a long name wraps instead of losing its end */
 .sil-card.found .sil-name { color: var(--ink); }
 .sil-rarity { color: var(--ink-2); }
 .sil-card.found .sil-rarity { color: var(--hue); }
@@ -2481,13 +2481,16 @@ body:not([data-battle]) .rail-btn[data-panel="battle"] { display: none; }
 @keyframes bv-confetti { 0% { transform: translate(0, 0) rotate(0); opacity: 0; } 8% { opacity: 1; } 100% { transform: translate(var(--x), 105vh) rotate(var(--r)); opacity: .9; } }
 .bv-res-pct b { margin-right: 6px; color: var(--bv-ink); font: 700 34px/1 var(--font-cond, 'Barlow Condensed', sans-serif); }
 .bv-res-rows { display: grid; gap: 6px; margin: 0 0 14px; }
-.bv-res-row { display: grid; grid-template-columns: 26px 1fr auto auto; align-items: center; gap: 8px; min-height: 38px; padding: 4px 12px; border: 2px solid rgba(60, 40, 10, .28); border-radius: 12px; background: rgba(255, 255, 255, .55); font-size: 17px; text-align: left; animation: bv-row .35s var(--ease-out, ease-out) both; }
+.bv-res-row { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto auto; align-items: center; gap: 8px; min-height: 38px; padding: 4px 12px; border: 2px solid rgba(60, 40, 10, .28); border-radius: 12px; background: rgba(255, 255, 255, .55); font-size: 17px; text-align: left; animation: bv-row .35s var(--ease-out, ease-out) both; }
 .bv-res-row:nth-child(2) { animation-delay: .08s; } .bv-res-row:nth-child(3) { animation-delay: .16s; } .bv-res-row:nth-child(4) { animation-delay: .24s; }
 .bv-res-row svg { width: 22px; height: 22px; fill: #C98A12; }
 .bv-res-row b { font: 700 22px/1 var(--font-cond, 'Barlow Condensed', sans-serif); color: #2E7D1E; }
 .bv-res-row[data-up="0"] b { color: #B53320; }
 .bv-res-row small { font-size: 13px; color: #6B5330; }
-.bv-res-row span { color: var(--bv-ink); }
+.bv-res-row span { color: var(--bv-ink); overflow-wrap: anywhere; }
+/* 2026-12-07: the card never grows wider than a narrow phone: its column may shrink, and a long word for the trophies (Egypt's "Gold of Valour") wraps */
+.bv-confirm, .bv-result { grid-template-columns: minmax(0, 1fr); }
+.bv-card { justify-self: center; min-width: 0; }
 .bv[data-phase="over"] .bv-top .bv-btn.bv-end { visibility: hidden; }
 .bv-res-wait { min-height: 38px; display: grid; place-items: center; font-size: 15px; color: #6B5330; animation: bv-beat 1.2s ease-in-out infinite; }
 .bv-res-note { margin: 0 0 12px; font-size: 14px; line-height: 1.35; color: #6B5330; }

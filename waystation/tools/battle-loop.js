@@ -153,7 +153,7 @@ for (const view of views) {
     await settle(page, 600);
     if (!check('the Battle panel opens', await ev(() => UI.panel === 'battle'))) throw new Error('no panel');
     await tab('army'); await snap('panel-army');
-    const cards = await ev(() => ({ units: document.querySelectorAll('#panel .bt-unit .bt-portrait').length, art: document.querySelectorAll('#panel .bt-unit .bt-portrait.art img, #panel .bt-hero .bt-portrait.art img').length, loaded: [...document.querySelectorAll('#panel .bt-portrait.art img')].filter(i => { const r = i.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight; }).every(i => i.complete && i.naturalWidth > 0) }));
+    const cards = await ev(() => ({ units: document.querySelectorAll('#panel .bt-unit .bt-portrait').length, art: document.querySelectorAll('#panel .bt-unit .bt-portrait.art img, #panel .bt-hero .bt-portrait.art img').length, loaded: [...document.querySelectorAll('#panel .bt-portrait.art img')].filter(i => { const r = i.getBoundingClientRect(), b = (i.closest('.panel-body') || document.documentElement).getBoundingClientRect(); return r.bottom > Math.max(0, b.top) && r.top < Math.min(innerHeight, b.bottom) - 8; }).every(i => i.complete && i.naturalWidth > 0) }));
     if (art.group) check('Army tab: every unit and hero card shows the world\'s own picture', cards.art >= 10 && cards.loaded, cards); else check('Army tab: drawn marks stand in (no battle pictures in this world)', cards.art === 0 && cards.units === 8, cards);
     await ev(() => { const h = document.querySelector('#panel .bt-hero'); if (h) h.scrollIntoView({ block: 'center' }); }); await settle(page, 300); await snap('panel-heroes');
     await tab('defences'); await snap('panel-defences');
@@ -256,8 +256,8 @@ for (const view of views) {
           check('every command the screen recorded is one the core accepts again', out.refused === 0, out.refused);
         } else { notes.push('(a full army lost this one: another rival)'); if (!lost) { await snap('defeat'); lost = out; } }
       }
-      const fit = await ev(() => { const c = document.querySelector('.bv-res'), r = c.getBoundingClientRect(), b = c.querySelector('[data-bv="home"]').getBoundingClientRect(); return { top: Math.round(r.top), bottom: Math.round(r.bottom), h: innerHeight, btn: Math.round(b.bottom), btnH: Math.round(b.height), scroll: c.scrollHeight > c.clientHeight + 1 }; });
-      check('the outcome card and its button are wholly on the screen', fit.top >= 0 && fit.btn <= fit.h && fit.btnH >= 40, fit);
+      const fit = await ev(() => { const c = document.querySelector('.bv-res'), r = c.getBoundingClientRect(), b = c.querySelector('[data-bv="home"]').getBoundingClientRect(); return { top: Math.round(r.top), bottom: Math.round(r.bottom), left: Math.round(r.left), right: Math.round(r.right), w: innerWidth, h: innerHeight, btn: Math.round(b.bottom), btnH: Math.round(b.height), scroll: c.scrollHeight > c.clientHeight + 1 }; });
+      check('the outcome card and its button are wholly on the screen', fit.top >= 0 && fit.left >= 0 && fit.right <= fit.w && fit.btn <= fit.h && fit.btnH >= 40, fit);
       await click('.bv-res [data-bv="home"]');
       await waitFor(page, () => !BattleView.view && !Battle.fighting && document.body.getAttribute('data-sheet') !== 'battle', { timeout: 8000 });
       await settle(page, 900);
