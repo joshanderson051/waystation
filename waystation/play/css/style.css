@@ -2801,3 +2801,11 @@ span.pile.plain .art { width: 44px; height: 44px; }
   .cele-rewards { justify-content: flex-start; }
 }
 /* === iPhone-app QA, December 2026 (end) === */
+
+/* release-1208: a celebration card beside an open panel. On a computer the card is centred under the status bar, and on
+   a window narrower than about 1620 px its left end lay on the open panel's top right corner, the close button, for as
+   long as it played (a rank-up). With a panel open it is centred in the room to the right of the panel instead. The card
+   never takes a click either way (#celebrate has pointer-events: none). Phones have their own rule above. */
+@media (min-width: 1024px), (min-width: 761px) and (pointer: fine), (min-width: 761px) and (pointer: none) {
+  body[data-panel] .cele-wrap { left: calc(var(--rail-w) + var(--inset) + max(var(--panel-w), 360px) + 16px); right: 16px; width: auto; max-width: 560px; }
+}

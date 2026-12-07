@@ -8,7 +8,8 @@
 //   requireSignIn.app  the store apps (Store.shell 'ios', 'android' or 'windows'); .web: a browser.
 //   push               the question after sign-in and the "Special offers and news" switch in Settings.
 // Without the tag (the default: deploy/live.json says nothing) this file does nothing at all.
-// localStorage['bta.flags'] (the same JSON) overrides the tag for local testing.
+// localStorage['bta.flags'] (the same JSON) overrides the tag for local testing: only on a page served from localhost
+// (the checks in tools/), never on a live or staging address.
 //
 // The gate (Gate.start, called by main.js once the title is up)
 //   A full-screen welcome over the title while the player is not signed in. It never shows where no account can be
@@ -19,7 +20,9 @@
 //   The gate comes back if the player signs out or the account is deleted.
 //
 // The question (after a sign-in, once per account and browser)
-//   Our own card first: "Get this week's special offers and battle results. You can turn this off in Settings."
+//   Our own card first: "Get this week's special offers. You can turn this off in Settings." (it promises only what
+//   is sent: the weekly specials notice). Inside the App Store app there is no card and no Settings switch until the
+//   app's bridge says it can notify (BTANative.push, from 1.2.0): nothing dead is shown to an older build.
 //   Only "Allow" reaches the system prompt (Notify.enable in a browser, BTANative.requestPush in the App Store app);
 //   "Not now" closes it and play goes on either way. Allow stores the opt-in with its time and the player's time zone
 //   on the account (Account.pushRegister -> POST /push/register); Settings can switch it off or on again.
@@ -82,13 +85,15 @@ const Gate = (() => {
   const native = () => { try { return typeof window !== 'undefined' && window.BTANative && typeof window.BTANative === 'object' ? window.BTANative : null; } catch (e) { return null; } };
   const zone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) { return ''; } };
 
+  // the test override is read only on a local development host, so no player's browser can switch the gate off with it
+  const localHost = () => { try { const h = String(location.hostname || ''); return h === 'localhost' || h === '127.0.0.1' || h === '[::1]' || h.endsWith('.localhost'); } catch (e) { return false; } };
   function flags() {
     let f = {};
     try {
       const tag = hasDoc() && document.querySelector('meta[name="bta-flags"]');
       if (tag && tag.content) f = JSON.parse(tag.content) || {};
     } catch (e) { f = {}; }
-    const over = readJson(KEYS.flags, null);
+    const over = localHost() ? readJson(KEYS.flags, null) : null;
     if (over && typeof over === 'object') f = { ...f, ...over };
     return f;
   }
@@ -192,7 +197,7 @@ const Gate = (() => {
       <div class="bta-box">
         <div class="bta-mark">${BELL}</div>
         <h2 class="bta-title" id="bta-ask-title">${esc(o.title || "Don't miss this week's specials")}</h2>
-        <p class="bta-lede" data-ask-body>${esc(o.body || "Get this week's special offers and battle results. You can turn this off in Settings.")}</p>
+        <p class="bta-lede" data-ask-body>${esc(o.body || "Get this week's special offers. You can turn this off in Settings.")}</p>
         <button type="button" class="bta-btn gold" data-ask="allow">Allow</button>
         <button type="button" class="bta-btn quiet" data-ask="later">Not now</button>
       </div></div>`);
@@ -218,10 +223,13 @@ const Gate = (() => {
   const offersOn = () => { const o = offersLocal(); return !!(o && o.on); };
   function setOffersLocal(on) { const a = acct(), u = a && a.state.user; if (u) writeJson(KEYS.offers, { uid: u.id, on: !!on, at: Date.now() }); }
   const nativePush = () => { const n = native(); return n && n.push === true && typeof n.requestPush === 'function' ? n : null; };
+  // The App Store app before 1.2.0 has no push bridge, and its web view has no Web Push: it is never asked, and Settings shows no switch.
+  const appWithoutPush = () => shell() === 'ios' && !nativePush();
   function permission() { try { return typeof Notification !== 'undefined' ? Notification.permission : 'unsupported'; } catch (e) { return 'unsupported'; } }
   // Can this device be asked at all? The App Store app through its bridge; a browser when notify.js can subscribe.
   function canPush() {
     if (nativePush()) return true;
+    if (appWithoutPush()) return false;
     const n = notify(); if (!n) return false;
     const s = n.state();
     return !!(s.supported && s.configured && typeof n.subscription === 'function');
@@ -282,7 +290,7 @@ const Gate = (() => {
   function offersState() {
     const a = acct(), signedIn = !!(a && a.state.signedIn);
     const perm = nativePush() ? 'native' : permission();
-    return { enabled: pushOn(), signedIn, supported: canPush(), on: signedIn && offersOn(), blocked: perm === 'denied', permission: perm };
+    return { enabled: pushOn() && !appWithoutPush(), signedIn, supported: canPush(), on: signedIn && offersOn(), blocked: perm === 'denied', permission: perm };
   }
 
   // The card, once per account in this browser, when the device can be asked and has not refused already.

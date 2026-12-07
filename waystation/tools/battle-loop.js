@@ -47,7 +47,7 @@ async function openPage(browser, game, o = {}) {
   page.on('dialog', d => { errs.push(`DIALOG ${d.type()}: ${d.message().slice(0, 120)}`); d.dismiss().catch(() => {}); });
   const cdp = await page.createCDPSession();
   await cdp.send('Storage.clearDataForOrigin', { origin: game.base, storageTypes: 'local_storage,session_storage,indexeddb,service_workers,cache_storage' }).catch(() => {});
-  await page.evaluateOnNewDocument(() => { try { localStorage.setItem('portsolace.store', JSON.stringify({ mode: 'sandbox' })); } catch (e) { /* blocked storage */ } });
+  await page.evaluateOnNewDocument(() => { try { localStorage.setItem('portsolace.store', JSON.stringify({ mode: 'sandbox' })); localStorage.setItem('bta.flags', JSON.stringify({ requireSignIn: { app: false, web: false }, push: false })); /* the sign-in gate and the notification card (js/gate.js) are off for this walk: gate.js reads this override on localhost only; the gate itself is walked by tools/signin-push-check.mjs in the buildtheages repository */ } catch (e) { /* blocked storage */ } });
   return { page, errs };
 }
 const waitFor = (page, fn, opts = {}, ...a) => page.waitForFunction(fn, { polling: 100, timeout: 45000, ...opts }, ...a);

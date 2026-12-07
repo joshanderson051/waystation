@@ -953,7 +953,7 @@ const Panels = {
           `<circle class="halo" cx="${x}" cy="${y}" r="${HALO}"/><circle class="glow" cx="${x}" cy="${y}" r="${R + 6}"/><circle class="disc" cx="${x}" cy="${y}" r="${R}" fill="${r.status === 'locked' ? 'var(--surface-3)' : look.base}"/>` +
           (imgUrl ? `<clipPath id="gm-${esc(r.def.id)}"><circle cx="${x}" cy="${y}" r="${R - 1}"/></clipPath><image class="node-img" href="${imgUrl}" x="${x - R}" y="${y - R}" width="${R * 2}" height="${R * 2}" clip-path="url(#gm-${esc(r.def.id)})" preserveAspectRatio="xMidYMid slice"/>` : '') +
           (r.status === 'locked' ? `<path class="lock" d="M${x - 3} ${y - .5}h6v4h-6Z M${x - 2} ${y - .5}v-1.5a2 2 0 0 1 4 0v1.5" />` : '') +
-          `<text class="node-lbl" x="${x}" y="${y + (ny > .5 ? R + 16 : -(R + 8))}" text-anchor="middle">${esc(r.def.name.toUpperCase())}</text></g>`;
+          `<text class="node-lbl" x="${(hw => Math.round(Math.max(hw, Math.min(W - hw, x))))(r.def.name.length * 4.2 + 3)}" y="${y + (ny > .5 ? R + 16 : -(R + 8))}" text-anchor="middle">${esc(r.def.name.toUpperCase())}</text></g>`;
       });
       svg += `</svg>`;
       const r = rows.find(x => x.def.id === picked) || active;
