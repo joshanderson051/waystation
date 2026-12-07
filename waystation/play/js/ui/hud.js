@@ -170,6 +170,10 @@ const AccountAdapter = {
   resetToken() { const t = this.present() && Account.resetToken; return typeof t === 'string' && t ? t : null; },   // from ?reset=<token> in the email link
   clearResetToken() { call(Account, 'clearResetToken', [], undefined); },
   deleteAccount(password) { return this._p('deleteAccount', [password]); },
+  // Sign in with Apple, in the App Store app only (account.js BTANative)
+  appleAvailable() { return this.present() && !!Account.appleAvailable; },
+  signInWithApple(password, pending) { return this._p('signInWithApple', [password, pending]); },
+  deleteAccountWithApple() { return this._p('deleteAccountWithApple', []); },
   syncNow() { return this._p('syncNow', []); },
   // Account.ui.choose({ local, cloud }) -> Promise<'local'|'cloud'> is the HUD's chooser sheet
   setChooser(fn) { if (!this.present()) return; Account.ui = Account.ui || {}; Account.ui.choose = fn; },
@@ -1487,8 +1491,13 @@ const UI = {
     const submit = (icn, label) => `<button type="button" class="btn big primary psubmit" data-portal="submit">${icon(icn, 16)}<span>${label}</span></button>`;
     const back = `<button type="button" class="linkish" data-portal="tab:login">Back to sign in</button>`;
     let form;
-    if (tab === 'login') form = email + pw('Password') + `<div class="pfoot"><button type="button" class="linkish" data-portal="tab:forgot">Forgot your password?</button>${submit('cloud', 'Sign in')}</div>`;
-    else if (tab === 'signup') form = email + pw('Password', 'At least 10 characters. You will get a recovery phrase: it is the only way back in without the password.') + submit('cloud', 'Create account') + this.portalLegal();
+    // In the App Store app: Sign in with Apple first (both tabs), then the email form. "link": Apple's email already has an
+    // account, so its password links it once (account.js signInWithApple).
+    const apple = (tab === 'login' || tab === 'signup') && AccountAdapter.appleAvailable()
+      ? `<button type="button" class="btn big apple-signin" data-portal="apple" aria-label="Sign in with Apple"><span class="apple-glyph" aria-hidden="true">\uF8FF</span><span>${tab === 'signup' ? 'Continue with Apple' : 'Sign in with Apple'}</span></button><p class="portal-or"><span>or with your email</span></p>` : '';
+    if (tab === 'link') form = `<p class="phint">You already have an account with <b>${esc(this._applePending ? this._applePending.email : '')}</b>. Enter its password once to link it to your Apple ID. After that, Sign in with Apple is enough.</p>` + pw('Password') + `<div class="pfoot">${back}${submit('cloud', 'Link and sign in')}</div>`;
+    else if (tab === 'login') form = apple + email + pw('Password') + `<div class="pfoot"><button type="button" class="linkish" data-portal="tab:forgot">Forgot your password?</button>${submit('cloud', 'Sign in')}</div>`;
+    else if (tab === 'signup') form = apple + email + pw('Password', 'At least 10 characters. You will get a recovery phrase: it is the only way back in without the password.') + submit('cloud', 'Create account') + this.portalLegal();
     else if (tab === 'forgot') form = `<p class="phint">Enter the email address of your account and we send a link to choose a new password. It is good for 30 minutes. The recovery phrase from sign-up is the other way back in.</p>` + email + `<div class="pfoot">${back}${submit('cloud', 'Send reset link')}</div>`;
     else if (tab === 'sent') form = `<p class="portal-note">${icon('cloud', 16)}<span>If that address has an account, a link is on its way. Open it within 30 minutes; check the spam folder if nothing arrives.</span></p><div class="pfoot">${back}</div>`;
     else if (tab === 'reset') form = `<p class="phint">Choose a new password for your account. Every other signed-in device is signed out, and you get a new recovery phrase.</p>` + pw('New password', 'At least 10 characters.') + `<div class="pfoot">${back}${submit('reroll', 'Set password')}</div>`;
@@ -1513,6 +1522,28 @@ const UI = {
     }
     if (act === 'peek') { const inp = btn.closest('.pinput').querySelector('input'); const show = inp.type === 'password'; inp.type = show ? 'text' : 'password'; btn.innerHTML = icon(show ? 'eye-off' : 'eye', 16); btn.title = show ? 'Hide password' : 'Show password'; inp.focus(); return; }
     if (act === 'submit') this.portalSubmit();
+    if (act === 'apple') this.portalApple();
+  },
+  // Sign in with Apple from the portal (the App Store app). pass: the account's password, on the link view.
+  async portalApple(pass) {
+    if (this._portalBusy) return;
+    this.portalError('');
+    this.portalBusy(true);
+    const pending = pass ? this._applePending && this._applePending.proof : null;
+    const res = await AccountAdapter.signInWithApple(pass || '', pending);
+    if (!$('#modal .portal')) return;
+    this.portalBusy(false);
+    if (res && res.linkNeeded) {
+      this._applePending = { email: res.email || (this._applePending && this._applePending.email) || '', proof: res.pending };
+      if (this._portalTab !== 'link') { this.portalAction('tab:link'); return; }
+      this.portalError((res && res.why) || 'That password is not right for this account.', 'pf-pass'); Sound.error(); return;
+    }
+    if (!res || !res.ok) { if (!(res && res.code === 'canceled')) { this.portalError((res && res.why) || 'Sign in with Apple did not finish. Try again.'); Sound.error(); } return; }
+    this._applePending = null;
+    Overlays.closeModal();
+    Sound.built();
+    this.toast(res.created ? 'Account created with your Apple ID. Your profile now syncs to the cloud save.' : 'Signed in with Apple', 'good', { icon: 'cloud', chip: 'Account' });
+    this.refresh();
   },
   // next = { act, label }: an optional way forward rendered after the message (a data-portal action)
   portalError(msg, fieldId, next) {
@@ -1530,6 +1561,7 @@ const UI = {
     if (this._portalBusy || !AccountAdapter.available()) return;
     const tab = this._portalTab, email = (($('#pf-email') || {}).value || '').trim(), pass = ($('#pf-pass') || {}).value || '', phrase = (($('#pf-phrase') || {}).value || '').trim();
     if (tab === 'sent') return this.portalAction('tab:login');
+    if (tab === 'link') { if (pass.length < 1) return this.portalError('Enter the password of that account.', 'pf-pass'); return this.portalApple(pass); }
     this.portalError('');
     if (tab !== 'reset' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return this.portalError('Enter the email address for your account.', 'pf-email');
     if (tab === 'recover' && phrase.split(/\s+/).length < 10) return this.portalError('The recovery phrase is ten words.', 'pf-phrase');
@@ -1613,9 +1645,13 @@ const UI = {
     this.confirm('Sign out?', 'Your profile stays in this browser and keeps playing locally. Sign in again any time to sync.', () => { AccountAdapter.logout().then(() => this.refresh()); }, { yes: 'Sign out', tag: 'Cloud save' });
   },
   accountDelete() {
+    // In the App Store app an account made with Sign in with Apple has no password: Apple confirms it is the player instead
+    const apple = AccountAdapter.appleAvailable();
+    const done = res => { if (res && res.ok) this.toast('Account deleted. This device keeps its local profile.', 'info', { icon: 'cloud', chip: 'Account' }); else if (!(res && res.code === 'canceled')) { this.toast((res && res.why) || 'The account was not deleted', 'bad', { chip: 'Account' }); Sound.error(); } this.refresh(); };
     this.confirm('Delete your account?', 'The cloud save and the account are erased. The profile in this browser stays until you reset it.', () => {
-      Overlays.modal({ kind: 'confirm', icon: 'bad', tag: `Cloud save ${MID2} delete`, title: 'Confirm with your password', html: 'This cannot be undone.', extra: '<input type="password" id="acct-del-pass" class="input" autocomplete="current-password" placeholder="Password" aria-label="Password">',
-        actions: [{ label: 'Delete account', danger: true, fn: () => { const pw = ($('#acct-del-pass') || {}).value || ''; AccountAdapter.deleteAccount(pw).then(res => { if (res && res.ok) this.toast('Account deleted. This browser keeps its local profile.', 'info', { icon: 'cloud', chip: 'Account' }); else { this.toast((res && res.why) || 'The account was not deleted', 'bad', { chip: 'Account' }); Sound.error(); } this.refresh(); }); } }, { label: 'Cancel', ghost: true }] });
+      Overlays.modal({ kind: 'confirm', icon: 'bad', tag: `Cloud save ${MID2} delete`, title: 'Confirm with your password', html: apple ? 'This cannot be undone. Signed in with Apple and never set a password? Choose Confirm with Apple instead.' : 'This cannot be undone.', extra: '<input type="password" id="acct-del-pass" class="input" autocomplete="current-password" placeholder="Password" aria-label="Password">',
+        actions: [{ label: 'Delete account', danger: true, fn: () => { const pw = ($('#acct-del-pass') || {}).value || ''; AccountAdapter.deleteAccount(pw).then(done); } },
+          ...(apple ? [{ label: 'Confirm with Apple instead', fn: () => { AccountAdapter.deleteAccountWithApple().then(done); } }] : []), { label: 'Cancel', ghost: true }] });
     }, { yes: 'Continue', danger: true, tag: 'Cloud save' });
   },
   // Sim bus 'account' {state:'signed-in'|'signed-out'|'synced'|'conflict'|'error'|'offline', email?, why?, message?}

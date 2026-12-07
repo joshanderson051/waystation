@@ -353,6 +353,8 @@ const Gifts = (() => {
     if (!pid) return { ok: false, why: 'no-player' };
     state.lastAt = Date.now(); state.sends++;
     const body = { playerId: pid, summary: summary(), platform: platform(), version: version(), accepts: ['tokens', 'title', 'hours', 'items'] };
+    // the App Store app takes nothing bought on the web (Apple 3.1.3(b)): the Worker then holds back Treasury gifts and keepsakes
+    try { if (typeof Store !== 'undefined' && Store && Store.shell === 'ios') body.shell = 'ios'; } catch (e) { /* no store.js: a harness */ }
     // the game names itself (as account.js does): an address that is no game's, a local test, must not count as Port Solace
     try { if (typeof GAME_INFO !== 'undefined' && GAME_INFO && GAME_INFO.id) body.game = String(GAME_INFO.id); } catch (e) { /* Port Solace: no GAME_INFO */ }
     const r = await post(base, '/presence', body, bearer());
