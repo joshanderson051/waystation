@@ -1967,7 +1967,7 @@ const UI = {
     }, { yes: 'Continue', danger: true });
   },
   resetProfile() {
-    this.confirm('Reset the whole profile?', 'Every sector, your rank, Antimatter and the registry are erased from this browser.', () => {
+    this.confirm('Reset the whole profile?', IN_STORE_APP() ? 'Every sector, your rank, Antimatter and the registry are erased from this device.' : 'Every sector, your rank, Antimatter and the registry are erased from this browser.', () => {
       this.confirm('Last chance', StoreAdapter.off() ? 'This cannot be undone.' : 'This cannot be undone. Purchases can be restored from the Store later.', () => MetaAdapter.resetProfile(), { yes: 'Erase everything', danger: true });
     }, { yes: 'Continue', danger: true });
   },
