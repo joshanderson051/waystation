@@ -2813,3 +2813,9 @@ span.pile.plain .art { width: 44px; height: 44px; }
 @media (max-height: 480px) and (orientation: landscape) and (max-width: 1023px) {
   .galaxy-wrap { padding-left: 9%; padding-right: 9%; }
 }
+/* release-1208: on a computer the Battle panel's tab row wraps when its tabs do not fit. In Ancient China the last tab,
+   "Reports from the Wall", ran past the panel's edge (440..607 of a panel ending at 532), and the new-raids count on it
+   (battles: raids while away) was out of sight. Only this panel, only on a computer; a phone's row scrolls as before. */
+@media (min-width: 1024px), (min-width: 761px) and (pointer: fine), (min-width: 761px) and (pointer: none) {
+  body[data-panel="battle"] .panel-tabs { flex-wrap: wrap; }
+}
