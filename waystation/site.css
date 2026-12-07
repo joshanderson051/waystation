@@ -233,7 +233,7 @@ img { max-width: 100%; }
   .rail-nav .link { display: none; }
   .brand .micro { display: none; }
   .hublink span { display: none; }
-  .hublink { padding-right: 10px; }
+  .hublink { padding-right: 10px; min-height: 44px; min-width: 44px; }   /* a finger's width: it was 32 px on a phone */
   .foot .right { margin-left: 0; }
   .am-facts { grid-template-columns: 1fr; }
 }
