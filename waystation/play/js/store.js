@@ -153,6 +153,8 @@ const Store = (() => {
       async buy(productId, token) { const r = await b.storeBuy(productId, token); return { store: 'apple', productId: r.productId || productId, transaction: r.transaction, ref: String(r.transactionId || '') }; },
       async finish(proof) { if (proof && proof.ref) await b.storeFinish(proof.ref); },
       async pending() { const l = await b.storePending(); return (Array.isArray(l) ? l : []).map(r => ({ store: 'apple', productId: r.productId, transaction: r.transaction, ref: String(r.transactionId || '') })); },
+      // Restore Purchases: Apple syncs with the App Store, then lists what this Apple ID owns for good (non-consumables)
+      async restore() { if (typeof b.storeRestore !== 'function') return []; const l = await b.storeRestore(); return (Array.isArray(l) ? l : []).map(r => ({ store: 'apple', productId: r.productId, transaction: r.transaction, ref: String(r.transactionId || '') })); },
     };
   }
   // Google Play (the Trusted Web Activity's Play Billing) and the Microsoft Store (an installed PWA), through the Digital
@@ -176,6 +178,7 @@ const Store = (() => {
       },
       // Google: the store Worker consumes after the grant. Microsoft: consumed here, once the grant is safe.
       async finish(proof) { if (store === 'microsoft' && proof && proof.ref) { try { await (await svc()).consume(proof.ref); } catch (e) { /* tried again from pending() */ } } },
+      async restore() { return this.pending(); },
       async pending() { const l = await (await svc()).listPurchases(); return (l || []).map(p => ({ store, productId: p.itemId, purchaseToken: p.purchaseToken, ref: p.purchaseToken })); },
     };
   }
@@ -820,6 +823,19 @@ const Store = (() => {
     }
   }
   function offerByIdLocal(id) { const m = offersMemo.list && offersMemo.list.find(o => o.id === id); return m || null; }
+  async function nativeRestore() {
+    const n = nativeStore();
+    if (!n || nativeDead) return;
+    let list = [];
+    try { list = await n.restore(); } catch (e) { return; }
+    for (const proof of list) {
+      if (!proof || !proof.productId || (!proof.transaction && !proof.purchaseToken)) continue;
+      const p = productOf(proof.productId);
+      const o = p && p.offer ? offerByIdLocal(p.offer) : null;
+      const entry = p && p.sku ? findEntry(p.sku) : o ? findEntry(o.sku) : null;
+      if (entry) await claimNative(proof, entry, o);   // another city's purchase is refused by the Worker and changes nothing
+    }
+  }
   // Purchases the store still holds unfinished (a claim that did not get through, an app closed mid-purchase): claim them.
   async function resumeNative() {
     const n = nativeStore();
@@ -932,7 +948,10 @@ const Store = (() => {
     flush();
     const applied = [];
     if (config.mode === 'off') return { ok: true, mode: 'off', applied, message: 'Purchases are not available in this version of the game.' };
-    if (config.mode !== 'stripe') return { ok: true, mode: config.mode, applied, message: 'Test mode: purchases live in this browser only.' };
+    if (config.mode !== 'stripe' && config.mode !== 'native') return { ok: true, mode: config.mode, applied, message: 'Test mode: purchases live in this browser only.' };
+    // a store app: the store's own restore first (unfinished purchases and, on Apple, what this Apple ID owns for good), each
+    // claimed for this city; then this city's grants on the store Worker, as on the web
+    if (config.mode === 'native') await nativeRestore();
     try {
       const pid = enc(playerId());
       const clean = email ? String(email).trim().toLowerCase() : '';
