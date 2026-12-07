@@ -1215,11 +1215,12 @@ const Panels = {
       const cat = ctx.store.catalog(), mode = ctx.store.mode();
       bestOf(cat.filter(i => i.kind === 'am'));
       // each half keeps its words together: a narrow phone breaks the line at the dot, never inside "secure checkout"
-      F.setSub(`<span class="sub-part">${Art.img('icons', 'antimatter', 14, { alt: '' })}${Fmt.n(ctx.meta.am())} AM on hand</span> ${MID} <span class="sub-part">${mode === 'stripe' ? 'secure checkout' : 'sandbox'}</span>`);
+      const nativeName = () => ({ apple: 'App Store', google: 'Google Play Store', microsoft: 'Microsoft Store' })[typeof Store !== 'undefined' && Store ? Store.nativeStore : ''] || 'store';
+      F.setSub(`<span class="sub-part">${Art.img('icons', 'antimatter', 14, { alt: '' })}${Fmt.n(ctx.meta.am())} AM on hand</span> ${MID} <span class="sub-part">${mode === 'stripe' ? 'secure checkout' : mode === 'native' ? nativeName() : 'sandbox'}</span>`);
       const am = cat.filter(i => i.kind === 'am'), boosts = cat.filter(i => i.kind === 'credits' || i.kind === 'boost'), passes = cat.filter(i => i.kind === 'pass'), cosm = cat.filter(i => i.kind === 'cosmetic');
       const kept = ((ctx.ui.shop().treasury.data || {}).items) || [];   // keepsakes this account owns, on their way to this world
       for (const i of [...passes, ...cosm]) if (!i.owned && kept.includes(i.sku)) { i.owned = true; i.kept = true; }
-      let h = mode !== 'stripe' ? `<div class="ribbon"><i class="sq"></i>Test mode. Purchases are free and local until Stripe is connected.</div>` : '';
+      let h = mode !== 'stripe' && mode !== 'native' ? `<div class="ribbon"><i class="sq"></i>Test mode. Purchases are free and local until Stripe is connected.</div>` : '';
       h += specials() + treasury();
       h += `<div class="store-hero"><i class="spine"></i><div class="store-hero-head"><span class="store-hero-ic">${Art.img('icons', 'antimatter', 48, { alt: 'Antimatter', fallback: icon('am', 28) })}</span><div><div class="store-hero-title">Antimatter</div><p class="body">Skip waits, bring crews home early and open sectors on your own schedule. Earned by play, or bought here.</p></div></div>` +
         `<div class="am-tiles">${am.map((i, n) => tile(i, n === winner.tile)).join('')}</div></div>`;
@@ -1229,7 +1230,10 @@ const Panels = {
       if (passes.length || cosm.length) { h += shelf('Passes and cosmetics', 'liveries show on your station', { hue: 'var(--rose)' }); h += `<div class="sku-list">${[...passes, ...cosm].map(i => row(i, i.kind === 'pass' ? 'am' : 'rose')).join('')}</div>`; }
       h += shelf('Restore purchases', null, { hue: 'var(--ice)' });
       h += `<div class="restore"><input type="email" class="input" id="restore-email" placeholder="email used at checkout" aria-label="Email used at checkout" autocomplete="email"><button type="button" class="btn" data-act="restore">${icon('reroll', 14)}<span>Restore</span></button></div>`;
-      h += `<p class="legal micro">Prices in USD. Antimatter is a game currency with no cash value and cannot be refunded or transferred to another account.${mode !== 'stripe' ? ' Sandbox grants are local to this browser.' : ''}</p>`;
+      h += mode === 'native'
+        // a store app: the store sets the price in the player's currency and handles refunds (Apple, Google Play, Microsoft)
+        ? `<p class="legal micro">Prices are set by the ${nativeName()}, in your currency. Antimatter is a game currency with no cash value and cannot be transferred to another account. Refunds go through the ${nativeName()}.</p>`
+        : `<p class="legal micro">Prices in USD. Antimatter is a game currency with no cash value and cannot be refunded or transferred to another account.${mode !== 'stripe' ? ' Sandbox grants are local to this browser.' : ''}</p>`;
       paint(F.body, h, sig, 's');
     };
     // Store.catalog() entries: { sku, kind, title, desc, amount, grant, priceCents, priceLabel, badge, owned }
