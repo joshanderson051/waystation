@@ -778,7 +778,7 @@ table.market { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .market th.icon, .market td.icon { width: 24px; padding: 0 2px; }
 .market td.icon { color: var(--hue, var(--ink-2)); line-height: 0; }
 .market td.icon .ic { width: 16px; height: 16px; vertical-align: 0; }
-.market td.gname { overflow: hidden; text-overflow: ellipsis; }
+.market td.gname { white-space: normal; line-height: 1.15; }   /* 2026-12-07: a long name wraps (it lost its end: "Olives and Gr…") */
 .market td.num { font: 500 var(--fs-body)/1 var(--font-mono); text-align: right; font-variant-numeric: tabular-nums; }
 .market th.stock, .market td.stock { width: 44px; }
 .market th.price, .market td.price { width: 72px; }
@@ -978,7 +978,7 @@ table.market { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .sil { display: block; }
 .sil path { fill: rgba(4,5,10,.6); stroke: var(--ink-3); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; opacity: .55; }
 .sil.found path { fill: color-mix(in srgb, var(--hue) 18%, transparent); stroke: var(--hue); opacity: 1; filter: drop-shadow(0 0 5px var(--hue)); }
-.sil-name { font: 600 13px/16px var(--font-cond); letter-spacing: .02em; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.sil-name { font: 600 13px/16px var(--font-cond); letter-spacing: .02em; color: var(--ink-2); max-width: 100%; }   /* 2026-12-07: a long name wraps instead of losing its end */
 .sil-card.found .sil-name { color: var(--ink); }
 .sil-rarity { color: var(--ink-2); }
 .sil-card.found .sil-rarity { color: var(--hue); }
