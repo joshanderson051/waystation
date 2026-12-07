@@ -522,7 +522,7 @@ const BattleView = (() => {
       const P = (x, y) => [(x - y) * HW, (x + y) * HH], quad = (g, x0, y0, x1, y1) => g.poly([...P(x0, y0), ...P(x1, y0), ...P(x1, y1), ...P(x0, y1)]);
       const t = new PIXI.Graphics();
       // the land beyond the field lies in shade, so the field itself is the brightest thing on the screen
-      for (const [x0, y0, x1, y1] of [[-M, -M, W + M, 0], [-M, H, W + M, H + M], [-M, 0, 0, H], [W, 0, W + M, H]]) quad(t, x0, y0, x1, y1).fill({ color: F ? toInt(F.shade) : 0x0E2A12, alpha: F ? 0.3 : 0.42 });   /*ps*/
+      for (const [x0, y0, x1, y1] of [[-M, -M, W + M, 0], [-M, H, W + M, H + M], [-M, 0, 0, H], [W, 0, W + M, H]]) quad(t, x0, y0, x1, y1).fill({ color: F ? toInt(F.shade) : 0x0E2A12, alpha: F ? 0 : 0.42 });   /*ps*/ // space: no shaded land beyond, the nebula shows
       for (let i = 1; i <= 3; i++) quad(t, -i * 0.22, -i * 0.22, W + i * 0.22, H + i * 0.22).stroke({ width: 5, color: 0x0E2A12, alpha: 0.09 });
       for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if ((x + y) % 2 === 0) quad(t, x, y, x + 1, y + 1).fill({ color: 0xFFFFFF, alpha: 0.05 });
       quad(t, 0, 0, W, H).stroke({ width: 2.5, color: 0xFFFFFF, alpha: 0.55 });
@@ -548,7 +548,7 @@ const BattleView = (() => {
       let url = null, cells = 7;
       if (this.world.field && !reg && !(WA && WA.ground && WA.ground.land)) {   /*ps*/ // the sector's painted nebula behind the station, dimmed
         const t = this.world.field.backdrop ? await this.load(this.world.field.backdrop) : null; if (!t || this.dead) return;
-        const b = this.battle, c = this.toWorld(b.W * 500, b.H * 500), sp = new PIXI.Sprite(t), span = (b.W + b.H + 4 * this.M) * HW;
+        const b = this.battle, c = this.toWorld(b.W * 500, b.H * 500), sp = new PIXI.Sprite(t), span = (b.W + b.H + 2 * this.M) * HW;
         sp.anchor.set(0.5); sp.position.set(c.x, c.y); sp.scale.set(span / Math.max(1, Math.min(t.width, t.height))); sp.alpha = 0.85;
         this.L.ground.addChildAt(sp, 0); return;
       }
