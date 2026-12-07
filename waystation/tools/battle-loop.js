@@ -153,7 +153,7 @@ for (const view of views) {
     await settle(page, 600);
     if (!check('the Battle panel opens', await ev(() => UI.panel === 'battle'))) throw new Error('no panel');
     await tab('army'); await snap('panel-army');
-    const cards = await ev(() => ({ units: document.querySelectorAll('#panel .bt-unit .bt-portrait').length, art: document.querySelectorAll('#panel .bt-unit .bt-portrait.art img, #panel .bt-hero .bt-portrait.art img').length, loaded: [...document.querySelectorAll('#panel .bt-portrait.art img')].filter(i => { const r = i.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight; }).every(i => i.complete && i.naturalWidth > 0) }));
+    const cards = await ev(() => ({ units: document.querySelectorAll('#panel .bt-unit .bt-portrait').length, art: document.querySelectorAll('#panel .bt-unit .bt-portrait.art img, #panel .bt-hero .bt-portrait.art img').length, loaded: [...document.querySelectorAll('#panel .bt-portrait.art img')].filter(i => { const r = i.getBoundingClientRect(), box = (i.closest('.panel-body') || document.documentElement).getBoundingClientRect(); return r.bottom > Math.max(0, box.top) && r.top < Math.min(innerHeight, box.bottom); }).every(i => i.complete && i.naturalWidth > 0) }));
     if (art.group) check('Army tab: every unit and hero card shows the world\'s own picture', cards.art >= 10 && cards.loaded, cards); else check('Army tab: drawn marks stand in (no battle pictures in this world)', cards.art === 0 && cards.units === 8, cards);
     await ev(() => { const h = document.querySelector('#panel .bt-hero'); if (h) h.scrollIntoView({ block: 'center' }); }); await settle(page, 300); await snap('panel-heroes');
     await tab('defences'); await snap('panel-defences');

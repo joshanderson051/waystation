@@ -35,6 +35,11 @@ const Battle = (() => {
   const PACK_LEAGUES = ['gold', 'master'];           // a theme pack too, when Packs.grant exists (recorded until then)
   const STAR_BONUS = { stars: 5, am: 3 }, CHEST = { medals: 3 };
   const RAID_MS = [6 * 3600e3, 12 * 3600e3];                   // signed out: a generated raid on the town now and then
+  // Attacks won in a row: from this many on, each win pays this many medals more (the account Worker's PAY.streakMedals:
+  // change both together). A raid that beat the town can be answered once, for REVENGE_MS.
+  const STREAK = [[3, 1], [5, 2], [10, 3]], REVENGE_MS = 7 * 86400e3;
+  const streakMedals = n => { let m = 0; for (const [at, md] of STREAK) if (n >= at) m = md; return m; };
+  const streakNext = n => { for (const [at, md] of STREAK) if (n < at) return { at, medals: md }; return null; };
   const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
   const int = (v, lo, hi, d) => { const n = Math.floor(Number(v)); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
   const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -44,7 +49,7 @@ const Battle = (() => {
   const emit = (kind, data) => Sim.emit('battle', Object.assign({ kind }, data || {}));
   const word = (k, d) => { const w = BATTLE.words && BATTLE.words[k]; return typeof w === 'string' && w ? w : d; };
 
-  const S = { waiters: {}, lastOut: null, skipped: [], match: null, fighting: false, ver: 0, cache: {}, sending: false, lastTry: 0, basePushed: '', basePushAt: 0, meAt: 0, board: null, boardAt: 0, serverRewards: [], serverLog: null, lastResult: null };
+  const S = { newDef: [], away: null, scout: null, waiters: {}, lastOut: null, skipped: [], match: null, fighting: false, ver: 0, cache: {}, sending: false, lastTry: 0, basePushed: '', basePushAt: 0, meAt: 0, board: null, boardAt: 0, serverRewards: [], serverLog: null, lastResult: null };
   const P = () => (Meta.profile && Meta.profile.battle) || null;
 
   // ---------------------------------------------------------------- the save (profile.battle), defaults only
@@ -53,7 +58,7 @@ const Battle = (() => {
   function seasonEnd(t) { const d = new Date(t); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1); }
   function fresh(t) {
     return { v: 1, trophies: 0, best: 0, medals: 0, wins: 0, losses: 0, defWins: 0, defLosses: 0, army: {}, levels: {}, queue: [], rest: {}, def: {}, log: [],
-      season: seasonKey(t), paid: {}, daily: { key: '', stars: 0, bonus: false, chest: false }, pending: [], rewards: [], shieldUntil: 0, raidAt: 0, nextId: 1, seen: false };
+      season: seasonKey(t), paid: {}, daily: { key: '', stars: 0, bonus: false, chest: false }, pending: [], rewards: [], shieldUntil: 0, raidAt: 0, nextId: 1, seen: false, streak: 0, bestStreak: 0, defSeenAt: 0 };
   }
   // Called from Meta._fixup on every load, import and cloud pull. A save without the field gets the defaults; what is
   // there is cleaned so that nothing below has to doubt it. profile.v stays 2.
@@ -61,8 +66,9 @@ const Battle = (() => {
     const F = fresh(t || Date.now()), kind = v => (v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v);
     const b = isObj(p.battle) ? p.battle : (p.battle = {});
     for (const k in F) if (kind(b[k]) !== kind(F[k])) b[k] = F[k];
-    for (const k of ['trophies', 'best', 'medals', 'wins', 'losses', 'defWins', 'defLosses']) b[k] = int(b[k], 0, 1e9, 0);
-    b.best = Math.max(b.best, b.trophies);
+    for (const k of ['trophies', 'best', 'medals', 'wins', 'losses', 'defWins', 'defLosses', 'streak', 'bestStreak']) b[k] = int(b[k], 0, 1e9, 0);
+    b.best = Math.max(b.best, b.trophies); b.bestStreak = Math.max(b.bestStreak, b.streak);
+    if (!Number.isFinite(b.defSeenAt) || b.defSeenAt < 0) b.defSeenAt = 0;
     for (const k of Object.keys(b.army)) { if (!ROLE_IDS.includes(k)) delete b.army[k]; else { b.army[k] = int(b.army[k], 0, 1000, 0); if (!b.army[k]) delete b.army[k]; } }
     for (const k of Object.keys(b.levels)) { if (!own(BC.ROLES, k)) delete b.levels[k]; else b.levels[k] = int(b.levels[k], 1, R.maxUnitLevel, 1); }
     b.queue = b.queue.filter(q => isObj(q) && ROLE_IDS.includes(q.role) && Number.isFinite(q.readyAt) && Number.isFinite(q.ms)).slice(0, 400);
@@ -378,6 +384,54 @@ const Battle = (() => {
     return e;
   }
   function log() { const b = P(); return signedIn() && S.serverLog ? mergeLog(S.serverLog, b.log) : b.log.slice(); }
+  // Raids on the town the player has not looked at yet (the Log tab clears them): the HUD's badge and the "New" marks.
+  const unseen = () => S.newDef.length;
+  const isNew = id => S.newDef.includes(id);
+  function seenLog() { if (!S.newDef.length) return false; S.newDef = []; S.away = null; emit('seen'); return true; }
+  // Signed in, raids happen while the player is away: every answer of /battle/me is looked through for defences
+  // newer than the last one this save has been told about, and the player is told once, in one line.
+  function awayReport(b, list, shieldUntil, t) {
+    const from = Math.max(b.defSeenAt || 0, t - REVENGE_MS), fresh = list.filter(x => x.kind === 'defence' && x.at > from);
+    if (!fresh.length) return null;
+    b.defSeenAt = Math.max.apply(null, fresh.map(x => x.at));
+    for (const x of fresh) if (!S.newDef.includes(x.id)) S.newDef.push(x.id);
+    const lost = fresh.filter(x => x.stars > 0).length;
+    return S.away = { n: fresh.length, lost, held: fresh.length - lost, delta: fresh.reduce((n, x) => n + (x.delta || 0), 0), shieldUntil: shieldUntil > t ? shieldUntil : 0, revenge: fresh.filter(x => x.revenge).length, last: fresh[0] };
+  }
+  // Revenge: a raid that beat this town can be answered once. Signed in, the server offers the raider's own town as it
+  // stands now, whatever the trophies between the two (its shield still holds). Signed out, the raider was one of the
+  // game's own: a town is grown for them at the trophies they came with, always the same one for the same raid.
+  function canRevenge(e) {
+    if (!isObj(e) || e.kind !== 'defence' || S.fighting) return false;
+    if (e.server != null) return signedIn() && e.revenge === true;
+    return !signedIn() && e.stars >= 1 && !e.revenged && (e.at || 0) > now() - REVENGE_MS;
+  }
+  async function revenge(e) {
+    if (S.fighting) return { ok: false, why: 'fighting' };
+    if (!canRevenge(e)) return { ok: false, why: 'gone' };
+    let m;
+    if (e.server != null) {
+      const r = await Net.match(Meta.profile.playerId, [], e.server);
+      if (!r.ok) {
+        if (r.code === 'revenge-shielded') return { ok: false, why: 'shielded', until: Number(r.until) || 0 };
+        if (Net.final(r)) { e.revenge = false; emit('me'); return { ok: false, why: 'gone' }; }   // taken, too long ago, or the other account is gone
+        return { ok: false, why: 'offline' };
+      }
+      m = fromServer(r);
+    } else {
+      m = localMatch({ name: e.name, trophies: int(e.trophies, 0, 1e6, 0), seed: (Math.imul((e.at || 1) >>> 0, 0x9e3779b1) ^ Math.imul(int(e.trophies, 0, 1e6, 0) + 1, 0x85ebca6b)) >>> 0 });
+    }
+    m.revenge = { id: e.id, local: e.server == null };
+    S.match = m; emit('match');
+    return { ok: true, match: m };
+  }
+  // the fight has begun: that raid is answered (the server marks it at /battle/start; the save's own raid here)
+  function revengeTaken(m) {
+    if (!m.revenge) return;
+    const b = P(), mine = b.log.find(x => x.id === m.revenge.id), theirs = (S.serverLog || []).find(x => x.id === m.revenge.id);
+    if (mine && m.revenge.local) mine.revenged = true;
+    if (theirs) theirs.revenge = false;
+  }
   function mergeLog(server, local) { const seen = new Set(server.map(x => x.id)); return server.concat(local.filter(x => !seen.has(x.id) && !x.server)).sort((a, c) => (c.at || 0) - (a.at || 0)).slice(0, LOG_MAX); }
   // The save keeps its own copy of each attack the server counted (sendPending), with the rival's name as it was shown
   // then. The server is the one that knows what that battle is called now: it clears the town name of a deleted account
@@ -417,13 +471,16 @@ const Battle = (() => {
     async me() {
       const r = await this.go('battleMe'); if (!r.ok) return r;
       return { ok: true, trophies: int(r.trophies, 0, 1e6, 0), best: int(r.best, 0, 1e6, 0), wins: int(r.wins, 0, 1e9, 0), losses: int(r.losses, 0, 1e9, 0), shieldUntil: Number(r.shieldUntil) || 0,
+        defWins: int(r.defWins, 0, 1e9, 0), defLosses: int(r.defLosses, 0, 1e9, 0), streak: this.streak(r.streak),
         seasonEndsAt: Number(r.seasonEndsAt) || 0,
         rewards: (Array.isArray(r.rewards) ? r.rewards : []).filter(x => isObj(x) && typeof x.id === 'string').map(x => ({ id: x.id, kind: x.kind === 'season' ? 'season' : 'league', league: String(x.league || ''), season: x.kind === 'season' ? x.id.slice(7) : undefined, am: int(x.am, 0, 1e6, 0), medals: int(x.medals, 0, 1e6, 0), pack: !!x.pack, server: true })),
-        log: (Array.isArray(r.log) ? r.log : []).filter(x => isObj(x) && x.id != null).map(x => ({ id: String(x.id), server: x.id, at: Number(x.at) || 0, kind: x.role === 'defence' ? 'defence' : 'attack', name: this.name(x.opponent, x.nameSeed), real: this.real(x.opponent), seed: x.nameSeed, stars: int(x.stars, 0, 3, 0), pct: int(x.pct, 0, 100, 0), delta: int(x.delta, -99, 99, 0) })) };
+        log: (Array.isArray(r.log) ? r.log : []).filter(x => isObj(x) && x.id != null).map(x => ({ id: String(x.id), server: x.id, at: Number(x.at) || 0, kind: x.role === 'defence' ? 'defence' : 'attack', name: this.name(x.opponent, x.nameSeed), real: this.real(x.opponent), seed: x.nameSeed, stars: int(x.stars, 0, 3, 0), pct: int(x.pct, 0, 100, 0), delta: int(x.delta, -99, 99, 0), revenge: x.role === 'defence' && x.revenge === true })) };
     },
+    // attacks won in a row, as the server counts them (an older Worker says nothing: null, and the save counts)
+    streak(s) { return isObj(s) ? { n: int(s.n, 0, 1e6, 0), best: int(s.best, 0, 1e6, 0), medals: int(s.medals, 0, 1e3, 0) } : null; },
     async base(playerId, name, base) { return this.carried(await this.go('battleBase', this.carry({ playerId, name, base }))); },
-    async match(playerId, skip) {
-      const r = this.carried(await this.go('battleMatch', this.carry({ playerId, skip: skip || [] }))); if (!r.ok) return r;
+    async match(playerId, skip, revenge) {
+      const r = this.carried(await this.go('battleMatch', this.carry(Object.assign({ playerId, skip: skip || [] }, revenge ? { revenge } : {})))); if (!r.ok) return r;
       if (r.core !== BC.VERSION) return { ok: false, code: 'core' };                    // the server runs other rules: its result could not be checked against ours
       let base; try { base = BC.normalizeBase(r.base); } catch (e) { return { ok: false, code: 'base' }; }
       const win = isObj(r.win) ? r.win : {}, lose = isObj(r.lose) ? r.lose : {};
@@ -433,7 +490,7 @@ const Battle = (() => {
     },
     async result(matchId, army, commands) {
       const r = await this.go('battleResult', { matchId, army, commands, core: BC.VERSION }); if (!r.ok) return r;
-      return { ok: true, id: r.battleId, stars: int(r.stars, 0, 3, 0), pct: int(r.pct, 0, 100, 0), trophies: int(r.trophies, 0, 1e6, null), delta: int(r.delta, -99, 99, 0), loot: this.loot(r.loot), giftId: isObj(r.loot) ? r.loot.giftId : null, promoted: !!r.promoted, shieldUntil: Number(r.shieldUntil) || 0 };
+      return { ok: true, id: r.battleId, stars: int(r.stars, 0, 3, 0), pct: int(r.pct, 0, 100, 0), trophies: int(r.trophies, 0, 1e6, null), delta: int(r.delta, -99, 99, 0), loot: this.loot(r.loot), giftId: isObj(r.loot) ? r.loot.giftId : null, promoted: !!r.promoted, shieldUntil: Number(r.shieldUntil) || 0, streak: this.streak(r.streak) };
     },
     replay(id) { return this.go('battleReplay', id); },
     async leaderboard() { const r = await this.go('battleLeaderboard'); if (!r.ok) return r; return { ok: true, top: (Array.isArray(r.top) ? r.top : []).filter(isObj).map(x => this.opponent(x)), me: isObj(r.me) ? { place: int(r.me.place, 0, 1e9, 0), trophies: int(r.me.trophies, 0, 1e6, 0) } : null }; },
@@ -448,9 +505,13 @@ const Battle = (() => {
     const b = P();
     if (b.carried || r.trophies >= b.trophies) b.trophies = r.trophies;   // until the account has heard of trophies won signed out, the larger number stands
     b.best = Math.max(b.best, r.best, r.trophies); b.wins = Math.max(b.wins, r.wins); b.losses = Math.max(b.losses, r.losses); b.shieldUntil = r.shieldUntil;
+    b.defWins = Math.max(b.defWins, r.defWins); b.defLosses = Math.max(b.defLosses, r.defLosses);
+    if (r.streak && !b.pending.length) { b.streak = r.streak.n; b.bestStreak = Math.max(b.bestStreak, r.streak.best, r.streak.n); }
     followServer(b, r.log, had);
     S.serverRewards = r.rewards; S.serverLog = r.log; S.seasonEndsAt = r.seasonEndsAt;
+    const away = awayReport(b, r.log, r.shieldUntil, now());
     Meta._dirty(); emit('me');
+    if (away) emit('away', away);
     return { ok: true };
   }
   function pushBase(t) {
@@ -505,14 +566,54 @@ const Battle = (() => {
   const nextFee = () => price(200);
   function previews(mine, theirs, lg) {
     // what each number of stars pays (the core decides how the trophies grow with the stars)
-    return { win: BC.trophyChange(mine, theirs, 3).attacker, lose: BC.trophyChange(mine, theirs, 0).attacker, loot: [1, 2, 3].map(s => Object.assign({ trophies: BC.trophyChange(mine, theirs, s).attacker }, lootFor(s, lg))) };
+    // (a win now would be the streak's next: its medals are in the preview, as the server puts them in its own)
+    const more = streakMedals((P().streak || 0) + 1);
+    return { win: BC.trophyChange(mine, theirs, 3).attacker, lose: BC.trophyChange(mine, theirs, 0).attacker, loot: [1, 2, 3].map(s => { const l = lootFor(s, lg); return Object.assign({ trophies: BC.trophyChange(mine, theirs, s).attacker }, l, { medals: l.medals + more }); }) };
   }
-  function localMatch() {
-    const b = P(), seed = rand32(), towns = (BATTLE.rivals && BATTLE.rivals.towns) || [];
-    const theirs = Math.max(0, b.trophies + (seed % 121) - 60);
+  // o (a revenge): the raider's name, the trophies they came with and the seed their town grows from
+  function localMatch(o) {
+    const b = P(), seed = o ? o.seed >>> 0 : rand32(), towns = (BATTLE.rivals && BATTLE.rivals.towns) || [];
+    const theirs = o ? o.trophies : Math.max(0, b.trophies + (seed % 121) - 60);
     const base = BC.generateBase({ world: gameId(), trophies: theirs, seed, townIds: typeof MODULES !== 'undefined' ? Object.keys(MODULES) : undefined });
-    const name = towns.length ? towns[(seed >>> 7) % towns.length] : word('rival', 'Rival Station');   /*ps*/
+    const name = o && o.name ? o.name : towns.length ? towns[(seed >>> 7) % towns.length] : word('rival', 'Rival Station');   /*ps*/
     return Object.assign({ id: 'm' + seed.toString(36), server: false, seed, base, opponent: { name, trophies: theirs, league: BC.league(theirs).name }, expiresAt: 0, townLevel: townLevel() }, previews(b.trophies, theirs));
+  }
+  // a match as the server offered it (Net.match), in the shape the panel and the fight take
+  function fromServer(r) {
+    const b = P(), pv = previews(b.trophies, r.opponent.trophies);
+    return { id: r.matchId, matchId: r.matchId, server: true, seed: r.seed, base: r.base, opponent: r.opponent, expiresAt: r.expiresAt, townLevel: townLevel(),
+      win: r.win != null ? r.win : pv.win, lose: r.lose != null ? r.lose : pv.lose, loot: (r.loot || pv.loot).map((l, i) => (l.trophies != null ? l : Object.assign({ trophies: pv.loot[i].trophies }, l))) };
+  }
+  // ---------------------------------------------------------------- the scout's report on the rival on the card
+  // What stands in the town (traps are never told) and what a careful, plain attack with the army now in camp would
+  // come to: the scripted attack of autoCommands, run through the core. A guide, not a promise: a player who picks
+  // the side and the moment does better. Worked out a moment after the card is drawn (it runs a whole battle), once
+  // for a rival and an army; emit('scout') says when it is there. scout(true) works it out at once (tests).
+  function scoutNow(m, army) {
+    const defs = {}; let pieces = 0;
+    const list = Array.isArray(m.base.def) ? m.base.def : Object.keys(m.base.def || {}).map(k => m.base.def[k]);
+    for (const d of list) if (d && d.id && d.id !== 'trap') { defs[d.id] = (defs[d.id] || 0) + 1; pieces++; }
+    let est = null;
+    if (BC.validArmy(army, m.townLevel) === true) {
+      try { const cmds = autoCommands(m.base, army, m.seed, m.townLevel), res = BC.replay({ base: m.base, army, seed: m.seed, commands: cmds, townLevel: m.townLevel }); est = { stars: res.stars, pct: res.pct }; } catch (e) { est = null; }
+    }
+    const odds = !est ? '' : est.stars >= 3 ? 'easy' : est.stars === 2 ? 'good' : est.stars === 1 ? 'even' : est.pct >= 25 ? 'hard' : 'veryhard';
+    return { defs, pieces, level: m.base.level, mine: townLevel(), est, odds };
+  }
+  function scout(atOnce) {
+    const m = S.match; if (!m) return null;
+    const army = armyNow(), sig = m.id + '|' + JSON.stringify([army.units, army.levels, army.heroes]);
+    if (S.scout && S.scout.sig === sig && (S.scout.v || !atOnce)) return S.scout.v;
+    if (atOnce) { S.scout = { sig, v: scoutNow(m, army) }; return S.scout.v; }
+    S.scout = { sig, v: null };
+    setTimeout(() => { if (!S.scout || S.scout.sig !== sig || S.scout.v || S.match !== m) return; try { S.scout.v = scoutNow(m, army); } catch (e) { S.scout.v = { defs: {}, pieces: 0, level: m.base.level, mine: townLevel(), est: null, odds: '' }; } emit('scout'); }, 60);
+    return null;
+  }
+  // The first battle: three plain steps on the Attack tab until one has been fought.
+  function firstSteps() {
+    const b = P(); if (!b || b.wins || b.losses || b.pending.length || b.log.some(x => x.kind === 'attack')) return null;
+    const a = armyNow();
+    return { army: spaceOf(a.units) > 0, training: b.queue.length > 0, match: !!S.match };
   }
   // o.next: another rival, for a small fee. Never fails for want of a server: a generated town stands in.
   async function find(o) {
@@ -524,11 +625,7 @@ const Battle = (() => {
       if (o.next && S.match && S.match.server) S.skipped.push(S.match.matchId);
       const skip = S.skipped.slice(-20);
       const r = await Net.match(Meta.profile.playerId, skip);
-      if (r.ok) {
-        const b = P(), pv = previews(b.trophies, r.opponent.trophies);
-        m = { id: r.matchId, matchId: r.matchId, server: true, seed: r.seed, base: r.base, opponent: r.opponent, expiresAt: r.expiresAt, townLevel: townLevel(),
-          win: r.win != null ? r.win : pv.win, lose: r.lose != null ? r.lose : pv.lose, loot: (r.loot || pv.loot).map((l, i) => (l.trophies != null ? l : Object.assign({ trophies: pv.loot[i].trophies }, l))) };
-      }
+      if (r.ok) m = fromServer(r);
     }
     if (!m) m = localMatch();
     S.match = m; emit('match');
@@ -588,7 +685,7 @@ const Battle = (() => {
     return { ok: true };
   }
   // what the fight screen's result card shows: at once for a local battle, when the server has answered for one of its own
-  function shown(d) { return d.cancelled ? { note: '' } : { trophies: d.delta, trophiesNow: d.trophies, loot: d.loot, league: d.league && d.league.name, promoted: !!d.promoted }; }
+  function shown(d) { return d.cancelled ? { note: '' } : { trophies: d.delta, trophiesNow: d.trophies, loot: d.loot, league: d.league && d.league.name, promoted: !!d.promoted, streak: d.streak || 0, streakMedals: d.streakMedals || 0 }; }
   function outcome(m) {
     if (!m.server) return S.lastOut ? shown(S.lastOut) : undefined;
     return new Promise((resolve, reject) => { S.waiters[m.matchId] = { resolve, reject }; if (!P().pending.some(q => q.id === m.matchId)) { delete S.waiters[m.matchId]; resolve(S.lastOut ? shown(S.lastOut) : {}); } });
@@ -619,6 +716,7 @@ const Battle = (() => {
       else { b.army[k] = Math.max(0, (b.army[k] || 0) - used[k]); if (!b.army[k]) delete b.army[k]; }
     }
     b.shieldUntil = 0;                                                                              // attacking drops the shield
+    revengeTaken(m);
     S.match = null;
     if (m.server) {
       b.pending.push({ id: m.matchId, army, commands, at: t, used, opp: m.opponent, stars: res.stars, pct: res.pct, replay: { base: m.base, seed: m.seed } });
@@ -634,13 +732,16 @@ const Battle = (() => {
   function settleLocal(m, army, commands, res, t) {
     const b = P(), before = league(), d = BC.trophyChange(b.trophies, m.opponent.trophies, res.stars).attacker;
     const loot = lootFor(res.stars, before);
+    const streak = res.stars >= 1 ? (b.streak || 0) + 1 : 0, bonus = res.stars >= 1 ? streakMedals(streak) : 0;   // attacks won in a row, this one counted
+    if (bonus) loot.medals = (loot.medals || 0) + bonus;
+    b.streak = streak; b.bestStreak = Math.max(b.bestStreak || 0, streak);
     b.trophies = Math.max(0, b.trophies + d); b.best = Math.max(b.best, b.trophies);
     if (res.stars >= 1) b.wins++; else b.losses++;
     if (loot.money) Meta.addCredits(loot.money, 'battle');
     if (loot.medals) addMedals(loot.medals);
     const extra = dailyStars(res.stars, t), reached = leagueRewards(b.trophies), after = league();
     addLog({ kind: 'attack', name: m.opponent.name, trophies: m.opponent.trophies, stars: res.stars, pct: res.pct, delta: d, loot, replay: { base: m.base, army, seed: m.seed, commands } });
-    return S.lastResult = { stars: res.stars, pct: res.pct, delta: d, trophies: b.trophies, loot, name: m.opponent.name, league: after, promoted: after.index > before.index || (after.index === before.index && after.tier < before.tier), reached, starBonus: extra.starBonus || 0, chest: extra.chest || 0 };
+    return S.lastResult = { stars: res.stars, pct: res.pct, delta: d, trophies: b.trophies, loot, name: m.opponent.name, league: after, promoted: after.index > before.index || (after.index === before.index && after.tier < before.tier), reached, starBonus: extra.starBonus || 0, chest: extra.chest || 0, streak, streakMedals: bonus };
   }
   // Results the server has not taken yet. Kept in the save; sent again while there is a chance; and when the server
   // will never take one (the match ran out, or it refuses it), the units that fought come back and the player is told.
@@ -658,11 +759,13 @@ const Battle = (() => {
           b.trophies = r.trophies != null ? r.trophies : Math.max(0, b.trophies + delta); b.best = Math.max(b.best, b.trophies);
           b.shieldUntil = r.shieldUntil;
           if (stars >= 1) b.wins++; else b.losses++;
+          const sk = r.streak || { n: stars >= 1 ? (b.streak || 0) + 1 : 0, best: 0, medals: 0 };   // the server's count; an older Worker has none and the save keeps its own
+          b.streak = sk.n; b.bestStreak = Math.max(b.bestStreak || 0, sk.best, sk.n);
           const extra = dailyStars(stars, t, true), after = league();
           addLog({ id: r.id ? String(r.id) : undefined, server: r.id || undefined, kind: 'attack', name: q.opp.name, trophies: q.opp.trophies, stars, pct: r.pct, delta, loot, replay: { base: q.replay.base, army: q.army, seed: q.replay.seed, commands: q.commands } });
           Meta._dirty(); Meta.save();
           if (typeof Gifts !== 'undefined' && Gifts && typeof Gifts.checkNow === 'function') Gifts.checkNow({ again: true });   // the loot is a gift waiting at /presence
-          const d = S.lastResult = { stars, pct: r.pct, delta, trophies: b.trophies, loot, name: q.opp.name, league: after, promoted: r.promoted || after.index > before.index, reached: [], starBonus: extra.starBonus || 0, chest: extra.chest || 0, viaGift: true };
+          const d = S.lastResult = { stars, pct: r.pct, delta, trophies: b.trophies, loot, name: q.opp.name, league: after, promoted: r.promoted || after.index > before.index, reached: [], starBonus: extra.starBonus || 0, chest: extra.chest || 0, viaGift: true, streak: sk.n, streakMedals: sk.medals };
           settle(q.id, d); emit('result', d);
           continue;
         }
@@ -744,6 +847,7 @@ const Battle = (() => {
     b.trophies = Math.max(0, b.trophies + d); b.best = Math.max(b.best, b.trophies);
     if (res.stars >= 1) { b.defLosses++; b.shieldUntil = t + R.shieldHours[res.stars] * 3600e3; } else b.defWins++;
     const e = addLog({ kind: 'defence', name: leaders.length ? leaders[(seed >>> 9) % leaders.length] : word('rival', 'Rival'), trophies: theirs, stars: res.stars, pct: res.pct, delta: d, replay: { base, army: A.army, seed, commands } });
+    if (!S.newDef.includes(e.id)) S.newDef.push(e.id);
     Meta._dirty(); emit('raided', { entry: e });
     return e;
   }
@@ -781,6 +885,9 @@ const Battle = (() => {
     // a rival and the fight
     get match() { return S.match; }, get fighting() { return S.fighting; }, get lastResult() { return S.lastResult; }, get pending() { return P() ? P().pending.length : 0; },
     nextFee, find, canAttack, attack, watch, finish, autoCommands, sendPending,
+    // the scout's report, the first battle's steps, wins in a row, raids not yet looked at, revenge (BATTLES.md section 15)
+    scout, firstSteps, streak: () => { const b = P(), n = b ? b.streak || 0 : 0; return { n, best: b ? Math.max(b.bestStreak || 0, n) : 0, medals: streakMedals(n + 1), next: streakNext(n) }; },
+    unseen, isNew, seenLog, get away() { return S.away; }, canRevenge, revenge, REVENGE_MS,
     signedIn, refresh, net: Net,
     // a town name another player typed: whether it can be reported, the name as shown, and the report itself
     canReport: what => !!reportable(what), reportName: what => { const x = reportable(what); return x ? x.entry.name : null; }, report,

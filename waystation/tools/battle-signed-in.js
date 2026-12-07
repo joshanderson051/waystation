@@ -240,6 +240,76 @@ try {
   if (dlog) { const r = await api('/battle/replay?id=' + encodeURIComponent(dlog.id), { token: D.token }); check('the defender can fetch the replay of the raid on its station', r.status === 200 && Array.isArray(r.commands) && r.role === 'defence', { status: r.status, role: r.role }); }
   const other = await account('oth'); const peek = dlog ? await api('/battle/replay?id=' + encodeURIComponent(dlog.id), { token: other.token }) : { status: 404 };
   check('an account that was not in the battle cannot fetch its replay', peek.status === 404, peek.status);
+  // ---- BATTLES.md section 15, signed in: the run of wins, a raid learnt of on the next look, revenge both ways
+  const sk = await api('/battle/me', { token: A.token });
+  if (res.server.stars >= 1) check('streak: the server counts the win, says so in the result, and the game shows the same run', !!sk.streak && sk.streak.n === 1 && !!res.server.streak && res.server.streak.n === 1 && (await ev(() => Battle.streak().n)) === 1, { me: sk.streak, result: res.server.streak });
+  // an attack played from Node with the same core: everything in at once on the open ground nearest the centre
+  const nodeFight = mt => {
+    const L = mt.townLevel, cap = Core.rules.unitLevelCap[L - 1], space = Core.rules.armySpace[L - 1];
+    const army = { units: { line: space - Math.floor(space / 3), ranged: Math.floor(space / 3) }, levels: { line: cap, ranged: cap }, heroes: [] };
+    const bt = Core.create({ base: mt.base, army, seed: mt.seed, townLevel: L }), hub = mt.base.buildings.find(x => x.id === 'hub'), at = Core.cellToPos(hub.r, hub.c), pts = [];
+    for (let y = 500; y < bt.H * 1000; y += 500) for (let x = 500; x < bt.W * 1000; x += 500) if (Core.canDrop(bt, x, y)) pts.push({ x, y, d: (x - at.x) ** 2 + (y - at.y) ** 2 });
+    pts.sort((p, q) => p.d - q.d);
+    const commands = []; let k = 0;
+    for (const role of Object.keys(army.units)) for (let i = 0; i < army.units[role]; i++) { const p = pts[k++ % Math.min(pts.length, 12)], c = { t: 0, kind: 'drop', role, x: p.x, y: p.y }; if (Core.command(bt, c)) commands.push(c); }
+    return { army, commands, node: Core.replay({ base: mt.base, army, seed: mt.seed, commands, townLevel: L }) };
+  };
+  const raidBy = async (who, playerId, mt) => { const fgt = nodeFight(mt), st = await api('/battle/start', { token: who.token, body: { playerId, matchId: mt.matchId } }), r = await api('/battle/result', { token: who.token, body: { matchId: mt.matchId, army: fgt.army, commands: fgt.commands, core: Core.VERSION } }); return { st, r, node: fgt.node }; };
+  const looked = async () => { await ev(() => { window.__events.length = 0; return Battle.refresh(); }); await settle(page, 600); return ev(() => ({ away: Battle.away && { n: Battle.away.n, lost: Battle.away.lost, held: Battle.away.held, revenge: Battle.away.revenge }, unseen: Battle.unseen(), told: window.__events.filter(d => d.kind === 'away').length, badge: BattlePanel.badge().n, tabBadge: (document.querySelector('#panel .ptab[data-tab="log"] .ptab-badge') || {}).textContent || '', defs: Meta.profile.battle.defWins + Meta.profile.battle.defLosses })); };
+  if (dlog && res.server.stars >= 1) {
+    check('revenge: the defender\'s log marks the raid as one to answer', dlog.revenge === true, dlog);
+    // a third account raids the game's station while the game is not looking (the first defender is under a shield, so the
+    // server can only offer the game's)
+    const R3 = await account('rdr'), r3Player = 'p_rdr_' + run + '0000', R3_NAME = 'Raider Reach';
+    await presence(R3, r3Player, 3, R3_NAME);
+    const up3 = await api('/battle/base', { method: 'PUT', token: R3.token, body: { playerId: r3Player, name: R3_NAME, base: Core.generateBase({ world, trophies: 0, seed: 777 }) } });
+    const m3 = await api('/battle/match', { token: R3.token, body: { playerId: r3Player, skip: [] } });
+    check('a third account is offered the game\'s own station', up3.status === 200 && m3.status === 200 && m3.opponent.name === base.name && m3.base.def.length === base.def, { status: m3.status, opp: m3.opponent });
+    const f3 = await raidBy(R3, r3Player, m3), lost3 = f3.r.stars >= 1;
+    check('its raid is counted, and the server\'s result is Node\'s', f3.st.status === 200 && f3.r.status === 200 && f3.r.stars === f3.node.stars && f3.r.pct === f3.node.pct, { start: f3.st.status, result: f3.r.status, error: f3.r.error || f3.st.error });
+    await tab('attack'); await settle(page, 300);
+    const away = await looked();
+    check('away: the game learns of the raid on its next look, counts it and marks the Log tab', !!away.away && away.away.n === 1 && away.away.lost === (lost3 ? 1 : 0) && away.away.revenge === (lost3 ? 1 : 0) && away.unseen === 1 && away.told === 1 && away.badge >= 1 && away.tabBadge === '1' && away.defs === 1, away);
+    await ev(() => Battle.refresh()); await settle(page, 400);
+    check('away: it is told once, not at every look', (await ev(() => window.__events.filter(d => d.kind === 'away').length)) === 1);
+    await tab('log'); await settle(page, 400);
+    const line = await ev(() => { const e = Battle.log().find(x => x.kind === 'defence'); const b = e && document.querySelector(`#panel [data-revenge="${e.id}"]`), row = [...document.querySelectorAll('#panel .bt-log')].find(r => r.querySelector('.bt-new')); return e && { id: e.id, name: e.name, stars: e.stars, revenge: e.revenge, can: Battle.canRevenge(e), btn: !!b, isNew: !!row }; });
+    check('away: the raid stands in the Log, marked New' + (lost3 ? ', with Revenge' : ', and a raid that was held off has no Revenge'), !!line && line.isNew && line.name === R3_NAME && line.btn === lost3 && line.can === lost3, line);
+    await snap('log-raid');
+    if (lost3 && line && line.btn) {
+      // under the shield that raid left, nobody else may attack: the first defender's revenge has to wait
+      const wait = await api('/battle/match', { token: D.token, body: { playerId: defPlayer, revenge: dlog.id } });
+      check('revenge: a station under a shield cannot be attacked, in revenge either (409 revenge-shielded, with the hour it ends)', wait.status === 409 && wait.error === 'revenge-shielded' && wait.until > Date.now(), { status: wait.status, error: wait.error });
+      await click(`#panel [data-revenge="${line.id}"]`);
+      await waitFor(page, () => !!Battle.match && !!Battle.match.revenge && !BattlePanel.state.busy, { timeout: 15000 }).catch(() => {});
+      await settle(page, 700);
+      const mr = await ev(() => { const m = Battle.match, x = window.__net.filter(x => x.k === 'battleMatch').pop(); return m && { tab: BattlePanel.state.tab, server: m.server, revenge: !!m.revenge, name: m.opponent.name, mark: !!document.querySelector('#panel .bt-rev-mark'), sent: x && x.a.revenge, answered: x && x.r.revenge, buildings: m.base.buildings.length, id: m.matchId }; });
+      check('revenge in the game: the button asks the server and the raider\'s station is on the Attack tab, marked', !!mr && mr.tab === 'attack' && mr.server && mr.revenge && mr.name === R3_NAME && mr.mark && mr.sent === line.id && mr.answered === true && mr.buildings === up3.base.buildings.length, mr);
+      await snap('revenge');
+      check('revenge in the game: looking is not taking', await ev(id => Battle.canRevenge(Battle.log().find(x => x.id === id)), line.id));
+      // the game begins that fight and leaves it at once: the revenge is spent, the game's shield is down
+      await ev(fullArmy);                                          // the first fight used the army up: an empty camp cannot begin one
+      const spent = await ev(async id => { const m = Battle.match, army = Battle.army(); const s = await Battle.net.start(m.matchId); const r = await Battle.net.result(m.matchId, army, [{ t: 0, kind: 'end' }]); Battle._S.match = null; await Battle.refresh(); const e = Battle.log().find(x => x.id === id); return { start: s.ok, result: r.ok, stars: r.stars, can: Battle.canRevenge(e), shield: Battle.shieldUntil, streak: Battle.streak().n }; }, line.id);
+      check('revenge in the game: once the fight has begun it is spent, the shield is down, and a lost fight ends the run of wins', spent.start && spent.result && spent.stars === 0 && !spent.can && spent.shield === 0 && spent.streak === 0, spent);
+      const turn = await api('/battle/me', { token: R3.token });
+      check('a revenge is the last word: the raider\'s log shows the answer with nothing to avenge', (turn.log || []).some(e => e.role === 'defence' && !e.revenge), turn.log);
+    } else notes.push('(the third account\'s raid was held off: no Revenge button to press in the game)');
+    // the first defender answers the first raid: the server offers the raider's own station, whatever the trophies between them
+    const mine0 = await api('/battle/me', { token: A.token });
+    const rv = await api('/battle/match', { token: D.token, body: { playerId: defPlayer, revenge: dlog.id } });
+    check('revenge: the server offers the defender the raider\'s own station, pieces and all', rv.status === 200 && rv.revenge === true && !!rv.base && rv.base.def.length === base.def && rv.opponent.trophies === mine0.trophies && rv.opponent.name === base.name, { status: rv.status, error: rv.error, revenge: rv.revenge, opp: rv.opponent, def: rv.base && rv.base.def.length });
+    if (rv.status === 200) {
+      const f2 = await raidBy(D, defPlayer, rv);
+      check('revenge: the fight is started and counted, and the server\'s result is Node\'s', f2.st.status === 200 && f2.r.status === 200 && f2.r.stars === f2.node.stars && f2.r.pct === f2.node.pct, { start: f2.st.status, result: f2.r.status, error: f2.r.error || f2.st.error });
+      const twice = await api('/battle/match', { token: D.token, body: { playerId: defPlayer, revenge: dlog.id } });
+      check('revenge: it is taken once (409 revenge-taken the second time, and the mark is gone)', twice.status === 409 && twice.error === 'revenge-taken' && !((await api('/battle/me', { token: D.token })).log || []).some(e => e.id === dlog.id && e.revenge), { status: twice.status, error: twice.error });
+      await tab('attack'); await settle(page, 300);
+      const again = await looked();
+      await tab('log'); await settle(page, 400);
+      const noBtn = await ev(() => { const e = Battle.log().filter(x => x.kind === 'defence')[0]; return e && { name: e.name, can: Battle.canRevenge(e), btn: !!document.querySelector(`#panel [data-revenge="${e.id}"]`) }; });
+      check('a revenge is the last word: the game learns of that raid too, and it has no Revenge', !!again.away && again.away.n === 1 && again.away.revenge === 0 && again.told === 1 && !!noBtn && noBtn.name === DEF_NAME && !noBtn.can && !noBtn.btn, { again, noBtn });
+    }
+  }
   // The save's own copy of the attack follows the server (Battle.refresh): the rival's name while that account stands,
   // and one of Port Solace's own station names once the rival has deleted the account (the server clears the name).
   await ev(() => Battle.refresh());
@@ -249,7 +319,7 @@ try {
   check('the defender deletes the account', gone.status === 200, { status: gone.status, error: gone.error });
   await ev(() => Battle.refresh());
   const cleared = await ev(n => { Meta.save(); return { saved: Meta.profile.battle.log.filter(e => e.server != null).map(e => e.name), shown: Battle.log().filter(e => e.kind === 'attack').map(e => e.name), onDisk: localStorage.getItem('portsolace.profile.v2').includes(n), own: BATTLE.rivals.towns.slice() }; }, DEF_NAME);
-  check('after that the deleted station\'s name is gone from the attacker\'s save: its copy carries one of Port Solace\'s own names', cleared.saved.length === 1 && cleared.own.includes(cleared.saved[0]) && cleared.shown[0] === cleared.saved[0] && !cleared.onDisk, { saved: cleared.saved, shown: cleared.shown, onDisk: cleared.onDisk });
+  check('after that the deleted station\'s name is gone from the attacker\'s save: its copy carries one of Port Solace\'s own names', cleared.saved.length === 1 && cleared.own.includes(cleared.saved[0]) && cleared.shown.includes(cleared.saved[0]) && !cleared.onDisk, { saved: cleared.saved, shown: cleared.shown, onDisk: cleared.onDisk });
   const errs = ses.errs.filter(x => !/favicon/.test(x));
   check('no page errors in the signed-in run', errs.length === 0, errs.slice(0, 6));
 } catch (e) { problems.push('threw: ' + (e && e.stack || e)); console.log('  THREW ' + (e && e.stack || e)); try { await snap('failed'); console.log(JSON.stringify(await ev(() => (window.__net || []).map(x => ({ k: x.k, ok: x.r && x.r.ok, status: x.r && x.r.status, error: x.r && x.r.error }))))); console.log(ses.errs.slice(0, 8).join('\n')); } catch (x) { /* no page */ } }
