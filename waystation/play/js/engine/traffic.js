@@ -56,27 +56,52 @@ const EngineTraffic = (() => {
     return Object.keys(d).map(h => ({ h, ...d[h], a: Math.atan2(d[h].y, d[h].x), len: h === 'e' || h === 'w' ? 0.5 : h === 'n' || h === 's' ? 0.32 : 0.45 }));
   })();
   const TURN_RATE = 4.5;                 // rad/s
+  // Ships photographed from their own Meshy models through 32 headings (Build the Ages' tools/town-3d/ships.mjs, carried
+  // over by tools/town3d-art.js as TOWN3D.ships): one sheet a ship, 8 across, heading k at yaw k/32 of a turn, yaw 0
+  // coming down the screen at the viewer and a quarter turn going right, under the map's own lens. A ship that has one
+  // turns through 32 views instead of the 8 painted ones; the rest of the turning (heading, cross-fade) is the same.
+  const SHIP3 = typeof TOWN3D !== 'undefined' && TOWN3D.ships && TOWN3D.ships.grid && TOWN3D.ships.of ? TOWN3D.ships : null;
+  const LITE3 = SHIP3 && SHIP3.grid.small && typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 760 ? SHIP3.grid.small : 1;
+  const RING3 = (() => {
+    if (!SHIP3) return null;
+    const G = SHIP3.grid, R = ISO.RATIO, out = [];
+    // a ship drawn along a grid axis spans 0.916 of its width nose to stern, as in the painted renders (NOSE..STERN)
+    const B = { x: ISO.B.x, y: ISO.B.y }, tB = Math.atan2(B.x, B.y / R), diag = Math.hypot(Math.sin(tB), Math.cos(tB) * R);
+    for (let k = 0; k < G.dirs; k++) {
+      const yaw = k * TAU / G.dirs, sx = Math.sin(yaw), sy = Math.cos(yaw) * R, l = Math.hypot(sx, sy);
+      out.push({ h: k, x: sx / l, y: sy / l, a: Math.atan2(sy, sx), len: 0.458 * l / diag, col: k % G.cols, row: Math.floor(k / G.cols) });
+    }
+    return { dirs: out, ring: out.slice().sort((p, q) => p.a - q.a), unit: 0.916 / diag };
+  })();
   function turnOf(artId) {
+    if (SHIP3 && artId && SHIP3.of[artId]) {
+      const sheet = ((typeof ARTPACK !== 'undefined' && ARTPACK.base) || 'assets/art/') + 'town/ships/' + SHIP3.of[artId] + (LITE3 !== 1 ? '-s' : '') + '.webp';
+      // the frame nearest the painted render's heading (nose down-left, along B) stands in until the ship turns
+      const G = SHIP3.grid, cw = Math.round(G.cell[0] * LITE3), ch = Math.round(G.cell[1] * LITE3);
+      return { three: true, sheet, cw, ch, dirs: RING3.dirs, ring: RING3.ring, scale: RING3.unit * G.span, frame: nearestTurn(Math.atan2(ISO.B.y, ISO.B.x), RING3.dirs) };
+    }
     if (!artId || typeof ARTPACK === 'undefined' || !ARTPACK.shipturn || !ARTPACK.shipturn[artId]) return null;
     const urls = {};
     for (const d of TURN_DIRS) { const u = ST.assets.url('shipturn', `${artId}.${d.h}`, 512); if (!u) return null; urls[d.h] = u; }
-    return { urls, scale: ARTPACK.shipturn[artId].scale || 1, frame: TURN_DIRS.find(d => d.h === 'sw') };
+    return { urls, scale: ARTPACK.shipturn[artId].scale || 1, frame: TURN_DIRS.find(d => d.h === 'sw'), dirs: TURN_DIRS, ring: TURN_RING };
   }
+  // the picture of one heading of a turn (null while it is still coming)
+  function turnTex(turn, f) { return turn.three ? ST.assets.frame(turn.sheet, f.col * turn.cw, f.row * turn.ch, turn.cw, turn.ch) : ST.assets.texture(turn.urls[f.h]); }
   // The two frames either side of a heading, and how far it lies from the first toward the second (0..1): a turning ship
   // shows both, the farther one laid over the nearer at up to half strength (half at the midpoint, where the two swap),
   // so it comes round smoothly instead of stepping 45 degrees at a time.
   const TURN_RING = TURN_DIRS.slice().sort((p, q) => p.a - q.a);
-  function bracketTurn(a) {
-    const n = TURN_RING.length, w = ((a + Math.PI) % TAU + TAU) % TAU - Math.PI;
+  function bracketTurn(a, ring = TURN_RING) {
+    const n = ring.length, w = ((a + Math.PI) % TAU + TAU) % TAU - Math.PI;
     for (let i = 0; i < n; i++) {
-      const p = TURN_RING[i], q = TURN_RING[(i + 1) % n], span = ((q.a - p.a) % TAU + TAU) % TAU || TAU, d = ((w - p.a) % TAU + TAU) % TAU;
+      const p = ring[i], q = ring[(i + 1) % n], span = ((q.a - p.a) % TAU + TAU) % TAU || TAU, d = ((w - p.a) % TAU + TAU) % TAU;
       if (d <= span) return { p, q, k: d / span };
     }
-    return { p: TURN_RING[0], q: TURN_RING[1], k: 0 };
+    return { p: ring[0], q: ring[1], k: 0 };
   }
-  function nearestTurn(a) {
-    let best = TURN_DIRS[0], bd = 9;
-    for (const d of TURN_DIRS) { const dd = Math.abs(((a - d.a + Math.PI) % TAU + TAU) % TAU - Math.PI); if (dd < bd) { bd = dd; best = d; } }
+  function nearestTurn(a, dirs = TURN_DIRS) {
+    let best = dirs[0], bd = 9;
+    for (const d of dirs) { const dd = Math.abs(((a - d.a + Math.PI) % TAU + TAU) % TAU - Math.PI); if (dd < bd) { bd = dd; best = d; } }
     return best;
   }
   // people (A6.2)
@@ -199,7 +224,8 @@ const EngineTraffic = (() => {
     S.vectors.addChild(rec.vector);
     applyBand(rec);
     // with eight headings the first frame to arrive (the one as drawn, sw) stands in for the render; all eight load
-    if (rec.turn) { rec.artUrl = rec.turn.urls.sw; for (const d of TURN_DIRS) ST.assets.load(rec.turn.urls[d.h]); }
+    if (rec.turn && rec.turn.three) { rec.artUrl = rec.turn.sheet; ST.assets.load(rec.turn.sheet); }
+    else if (rec.turn) { rec.artUrl = rec.turn.urls.sw; for (const d of TURN_DIRS) ST.assets.load(rec.turn.urls[d.h]); }
     else if (rec.artUrl) ST.assets.load(rec.artUrl);                        // lazy per class / company: first spawn starts the fetch
     return rec;
   }
@@ -213,7 +239,7 @@ const EngineTraffic = (() => {
   }
   function adoptArt(rec) {
     if (rec.artState !== 'none' || !rec.artUrl) return;
-    const tex = ST.assets.texture(rec.artUrl);
+    const tex = rec.turn && rec.turn.three ? turnTex(rec.turn, rec.turn.frame) : ST.assets.texture(rec.artUrl);
     if (!tex) return;
     rec.art.texture = tex; rec.artShadow.texture = tex;
     rec.art.visible = true; rec.artState = 'fading'; rec.fadeT0 = U.nowMs();
@@ -270,12 +296,12 @@ const EngineTraffic = (() => {
         rec.lastG = { x: gx, y: gy };
         if (rec.hAng == null || reduced) rec.hAng = want;
         else { const d = ((want - rec.hAng + Math.PI) % TAU + TAU) % TAU - Math.PI; rec.hAng += Math.sign(d) * Math.min(Math.abs(d), TURN_RATE * dt); }
-        const f = nearestTurn(rec.hAng);
-        if (f !== rec.turn.frame) { const tx = ST.assets.texture(rec.turn.urls[f.h]); if (tx) { rec.turn.frame = f; if (useArt) { rec.art.texture = tx; rec.artShadow.texture = tx; } } }
+        const f = nearestTurn(rec.hAng, rec.turn.dirs);
+        if (f !== rec.turn.frame) { const tx = turnTex(rec.turn, f); if (tx) { rec.turn.frame = f; if (useArt) { rec.art.texture = tx; rec.artShadow.texture = tx; } } }
         rec.blend2 = 0;
         if (rec.art2 && useArt && ST.tier > 0 && !reduced) {
-          const b = bracketTurn(rec.hAng), near = rec.turn.frame, other = near === b.p ? b.q : b.p, k = near === b.p ? b.k : 1 - b.k;
-          const tx2 = (near === b.p || near === b.q) && k > 0.04 ? ST.assets.texture(rec.turn.urls[other.h]) : null;
+          const b = bracketTurn(rec.hAng, rec.turn.ring), near = rec.turn.frame, other = near === b.p ? b.q : b.p, k = near === b.p ? b.k : 1 - b.k;
+          const tx2 = (near === b.p || near === b.q) && k > 0.04 ? turnTex(rec.turn, other) : null;
           if (tx2) { rec.art2.texture = tx2; rec.blend2 = Math.min(1, k * 2); }
         }
       }
@@ -537,9 +563,11 @@ const EngineTraffic = (() => {
     const room = Math.max(0, PEOPLE_CAP - S.figures);
     roles.slice(0, room).forEach((role, i) => {
       const info = ST.assets.sheet(role); if (!info) return;
-      if (!ST.assets.texture(info.url)) ST.assets.load(info.url);   // normally in long before the first ship; the figure stays hidden until its sheet is
+      // a part someone is cast in is played by a person photographed from their model (engine/folk.js, the people of Look inside)
+      const m3 = typeof EngineFolk !== 'undefined' && EngineFolk.models ? EngineFolk.figure(role, (hash(ship.id * 3 + i * 17) % 997) / 997) : null;
+      if (!m3 && !ST.assets.texture(info.url)) ST.assets.load(info.url);   // normally in long before the first ship; the figure stays hidden until its sheet is
       const side = (i % 2 ? 1 : -1) * (3 + (i >> 1) * 3);
-      const fig = { role, info, fx: acquireFigure(), state: 'in', t: 0, delay: 0.45 * i, speed: WALK_SPEED * (0.9 + 0.2 * ((hash(ship.id + i * 31) % 100) / 100)),
+      const fig = { role, info, m3, yaw3: 0, want3: null, gone3: i * 7, fx: acquireFigure(), state: 'in', t: 0, delay: 0.45 * i, speed: (m3 ? EngineFolk.pace : WALK_SPEED) * (0.9 + 0.2 * ((hash(ship.id + i * 31) % 100) / 100)),
         x: from.x, y: from.y, from: { x: from.x, y: from.y },
         to: { x: D.x + (-uy) * side + ux * (-6 + (i % 3) * 4), y: D.y + ux * side + uy * (-6 + (i % 3) * 4) }, facing: 'front', frame: 0 };
       visit.figures.push(fig); S.figures++;
@@ -596,13 +624,26 @@ const EngineTraffic = (() => {
             if (f.state === 'in' || f.state === 'out') {
               const tgt = f.state === 'in' ? f.to : f.from, dx = tgt.x - f.x, dy = tgt.y - f.y, d = Math.hypot(dx, dy), step = f.speed * dt;
               if (d <= step) { f.x = tgt.x; f.y = tgt.y; f.state = f.state === 'in' ? 'idle' : 'gone'; }
-              else { f.x += dx / d * step; f.y += dy / d * step; f.facing = facingFor(f, dx, dy); }
+              else {
+                f.x += dx / d * step; f.y += dy / d * step; f.facing = facingFor(f, dx, dy);
+                if (f.m3) {                                       // comes round to its heading, and steps in time with the ground it covers
+                  const want = EngineFolk.yawOf(dx, dy); if (f.want3 === null) f.yaw3 = want; f.want3 = want;
+                  const turn = ((want - f.yaw3) % TAU + TAU * 1.5) % TAU - Math.PI, lim = EngineFolk.turn * dt;
+                  f.yaw3 += U.clamp(turn, -lim, lim); f.gone3 += step * Math.hypot(dx, dy / ISO.RATIO) / d;
+                }
+              }
             }
           }
         }
         if (f.state === 'gone') { sp.visible = spot.visible = false; continue; }
         allGone = false;
         if (!show || f.delay > 0) { sp.visible = spot.visible = false; continue; }
+        if (f.m3) {                                               // a person photographed from their model (engine/folk.js)
+          if (!EngineFolk.pose(sp, f.m3, f.yaw3, f.state === 'idle' ? -1 : EngineFolk.frameOf(f.gone3, f.m3))) { sp.visible = spot.visible = false; continue; }
+          sp.visible = true; sp.position.set(f.x, f.y); sp.zIndex = Math.round(ISO.depthAt(f.x, f.y) * 100) + 2;
+          spot.visible = true; spot.position.set(f.x, f.y - 1); spot.scale.set(PERSON_H * CELL * 0.9 / 32, PERSON_H * CELL * 0.4 / 32); spot.zIndex = sp.zIndex - 1;
+          continue;
+        }
         const anim = f.state === 'idle' ? 'idle' : f.facing;
         const tex = figureTexture(f, f.role === 'loader' ? 'drive_a' : anim, f.t);
         if (!tex) { sp.visible = spot.visible = false; continue; }
