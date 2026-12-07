@@ -1174,11 +1174,11 @@ const Panels = {
     const offerCard = (o, best) => {
       const r = OfferValue.ratio(o.content, o.priceCents), n = (o.content.items || []).length, each = n > 1 ? `${Fmt.n(n)} looks, $${(o.priceCents / 100 / n).toFixed(2)} each` : '';
       const badge = o.badge && !(/best value/i.test(o.badge)) ? `<span class="offer-badge">${esc(o.badge)}</span>` : '';
-      return `<div class="offer${best ? ' best' : ''}${n > 1 ? ' wide' : ''}"><i class="spine"></i>${OfferArt.html(o.content, { fallback: icon('am', 20) })}` +
+      return `<div class="offer${best ? ' best' : ''}${n > 1 ? ' wide' : ''}${o.kind === 'timed' ? ' timed' : o.kind === 'weekly' ? ' weekly' : ''}"><i class="spine"></i>${OfferArt.html(o.content, { fallback: icon('am', 20) })}` +
         `<div class="offer-main">${badge}<span class="offer-name">${esc(o.title)}</span>` +
         `<span class="offer-what">${esc(Fmt.cap(shopContentLine(o.content)))}</span>${o.blurb ? `<span class="offer-blurb">${esc(o.blurb)}</span>` : ''}` +
         `<span class="offer-val">${valueChip(r, best)}${each ? `<span class="val-chip">${esc(each)}</span>` : ''}</span>` +
-        (o.endsAt ? `<span class="offer-ends">${icon('clock', 12)}<span>Ends in ${countdown(o.endsAt)}</span></span>` : '') + `</div>` +
+        (o.endsAt ? `<span class="offer-ends">${icon('clock', 12)}<span>${o.kind === 'timed' ? 'One time only, ends in' : 'Ends in'} ${countdown(o.endsAt)}</span></span>` : '')   /*OFFERS.md 6*/ + `</div>` +
         `<button type="button" class="btn am offer-buy" data-offer="${esc(o.id)}" aria-label="${esc(o.title)} for ${esc(o.priceLabel)}">${esc(o.priceLabel)}</button></div>`;
     };
     const treasury = () => {
@@ -1346,7 +1346,7 @@ const Panels = {
       h += sw('perfTag', !!st.perfTag, 'Show performance readout', 'fps and tier in the context bar');
       h += shelf('Notifications', null, { hue: 'var(--ice)' });
       h += notifyRows();
-      /*op*/ if (typeof OfferPop !== 'undefined' && OfferPop.available()) h += sw('offerPop', !OfferPop.isOff(), 'Store offers', 'A small notice about one Store offer at a level-up, at most once a day');
+      /*op*/ if (typeof OfferPop !== 'undefined' && OfferPop.available()) h += sw('offerPop', !OfferPop.isOff(), 'Store offers', 'A notice about one Store offer at a level-up or a new region, or a one-time offer, at most once a day');
       h += shelf('Save data', null, { hue: 'var(--amber)' });
       h += `<div class="actions"><button type="button" class="btn" data-act="export">${icon('export', 14)}<span>Export save</span></button><button type="button" class="btn" data-act="import">${icon('import', 14)}<span>Import save</span></button><button type="button" class="btn" data-act="restore">${icon('reroll', 14)}<span>Restore purchases</span></button></div>`;
       h += `<textarea id="save-io" class="input io" rows="3" placeholder="Export writes your profile here. Paste a profile and press Import to load it." aria-label="Save data" spellcheck="false"></textarea>`;

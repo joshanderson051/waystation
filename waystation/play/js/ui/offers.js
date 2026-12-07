@@ -10,7 +10,10 @@
 //   OfferValue what one dollar buys in an offer against the smallest regular bundle, worked out from the amounts and
 //              the price on the card and nothing else. A keepsake (a theme pack, a livery) has no such figure.
 //   OfferPop   one small notice, at a level-up or a new age, that names one offer and opens the Store on it. It never
-//              sells by itself, never blocks the game, and keeps the rules in OfferPop.RULES.
+//              sells by itself, never blocks the game, and keeps the rules in OfferPop.RULES. When the store has a
+//              one-time offer ready for this player (reaching a level or a region, OFFERS.md section 6), the notice is
+//              that offer instead: a card in front of the town with its real 24-hour countdown, which the store starts
+//              when the card first shows and enforces. Weekly specials new this week come before older offers.
 // ============================================================
 'use strict';
 
@@ -151,10 +154,12 @@ const OfferPop = (() => {
     quietAfter: 2,               // closed or left unanswered this many times in a row ...
     quietMs: 7 * 24 * 3600e3,    // ... and none for a week
     delayMs: 7000,               // it waits for the level-up's own celebration to pass
-    showMs: 20000,               // then leaves by itself
+    showMs: 20000,               // then leaves by itself (a one-time offer's card stays until it is answered)
+    sessionTries: 8,             // a one-time offer that became due while the game was closed: looked for this many times,
+    sessionEveryMs: 2 * 60e3,    // this far apart, from minPlayMs on, whenever nothing is open
   };
   const KEY = 'portsolace.offerpop', T0 = Date.now();
-  let el = null, timer = 0, current = null;
+  let el = null, timer = 0, current = null, ticker = 0, scrim = null, onKey = null;
   const read = () => { try { const v = JSON.parse(localStorage.getItem(KEY) || '{}'); return v && typeof v === 'object' ? v : {}; } catch (e) { return {}; } };
   const write = v => { try { localStorage.setItem(KEY, JSON.stringify(v)); } catch (e) { /* no storage: it is kept for this visit only */ } mem = v; };
   let mem = null;
@@ -183,15 +188,20 @@ const OfferPop = (() => {
     return busy();
   }
   const isPack = o => /^packs?_/.test(o.id) || (o.content.items || []).length > 0;
-  // the one offer to name: something this player has not been shown yet, else the one that gives the most for a dollar
+  // what "shown before" remembers: a weekly special once for each week it runs (its end names the week), the rest once
+  const seenId = o => (o.kind === 'weekly' && o.endsAt ? `${o.id}@${Math.round(o.endsAt / 864e5)}` : o.id);
+  // the one offer to name: this week's specials not shown yet, else anything not shown yet, else the one that gives the
+  // most for a dollar. A running one-time offer is not named again (its card was the notice).
   function pick(list) {
-    const s = state(), plain = list.filter(o => !isPack(o)); if (!plain.length) return null;
-    const fresh = plain.filter(o => !s.seen.includes(o.id));
-    const pool = fresh.length ? fresh : plain, at = OfferValue.best(pool);
+    const s = state(), plain = list.filter(o => !isPack(o) && o.kind !== 'timed'); if (!plain.length) return null;
+    const fresh = plain.filter(o => !s.seen.includes(seenId(o))), weekly = fresh.filter(o => o.kind === 'weekly');
+    const pool = weekly.length ? weekly : fresh.length ? fresh : plain, at = OfferValue.best(pool);
     return { offer: pool[at >= 0 ? at : 0], isNew: fresh.length > 0 };
   }
   function close(how) {
-    clearTimeout(timer);
+    clearTimeout(timer); clearInterval(ticker); ticker = 0;
+    if (scrim) { const sc = scrim; scrim = null; sc.classList.add('out'); setTimeout(() => sc.remove(), 260); }
+    if (onKey) { document.removeEventListener('keydown', onKey, true); onKey = null; }
     if (!el) return;
     const s = state();
     if (how === 'look') s.closed = 0;
@@ -200,19 +210,45 @@ const OfferPop = (() => {
     const gone = el; el = null; current = null;
     gone.classList.add('out'); setTimeout(() => gone.remove(), 260);
   }
+  // the countdown to an offer's real end ("23:59:41"), kept current while the notice is up
+  // "23:59:41" to the second while under two days, so the card shows its time running; "3 d 4 h" beyond
+  const clock = ms => { const t = Math.max(0, Math.floor(ms / 1000)); if (t >= 48 * 3600) return Fmt.ms(ms); const p = n => String(n).padStart(2, '0'); return `${Math.floor(t / 3600)}:${p(Math.floor(t / 60) % 60)}:${p(t % 60)}`; };
+  const ends = until => `<span class="num cd" data-until="${Math.round(until)}">${esc(clock(until - Date.now()))}</span>`;
+  function tick() {
+    if (!el) return;
+    for (const c of el.querySelectorAll('[data-until]')) { const left = +c.dataset.until - Date.now(); c.textContent = clock(left); if (left <= 0) { close('ended'); return; } }
+  }
+  const MID_DOT = () => (typeof MID !== 'undefined' ? MID : '·');
   function show(offer, isNew, trigger) {
     if (el) close('replace');
-    const s = state(); s.last = Date.now(); if (!s.seen.includes(offer.id)) s.seen = [...s.seen, offer.id].slice(-40); write(s);
+    const s = state(); s.last = Date.now(); const sid = seenId(offer); if (!s.seen.includes(sid)) s.seen = [...s.seen, sid].slice(-60); write(s);
     current = offer;
-    const r = OfferValue.ratio(offer.content, offer.priceCents), val = OfferValue.label(r);
+    const r = OfferValue.ratio(offer.content, offer.priceCents), val = OfferValue.label(r), moment = offer.kind === 'timed' && offer.endsAt;
+    const price = `<span class="pop-price"><span class="num">${esc(offer.priceLabel)}</span>${val ? `<span class="val-chip" title="${esc(Fmt.cap(OfferValue.sentence(r)))}">${esc(val)} value</span>` : ''}</span>`;
     el = document.createElement('aside');
-    el.className = 'offer-pop glass'; el.setAttribute('role', 'complementary'); el.setAttribute('aria-label', 'An offer in the Store');
-    el.innerHTML = `<i class="spine"></i>${OfferArt.html(offer.content, { cls: 'offer-pic pop-pic' })}` +
-      `<div class="pop-main"><span class="pop-kicker">${trigger === 'age' ? 'A new age' : `Level ${level()}`} ${typeof MID !== 'undefined' ? MID : '·'} ${isNew ? 'new in the Store' : 'in the Store'}</span>` +
-      `<span class="pop-name">${esc(offer.title)}</span><span class="pop-what">${esc(Fmt.cap(shopContentLine(offer.content)))}</span>` +
-      `<span class="pop-price"><span class="num">${esc(offer.priceLabel)}</span>${val ? `<span class="val-chip" title="${esc(Fmt.cap(OfferValue.sentence(r)))}">${esc(val)} value</span>` : ''}</span></div>` +
-      `<div class="pop-acts"><button type="button" class="btn am pop-go" data-pop="look">See it</button><button type="button" class="pop-x" data-pop="dismiss" aria-label="Close this offer">${icon('close', 16)}</button></div>` +
-      `<button type="button" class="pop-off" data-pop="off">Do not show offers</button>`;
+    el.setAttribute('role', moment ? 'dialog' : 'complementary'); el.setAttribute('aria-label', moment ? 'A one-time offer' : 'An offer in the Store');
+    if (moment) {
+      // A one-time offer: in front of the town, with the real end the store keeps. The game keeps running behind it.
+      el.className = 'offer-pop moment glass';
+      el.innerHTML = `<i class="spine"></i><span class="pop-kicker">One-time offer ${MID_DOT()} ${esc(why(trigger))}</span>` +
+        `${OfferArt.html(offer.content, { cls: 'offer-pic pop-pic' })}` +
+        `<div class="pop-main"><span class="pop-name">${esc(offer.title)}</span><span class="pop-what">${esc(Fmt.cap(shopContentLine(offer.content)))}</span>${price}</div>` +
+        `<p class="pop-clock">${icon('clock', 14)}<span>Only for the next ${esc(String(offer.hours || 24))} hours, and only once. Ends in ${ends(offer.endsAt)}</span></p>` +
+        `<div class="pop-acts"><button type="button" class="btn am pop-go" data-pop="look">See it in the Store</button><button type="button" class="btn ghost pop-later" data-pop="dismiss">Not now</button></div>` +
+        `<button type="button" class="pop-x" data-pop="dismiss" aria-label="Close this offer">${icon('close', 16)}</button>` +
+        `<button type="button" class="pop-off" data-pop="off">Do not show offers</button>`;
+      scrim = document.createElement('div'); scrim.className = 'offer-scrim'; scrim.addEventListener('click', () => close('dismiss'));
+      onKey = e => { if (e.key === 'Escape') { e.stopPropagation(); close('dismiss'); } };
+      document.addEventListener('keydown', onKey, true);
+    } else {
+      el.className = 'offer-pop glass';
+      el.innerHTML = `<i class="spine"></i>${OfferArt.html(offer.content, { cls: 'offer-pic pop-pic' })}` +
+        `<div class="pop-main"><span class="pop-kicker">${offer.kind === 'weekly' ? 'This week' : trigger === 'age' ? 'A new age' : `Level ${level()}`} ${MID_DOT()} ${isNew ? 'new in the Store' : 'in the Store'}</span>` +
+        `<span class="pop-name">${esc(offer.title)}</span><span class="pop-what">${esc(Fmt.cap(shopContentLine(offer.content)))}</span>` +
+        price + (offer.endsAt ? `<span class="pop-ends">${icon('clock', 12)}<span>Ends in ${ends(offer.endsAt)}</span></span>` : '') + `</div>` +
+        `<div class="pop-acts"><button type="button" class="btn am pop-go" data-pop="look">See it</button><button type="button" class="pop-x" data-pop="dismiss" aria-label="Close this offer">${icon('close', 16)}</button></div>` +
+        `<button type="button" class="pop-off" data-pop="off">Do not show offers</button>`;
+    }
     el.addEventListener('click', e => {
       const b = e.target.closest('[data-pop]'); if (!b) return;
       const what = b.dataset.pop, id = offer.id;
@@ -220,9 +256,20 @@ const OfferPop = (() => {
       close(what);
       if (what === 'look') { try { UI.openPanel('store'); api.point(id); } catch (err) { /* no HUD */ } }
     });
-    (document.getElementById('hud') || document.body).appendChild(el);
-    timer = setTimeout(() => close('timeout'), RULES.showMs);
+    const host = document.getElementById('hud') || document.body;
+    if (scrim) host.appendChild(scrim);
+    host.appendChild(el);
+    if (offer.endsAt) ticker = setInterval(tick, 1000);
+    if (!moment) timer = setTimeout(() => close('timeout'), RULES.showMs);
+    else { try { el.querySelector('.pop-go').focus({ preventScroll: true }); } catch (e) { /* no focus */ } }
     return el;
+  }
+  // what the one-time offer is for, in a few words
+  function why(trigger) {
+    if (trigger === 'levelup') return `you reached level ${level()}`;
+    if (trigger === 'region') return 'you reached a new sector';
+    if (trigger === 'rank') { let r = 0; try { r = Meta.rank.level; } catch (e) { /* no profile */ } return r ? `you reached rank ${r}` : 'you reached a new rank'; }
+    return 'for how far you have come';
   }
   // The Store is open on a notice's offer: bring its card into view and light it for a moment.
   function point(id, tries = 0) {
@@ -232,24 +279,48 @@ const OfferPop = (() => {
     try { box.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) { box.scrollIntoView(); }
     box.classList.add('lit'); setTimeout(() => box.classList.remove('lit'), 2600);
   }
-  // A natural moment has come (a level-up, a new age). Answers {shown, why, offer}.
+  // A natural moment has come (a level-up, a new age, a new rank, a new region, or a while into a visit). Answers {shown, why, offer}.
+  // A one-time offer the store has ready comes first: the store starts its 24 hours as its card shows. A new rank, a new
+  // region and the visit itself raise only a one-time offer; a level-up and a new age may name another offer when none is ready.
   async function consider(trigger) {
     let why = refuse(trigger); if (why) return { shown: false, why };
-    let r; try { r = await Store.offers(); } catch (e) { r = null; }
+    let r; try { r = await Store.offers({ force: true }); } catch (e) { r = null; }
     if (!r || !r.ok) return { shown: false, why: 'store-silent' };
     why = refuse(trigger); if (why) return { shown: false, why };   // something opened while the store answered
+    const ready = (r.ready || []).filter(o => o.kind === 'timed');
+    if (ready.length && typeof Store.startOffer === 'function') {
+      let st; try { st = await Store.startOffer(ready[0].id); } catch (e) { st = null; }
+      if (st && st.ok && st.offer) {
+        why = refuse(trigger); if (why) return { shown: false, why, started: st.offer.id };   // something opened meanwhile: it runs, and the Store lists it
+        show(st.offer, true, trigger);
+        return { shown: true, offer: st.offer.id, isNew: true, timed: true, endsAt: st.offer.endsAt };
+      }
+    }
+    if (trigger === 'region' || trigger === 'rank' || trigger === 'session') return { shown: false, why: 'nothing-to-show' };
     const p = pick(r.offers || []); if (!p || !p.offer) return { shown: false, why: 'nothing-to-show' };
     show(p.offer, p.isNew, trigger);
     return { shown: true, offer: p.offer.id, isNew: p.isNew };
   }
   const later = trigger => setTimeout(() => { consider(trigger); }, RULES.delayMs);
+  // a one-time offer that became due while the game was closed: looked for a few times in a visit, when nothing is open
+  let tries = 0;
+  function visit() {
+    if (tries++ >= RULES.sessionTries) return;
+    consider('session').then(res => {
+      if (res.shown || ['no-store', 'switched-off', 'one-a-day', 'quiet-week', 'nothing-to-show', 'store-silent'].includes(res.why)) return;
+      setTimeout(visit, RULES.sessionEveryMs);
+    }, () => { /* the store's own trouble */ });
+  }
   function setOff(v) { const s = state(); s.off = !!v; write(s); if (v && el) close('off'); }
-  const api = { RULES, _minPlayMs: RULES.minPlayMs, consider, close, point, setOff, isOff: () => !!state().off, available: storeOpen,
-    reset() { clearTimeout(timer); if (el) { el.remove(); el = null; } mem = null; try { localStorage.removeItem(KEY); } catch (e) { /* no storage */ } } };
+  const api = { RULES, _minPlayMs: RULES.minPlayMs, consider, close, point, setOff, isOff: () => !!state().off, available: storeOpen, current: () => current,
+    reset() { clearTimeout(timer); clearInterval(ticker); ticker = 0; if (el) { el.remove(); el = null; } if (scrim) { scrim.remove(); scrim = null; } if (onKey) { document.removeEventListener('keydown', onKey, true); onKey = null; } mem = null; tries = 0; try { localStorage.removeItem(KEY); } catch (e) { /* no storage */ } } };
   try {
     if (typeof Sim !== 'undefined' && Sim && typeof Sim.on === 'function') {
       Sim.on('levelup', () => later('levelup'));
       Sim.on('kit-era', () => later('age'));
+      Sim.on('rank', () => later('rank'));
+      Sim.on('sector', e => { if (e && (e.state === 'unlocked' || e.state === 'switched')) later('region'); });   // the region the game reports is the one it is in
+      setTimeout(visit, RULES.minPlayMs + 10e3);
       Sim.on('change', () => { if (el && busy()) close('replace'); });   // a panel or a sheet opened over it: it steps aside and counts as nothing
     }
   } catch (e) { /* a preview page without the game */ }

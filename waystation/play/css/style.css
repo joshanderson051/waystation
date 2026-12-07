@@ -187,7 +187,7 @@
   --glow-good:0 0 14px rgba(111,211,163,.45);
   --glow-am:0 0 16px rgba(192,132,255,.55);
   /* Antimatter (premium currency) hue: violet, used only for AM figures, AM buttons and AM-only items */
-  --am:#C084FF; --am-hi:#DDB8FF; --am-ghost:rgba(192,132,255,.16);
+  --am:#C084FF; --am-hi:#DDB8FF; --am-rgb:192,132,255; --am-ghost:rgba(192,132,255,.16);
   /* chamfer */
   --cut:10px; --cut-sm:6px;
   /* type scale v2 */
@@ -2151,3 +2151,31 @@ span.pile.plain .art { width: 44px; height: 44px; }
   .pop-off { min-height: 44px; padding: 0 6px 0 0; font-size: 13px; }
 }
 @media (prefers-reduced-motion: reduce) { .offer-pop, .offer-pop.out, .offer.lit { animation: none; } }
+/* OFFERS.md 6: a one-time offer's card, in front of the town with its real countdown, and the weekly specials' end */
+.offer.timed { border-color: rgba(var(--am-rgb),.8); box-shadow: 0 0 18px rgba(var(--am-rgb),.18); }
+.pop-ends { display: inline-flex; align-items: center; gap: 4px; font: 600 12px/18px var(--font-cond); letter-spacing: .03em; color: var(--am-hi); }
+.offer-scrim { position: fixed; inset: 0; z-index: 7; background: rgba(4,6,10,.58); animation: scrim-in 220ms var(--ease-out) backwards; }
+.offer-scrim.out { opacity: 0; transition: opacity 240ms var(--ease-exit); }
+@keyframes scrim-in { from { opacity: 0; } }
+.offer-pop.moment { left: 50%; top: 50%; bottom: auto; right: auto; z-index: 8; width: 440px; max-width: calc(100vw - 32px); max-height: calc(100vh - 32px); overflow: auto; transform: translate(-50%, -50%); grid-template-columns: 132px minmax(0, 1fr); gap: 10px 16px; padding: 18px 18px 8px 22px; border-color: rgba(var(--am-rgb),.75); box-shadow: 0 18px 60px rgba(0,0,0,.6), 0 0 0 1px rgba(var(--am-rgb),.25), 0 0 40px rgba(var(--am-rgb),.22); animation: moment-in 320ms var(--ease-out) backwards; }
+.offer-pop.moment.out { animation: moment-out 240ms var(--ease-exit) both; }
+@keyframes moment-in { from { opacity: 0; transform: translate(-50%, -46%) scale(.96); } }
+@keyframes moment-out { to { opacity: 0; transform: translate(-50%, -48%) scale(.98); } }
+.offer-pop.moment > .pop-kicker { grid-column: 1 / -1; padding-right: 40px; }
+.offer-pop.moment .pop-pic { width: 132px; height: 99px; grid-row: auto; }
+.offer-pop.moment .pop-main { padding-right: 0; justify-content: center; }
+.offer-pop.moment .pop-name { font-size: 21px; line-height: 25px; }
+.offer-pop.moment .pop-price { font-size: 17px; }
+.pop-clock { grid-column: 1 / -1; display: flex; align-items: flex-start; gap: 6px; margin: 0; padding: 8px 10px; border-radius: 3px; background: rgba(var(--am-rgb),.12); border: 1px solid rgba(var(--am-rgb),.35); font: 400 13px/1.45 var(--font-body); color: var(--ink); }
+.pop-clock .ic { flex: none; margin-top: 2px; color: var(--am-hi); }
+.pop-clock .cd { font-weight: 600; color: var(--am-hi); white-space: nowrap; }
+.offer-pop.moment .pop-acts { grid-column: 1 / -1; }
+.offer-pop.moment .pop-go { flex: 1 1 auto; min-height: 44px; }
+.pop-later { min-height: 44px; padding: 0 16px; }
+@media (max-width: 760px), ((pointer: coarse) and (max-width: 1023px)) {
+  .offer-pop.moment { left: 50%; right: auto; top: 50%; width: calc(100vw - 32px - var(--sal, 0px) - var(--sar, 0px)); max-width: 440px; grid-template-columns: 96px minmax(0, 1fr); gap: 8px 12px; padding: 14px 12px 4px 16px; }
+  .offer-pop.moment .pop-pic { width: 96px; height: 72px; }
+  .offer-pop.moment .pop-name { font-size: 19px; line-height: 23px; }
+  .pop-clock { font-size: 14px; }
+}
+@media (prefers-reduced-motion: reduce) { .offer-pop.moment, .offer-pop.moment.out, .offer-scrim { animation: none; } }

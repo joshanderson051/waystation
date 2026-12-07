@@ -491,19 +491,21 @@ const Store = (() => {
     try { if (typeof GAME_INFO !== 'undefined' && GAME_INFO && typeof GAME_INFO.id === 'string' && GAME_INFO.id) return GAME_INFO.id; } catch (e) { /* Port Solace */ }
     return 'portsolace';
   }
-  // the city level and region index the game reports with /offers and with a special's checkout
+  // the city level, region index and player rank the game reports with /offers and with a special's checkout
   function standing() {
-    let level = 1, region = 0;
+    let level = 1, region = 0, rank = 1;
     try {
       if (typeof Sim !== 'undefined' && Sim && Sim.state) {
         level = Math.max(1, Math.floor(Number(Sim.state.level) || 1));
         if (typeof Sim.regionIndex === 'function') region = Math.max(0, Math.floor(Number(Sim.regionIndex()) || 0));
       }
     } catch (e) { /* defaults */ }
-    return { level, region };
+    try { if (typeof Meta !== 'undefined' && Meta && Meta.profile && Meta.rank) rank = Math.max(1, Math.floor(Number(Meta.rank.level) || 1)); } catch (e) { /* rank 1 */ }
+    return { level, region, rank };
   }
   const offersOn = () => config.mode !== 'off' && !!config.apiBase && (config.mode === 'stripe' || !!config.ownApi);
-  // {id, title, blurb, badge, sku, priceCents, priceLabel, content, endsAt}; an offer for a sku this build does not sell is dropped
+  // {id, title, blurb, badge, sku, priceCents, priceLabel, content, endsAt, kind, hours}; an offer for a sku this build does not
+  // sell is dropped. kind: 'timed' (a one-time offer, OFFERS.md 6), 'weekly' (this week's special) or 'special'
   function normaliseOffer(raw) {
     if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string' || !OFFER_RE.test(raw.id)) return null;
     const entry = findEntry(String(raw.sku || ''));
@@ -516,21 +518,37 @@ const Store = (() => {
     return {
       id: raw.id, sku: entry.sku, title: text(raw.title, 60) || entry.title, blurb: text(raw.blurb, 160), badge: text(raw.badge, 30) || null,
       priceCents: cents, priceLabel: text(raw.priceLabel, 16) || priceLabelFor(cents), content, endsAt: Number.isFinite(ends) && ends > 0 ? ends : null,
+      kind: raw.kind === 'timed' || raw.kind === 'weekly' ? raw.kind : 'special', hours: Number(raw.hours) > 0 ? Math.round(Number(raw.hours)) : null,
     };
   }
   async function offers(o = {}) {
     await readyPromise;
     if (!offersOn()) return { ok: false, why: 'no-backend', offers: [] };
-    const { level, region } = standing(), pid = playerId(), key = `${gameId()}|${pid}|${level}|${region}`;
+    const { level, region, rank } = standing(), pid = playerId(), key = `${gameId()}|${pid}|${level}|${region}|${rank}`;
     const live = l => l.filter(x => !x.endsAt || x.endsAt > Date.now());
-    if (!o.force && offersMemo.list && offersMemo.key === key && Date.now() - offersMemo.at < OFFERS_FRESH_MS) return { ok: true, offers: live(offersMemo.list), cached: true };
+    if (!o.force && offersMemo.list && offersMemo.key === key && Date.now() - offersMemo.at < OFFERS_FRESH_MS) return { ok: true, offers: live(offersMemo.list), ready: offersMemo.ready || [], cached: true };
     try {
-      const data = await callApi(`/offers?game=${enc(gameId())}&playerId=${enc(pid)}&level=${level}&region=${region}`);
+      const data = await callApi(`/offers?game=${enc(gameId())}&playerId=${enc(pid)}&level=${level}&region=${region}&rank=${rank}`);
       if (!Array.isArray(data.offers)) throw new StoreError('bad-offers', 'The store backend did not list any offers.');
-      offersMemo = { at: Date.now(), key, list: data.offers.map(normaliseOffer).filter(Boolean).slice(0, 12) };
-      return { ok: true, offers: live(offersMemo.list) };
+      offersMemo = { at: Date.now(), key, list: data.offers.map(normaliseOffer).filter(Boolean).slice(0, 12), ready: (Array.isArray(data.ready) ? data.ready : []).map(normaliseOffer).filter(x => x && x.kind === 'timed').slice(0, 8) };
+      return { ok: true, offers: live(offersMemo.list), ready: offersMemo.ready };
     } catch (err) {
       return { ok: false, why: err.code || 'network', offers: [] };
+    }
+  }
+  // A one-time offer from offers().ready is shown for the first time: the store starts its 24 hours (once; asking again answers
+  // the same end). {ok, offer (with endsAt)} or {ok: false, why}: 'offer-running' while another one-time offer runs.
+  async function startOffer(id) {
+    await readyPromise;
+    if (!offersOn()) return { ok: false, why: 'no-backend' };
+    const { level, region, rank } = standing();
+    try {
+      const data = await callApi('/offers/start', { method: 'POST', body: { game: gameId(), playerId: playerId(), offer: String(id || ''), level, region, rank } });
+      offersMemo = { at: 0, key: '', list: null };   // the Store lists it from now on
+      const offer = normaliseOffer(data && data.offer);
+      return offer && offer.endsAt ? { ok: true, offer, started: !!data.started } : { ok: false, why: 'bad-offer' };
+    } catch (err) {
+      return { ok: false, why: err.code || 'network' };
     }
   }
 
@@ -658,7 +676,7 @@ const Store = (() => {
     try {
       const body = { sku: entry.sku, playerId: playerId(), returnUrl: returnUrl() };
       const ad = adIds(); if (ad) body.ad = ad;              // an ad visitor's Meta ids, for the server's Purchase event (adtrack.js)
-      if (offer) Object.assign(body, { offer: offer.id }, standing());   // the store checks the offer's rules against level and region
+      if (offer) Object.assign(body, { offer: offer.id }, standing());   // the store checks the offer's rules against level, region and rank
       const session = await callApi('/checkout', { method: 'POST', body });
       if (!session || typeof session.url !== 'string' || !/^https:\/\//.test(session.url)) throw new StoreError('bad-session', 'The store backend did not return a checkout link.');
       writeJson(KEYS.inflight, { sku: entry.sku, sessionId: session.id || null, at: Date.now(), unclaimed: false, ...(offer ? { offer: { id: offer.id, title: offer.title, content: offer.content } } : {}) });
@@ -839,6 +857,7 @@ const Store = (() => {
     playerId,
     // TREASURY.md: the Specials, the Treasury and the conversions the panel and gifts.js share
     offers,
+    startOffer,
     offersOn,
     treasury,
     withdraw,
