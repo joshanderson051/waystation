@@ -191,6 +191,7 @@ for (const view of views) {
       const was = await ev(() => ({ trophies: Battle.trophies, credits: Sim.state.credits, medals: Battle.medals, log: Battle.log().length, space: Battle.armySpace() }));
       await click('#panel [data-act="attack"]');
       await viewReady();
+      await ev(() => { const v = BattleView.view; if (v && v.coachStep) v.coachDone(); });   // the first battle's steps are pvp-look-check's business; here they would lie over the way in on a small screen
       const real = await ev(() => ({ standin: !!BattleView.standin, sheet: document.body.getAttribute('data-sheet'), canvas: !!document.querySelector('#sheet .bv canvas'), phase: BattleView.view.battle.phase, units: Object.keys(BattleView.view.tex.unit).filter(k => BattleView.view.tex.unit[k].real).length }));
       check('March opens the real fight screen in the game\'s own sheet', !real.standin && real.sheet === 'battle' && real.canvas, real);
       await settle(page, 1200);

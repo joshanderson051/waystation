@@ -1319,7 +1319,8 @@ const BattleView = (() => {
       // A wide screen is held by its height instead, with room for that ground.
       const short = this.vh < 480, byW = aw * 0.9 / tw, byH = ah / (th + (short ? 0.6 : this.vh < 640 ? 0.9 : 2.4) * HH);   // a phone on its side has little height: the town takes nearly all of it
       c.min = Math.min(aw / mw, ah / mh, Math.min(byW, byH) * 0.6) * 0.97;
-      c.start = clamp(Math.min(byW, byH), Math.max(c.min, 0.34), 2.2);
+      // upright, the town never starts under about seven tenths of the width, even where a short screen's bars leave little height (it then runs a little under the see-through bars)
+      c.start = clamp(Math.max(Math.min(byW, byH), this.vh > this.vw ? aw * 0.72 / tw : 0), Math.max(c.min, 0.34), 2.2);
       c.max = clamp(Math.max(3.2, c.start * 3), 3.2, 5);
       if (first) { c.z = c.start; c.x = (x0 + x1) / 2; c.y = (y0 + y1) / 2 - TALL / 2; }
       c.z = clamp(c.z, c.min, c.max);
@@ -1449,7 +1450,7 @@ const BattleView = (() => {
     }
     coach(n) {
       const el = this.el && this.el.coach; if (!el) return;
-      clearTimeout(this.coachT); this.coachStep = n;
+      clearTimeout(this.coachT); this.coachStep = n; this.coachAt = performance.now();
       if (!n) { el.hidden = true; this.root.removeAttribute('data-coach'); return; }
       const units = String(this.word('units', 'units')).toLowerCase(), hero = this.order.some(r => this.battle.heroes[r]);
       const text = n === 1 ? ['Pick a card', 'Each card is one kind of ' + units + '. Tap the one to send first.'] : n === 2 ? ['Tap the glowing ' + this.groundW, 'Your ' + units + ' enter where you tap, at the edge of the ' + this.place + '. Hold to send many.'] : ['They fight on their own', hero ? 'Send the rest in where it helps. Tap your hero\'s card once he is in to fire his ability.' : 'Send the rest in where it helps. Tap a ' + this.word('building', 'building') + ' to see what it does.'];
@@ -1594,7 +1595,7 @@ const BattleView = (() => {
       switch (btn.dataset.bv) {
         case 'unit': { const r = btn.dataset.role, H = b.heroes[r]; cue('ui'); if (H && H.u >= 0) { if (!this.fire(r)) this.hint('', 0); } else { this.select(r); if (this.coachStep === 1) this.coach(2); } break; }
         case 'help': cue('ui'); if (this.coachStep) this.coach(0); else this.startCoach(true); break;
-        case 'coach-skip': case 'coach-done': cue('ui'); this.coachDone(); break;
+        case 'coach-skip': case 'coach-done': if (performance.now() - (this.coachAt || 0) < 450) break; cue('ui'); this.coachDone(); break;   // a touch's own click must not press a button that has only just come up under the finger
         case 'legend': { cue('ui'); this.hideChip(); const on = this.el.legend.hidden; this.el.legend.hidden = !on; btn.setAttribute('aria-pressed', String(on)); break; }
         case 'centre': cue('ui'); this.recentre(); break;
         case 'follow': cue('ui'); this.setFollow(!this.follow); break;
