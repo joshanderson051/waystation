@@ -799,7 +799,7 @@ const Account = (() => {
     battleReplay: id => battleCall('/battle/replay', { query: 'id=' + encodeURIComponent(String(id)) }),   // -> {ok, base, army, seed, core, commands}
     battleLeaderboard: () => battleCall('/battle/leaderboard'),                   // -> {ok, top, me}
     battleClaim: body => battleCall('/battle/claim', { method: 'POST', body }),   // {playerId, reward} -> {ok, reward, giftId, am, pack}
-    battleReport: body => battleCall('/battle/report', { method: 'POST', body }), // {matchId} | {battleId} | {name, trophies}: a station name another player should not see -> {ok}
+    battleReport: body => battleCall('/battle/report', { method: 'POST', body }), battleAdminLeague: body => battleCall('/battle/admin-league', { method: 'POST', body }),   /* the owner's own trophies: ui/admin-base.js, BATTLES.md section 16 */ // {matchId} | {battleId} | {name, trophies}: a station name another player should not see -> {ok}
     pull: () => runPull(),
     // "Keep this browser's": overwrite the newest cloud version we know of (state.cloud is never behind the marker)
     push: () => runPush({ force: true, baseVersion: state.cloud ? state.cloud.version : marker() ? marker().version : 0 }),
