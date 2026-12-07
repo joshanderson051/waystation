@@ -571,7 +571,20 @@ const Panels = {
     const click = e => {
       const card = e.target.closest('.card[data-mod]'); if (!card) return;
       const id = card.dataset.mod, d = MODULES[id]; if (!d) return;
-      if (!Sim.tierUnlocked(d.tier)) { ctx.ui.toast(`Reach station level ${d.tier} to unlock ${d.name}`, 'warn'); ctx.sound.error(); return; }
+      if (!Sim.tierUnlocked(d.tier)) {
+        // a tier that opens with the station's level: a sheet says what that level takes and how far there is to go
+        ctx.sound.error();
+        const th = LEVEL_THRESHOLDS.find(t => t.level === d.tier), T = Sim.totals(), s = ctx.state();
+        if (!th || !s || typeof Overlays === 'undefined') { ctx.ui.toast(`Reach station level ${d.tier} to unlock ${d.name}`, 'warn'); return; }
+        const opens = MODULE_ORDER.filter(m => MODULES[m].tier === d.tier).map(m => MODULES[m].name);
+        const step = (done, txt) => `<li>${txt}${done ? ` ${MID} done` : ""}</li>`;
+        Overlays.modal({ kind: 'confirm', icon: 'lock', tag: `Locked ${MID} tier ${d.tier}`, title: `${d.name} opens at station level ${d.tier}`,
+          html: `<div class="lock-why"><p>Tier ${d.tier} opens ${opens.length} modules, ${esc(d.name)} among them, once the station reaches level ${d.tier}. The level rises by itself when both of these are true:</p>` +
+            `<ol class="kit-steps">${step(T.modules >= th.modules, `<b>${th.modules} modules</b> built ${MID} you have ${Fmt.n(T.modules)}`)}${step((s.rep || 0) >= th.rep, `<b>${th.rep.toFixed(1)} reputation</b> ${MID} you have ${(s.rep || 0).toFixed(1)}`)}</ol>` +
+            `<p class="fine">Build more of what is open now, and keep visitors fed, powered and happy to raise reputation.</p></div>`,
+          actions: [{ label: 'Close', primary: true }] });
+        return;
+      }
       ctx.ui.place(ctx.engine.placing() === id ? null : id);
     };
     F.body.addEventListener('click', click);

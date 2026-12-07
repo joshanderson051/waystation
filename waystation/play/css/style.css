@@ -1174,6 +1174,10 @@ body[data-placing] .hint { color: var(--ivory); }
 #modal-text { color: var(--ink-2); user-select: text; }
 #modal-text b, #modal-text strong { color: var(--ink); }
 #modal-text .num { color: var(--ink); }
+#modal-text .lock-why p { margin: 0 0 8px; }
+#modal-text .lock-why .fine { margin: 8px 0 4px; font-size: 13px; color: var(--ink-3, var(--ink-2)); }
+#modal-text .lock-why .kit-steps { margin: 0 0 8px; padding-left: 20px; display: grid; gap: 4px; }
+#modal-text .lock-why .kit-steps li { font-size: 14px; line-height: 1.4; }
 /* Port Authority gifts (gifts.js, DESIGN2.md A9.4): one row per gift, the crew's note set off as a quote */
 #modal-text .gift { padding: 8px 0; border-top: 1px solid var(--hairline); }
 #modal-text .gift:first-of-type { border-top: 0; }
