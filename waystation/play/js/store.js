@@ -657,6 +657,7 @@ const Store = (() => {
     if (!hasLoc()) return fail(entry.sku, 'stripe', 'no-window', 'Stripe checkout needs a browser window.');
     try {
       const body = { sku: entry.sku, playerId: playerId(), returnUrl: returnUrl() };
+      const ad = adIds(); if (ad) body.ad = ad;              // an ad visitor's Meta ids, for the server's Purchase event (adtrack.js)
       if (offer) Object.assign(body, { offer: offer.id }, standing());   // the store checks the offer's rules against level and region
       const session = await callApi('/checkout', { method: 'POST', body });
       if (!session || typeof session.url !== 'string' || !/^https:\/\//.test(session.url)) throw new StoreError('bad-session', 'The store backend did not return a checkout link.');
@@ -709,6 +710,19 @@ const Store = (() => {
   const inflight = () => readJson(KEYS.inflight, null);
   const clearInflight = () => writeJson(KEYS.inflight, null);
 
+  // ---------------------------------------------------------- Meta ad measurement (adtrack.js; nothing unless the player came from an ad)
+  function adIds() {
+    try { const a = typeof window !== 'undefined' && window.AdTrack; if (!a || !a.active) return null; const i = a.ids(); return i && (i.fbc || i.fbp) ? i : null; } catch (e) { return null; }
+  }
+  function adPurchase(sessionId, sku, data) {
+    try {
+      const a = typeof window !== 'undefined' && window.AdTrack;
+      if (!a || !a.active || !data || typeof data.value !== 'number' || typeof data.currency !== 'string') return;
+      // the store Worker sends the same event (purchase.<session>) from the claim; Meta keeps one
+      a.track('Purchase', { value: data.value, currency: data.currency, content_ids: [sku], content_type: 'product' }, { eventId: `purchase.${sessionId}`, relay: false });
+    } catch (e) { /* measurement never gets in the way */ }
+  }
+
   async function claimSession(sessionId, extra) {
     const known = inflight() || {};
     if (isRecorded(sessionId)) { clearInflight(); return { handled: true, ok: true, duplicate: true, sku: known.sku || null, grantId: sessionId, ...extra }; }
@@ -727,6 +741,7 @@ const Store = (() => {
       writeJson(KEYS.inflight, { ...known, sku: entry.sku, sessionId, unclaimed: true, at: known.at || Date.now() });
       const payload = await settle(entry, sessionId, 'stripe', { offer, content });
       clearInflight();
+      adPurchase(sessionId, entry.sku, data);
       emit('purchase', payload);
       return { handled: true, ok: true, ...payload, ...extra };
     } catch (err) {
