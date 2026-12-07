@@ -725,7 +725,7 @@ body[data-placing] .tier-head.placing::after { content: ''; position: absolute; 
 .card-meta .m { display: inline-flex; align-items: center; gap: 4px; }
 .card-meta .m .ic { width: 12px; height: 12px; vertical-align: 0; color: var(--ink-3); }
 .card-meta .m.lock { color: var(--ink-3); }
-.card .desc { font: 400 13px/16px var(--font-body); color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card .desc { font: 400 13px/16px var(--font-body); color: var(--ink-2); }   /* 2026-12-07: read whole on a computer too (one line cut it: "Vessels wait off the harbou…") */
 .card .desc.wrap { white-space: normal; }
 .card .card-side { display: flex; flex-direction: column; align-items: flex-end; gap: 5px; }
 .card .cost { font: 600 var(--fs-num)/18px var(--font-mono); color: var(--amber-hi); font-variant-numeric: tabular-nums; }
