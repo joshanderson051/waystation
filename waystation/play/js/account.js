@@ -170,8 +170,8 @@ const Account = (() => {
     // The App Store app (store.js shell 'ios'): its first versions have no sign-in. A build with the native bridge
     // (window.BTANative.accounts, from the app's WKUserScript) has one: email and Sign in with Apple, the cloud save syncing.
     // Apple lets a game use what was bought on the web only if it also sells it through in-app purchase (guideline
-    // 3.1.3(b)), so nothing bought there reaches a city in the app: the shop stays shut (store.js mode 'off'), and gifts.js
-    // tells /presence it is the App Store app, which then sends no Treasury withdrawal and no keepsake.
+    // 3.1.3(b)): the app sells every product through Apple (store.js mode 'native'). Where it cannot (its billing did not
+    // answer: mode 'off'), gifts.js tells /presence it is the App Store app, which then sends no Treasury gift or keepsake.
     // Unavailable hides every sign-in control and nudge; the game saves on the device as a guest's does.
     const noAccountHere = typeof Store !== 'undefined' && !!Store && Store.shell === 'ios' && !nativeAccounts();
     setState({ available: !noAccountHere && /^https?:\/\/\S+$/.test(config.apiBase) });
