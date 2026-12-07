@@ -10,12 +10,18 @@
 // security boundary; anyone can open the dev tools and call Meta directly. Every grant made here
 // goes through the normal Meta paths and is recorded in profile.entitlements.history with
 // mode 'admin', so test profiles can be told apart from real ones.
+// The owner's tools (the best base, the army, the league: BATTLES.md section 16) live in ui/admin-base.js, which is
+// fetched only when the unlocked console asks for it. Setting the league of a signed-in account needs a proof the
+// account service can check: when the passphrase is typed, a second, different hash of it is kept in memory for
+// this page only (never stored, never sent), and requests are signed with it (HMAC-SHA256). The public hash in the
+// page cannot make that signature, and the passphrase never leaves the browser.
 // Classic script; exposes the `Admin` global. Loads after store.js, before main.js.
 // ============================================================
 'use strict';
 
 const Admin = (() => {
-  const KEY = 'portsolace.admin';
+  const KEY = 'portsolace.admin', PROOF_SALT = 'bta-admin-proof-v1:', TOOLS_SRC = 'js/ui/admin-base.js';
+  let proofKey = '';                                           // hex; in memory only, gone with the page or on Lock
   const has = (o, f) => !!(o && typeof o[f] === 'function');
   const $ = s => document.querySelector(s);
   const fmtN = n => (typeof fmt === 'function' ? fmt(n) : String(n));
@@ -32,7 +38,39 @@ const Admin = (() => {
   // counts as not configured (Settings shows no Admin shelf), cannot be opened and never counts as unlocked.
   const inAppStoreApp = () => typeof Store !== 'undefined' && !!Store && Store.shell === 'ios';
   const unlocked = () => { if (inAppStoreApp()) return false; try { return sessionStorage.getItem(KEY) === '1'; } catch (e) { return false; } };
-  const setUnlocked = v => { try { if (v) sessionStorage.setItem(KEY, '1'); else sessionStorage.removeItem(KEY); } catch (e) { /* ignore */ } };
+  const setUnlocked = v => { if (!v) proofKey = ''; try { if (v) sessionStorage.setItem(KEY, '1'); else sessionStorage.removeItem(KEY); } catch (e) { /* ignore */ } };
+  // the passphrase, typed again where a proof is needed and this page has not heard it yet: true when it is the one
+  async function learn(pass) {
+    const v = String(pass || '').trim();
+    if (inAppStoreApp() || !v || !metaHash() || (await sha256(v)) !== metaHash()) return false;
+    proofKey = await sha256(PROOF_SALT + v);
+    return true;
+  }
+  const hasProof = () => unlocked() && !!proofKey;
+  async function sign(text) {
+    if (!hasProof()) return null;
+    const raw = new Uint8Array(proofKey.match(/../g).map(h => parseInt(h, 16)));
+    const key = await crypto.subtle.importKey('raw', raw, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    return [...new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(String(text))))].map(b => b.toString(16).padStart(2, '0')).join('');
+  }
+  // first-time setup: the owner pastes this into `wrangler secret put ADMIN_PROOF_KEY`. It goes to the clipboard and nowhere else.
+  async function copyServerKey() { if (!hasProof()) return false; try { await navigator.clipboard.writeText(proofKey); return true; } catch (e) { return false; } }
+  let toolsLoading = null;
+  function loadTools() {
+    if (typeof AdminBase !== 'undefined' && AdminBase && typeof AdminBase.open === 'function') return Promise.resolve(AdminBase);
+    if (!toolsLoading) toolsLoading = new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = TOOLS_SRC; s.async = true;
+      s.onload = () => (typeof AdminBase !== 'undefined' && AdminBase ? resolve(AdminBase) : reject(new Error('no AdminBase')));
+      s.onerror = () => { s.remove(); reject(new Error('could not load ' + TOOLS_SRC)); };
+      document.head.appendChild(s);
+    }).catch(e => { toolsLoading = null; throw e; });
+    return toolsLoading;
+  }
+  function openTools() {
+    if (!unlocked()) return;
+    loadTools().then(T => { if (!unlocked()) return; Overlays.closeModal(); T.open(); }, () => toast('The owner tools could not be loaded', 'bad'));
+  }
   const toast = (m, k) => { if (typeof UI !== 'undefined' && has(UI, 'toast')) UI.toast(m, k); };
   const refresh = () => { if (typeof UI !== 'undefined' && has(UI, 'refresh')) UI.refresh(); };
   const sound = f => { if (typeof Sound !== 'undefined' && has(Sound, f)) Sound[f](); };
@@ -66,7 +104,7 @@ const Admin = (() => {
 
   async function tryUnlock(pass) {
     const h = await sha256(String(pass || '').trim());
-    if (h && h === metaHash()) { setUnlocked(true); sound('open'); toast('Admin unlocked for this tab', 'good'); consoleModal(); }
+    if (h && h === metaHash()) { setUnlocked(true); proofKey = await sha256(PROOF_SALT + String(pass || '').trim()); sound('open'); toast('Admin unlocked for this tab', 'good'); consoleModal(); }
     else { sound('error'); toast('Wrong passphrase', 'bad'); }
   }
 
@@ -83,6 +121,7 @@ const Admin = (() => {
   }
   function consoleModal() {
     const extra =
+      (typeof Battle !== 'undefined' && Battle && Battle.on ? row('Owner tools', [['tools', 'Best base, army, league…', 'am']]) : '') +
       row('Antimatter', [['am:50', '+50', 'am'], ['am:500', '+500', 'am'], ['am:5000', '+5,000', 'am']]) +
       row('Credits', [['cr:10000', '+10k'], ['cr:100000', '+100k'], ['cr:1000000', '+1M']]) +
       row('Timers', [['finish', 'Finish builds and clearings'], ['exp', 'Return expeditions']]) +
@@ -116,6 +155,7 @@ const Admin = (() => {
   function run(act, arg) {
     const s = Sim.state, p = Meta.profile, now = Date.now(), n = Number(arg);
     switch (act) {
+      case 'tools': openTools(); return;
       case 'am': Meta.addAM(n, 'admin'); record('am', n); toast(`+${n} Antimatter (admin)`, 'good'); break;
       case 'cr': Meta.addCredits(n, 'admin'); record('credits', n); toast(`+${fmtN(n)} credits (admin)`, 'good'); break;
       case 'finish': {
@@ -161,5 +201,5 @@ const Admin = (() => {
     if (e.ctrlKey && e.shiftKey && !e.altKey && (e.key === 'A' || e.key === 'a')) { e.preventDefault(); open(); }
   });
 
-  return { open, unlocked, lock: () => setUnlocked(false), configured: () => !inAppStoreApp() && !!metaHash() };
+  return { open, unlocked, lock: () => setUnlocked(false), configured: () => !inAppStoreApp() && !!metaHash(), learn, hasProof, sign, copyServerKey, tools: openTools };
 })();
