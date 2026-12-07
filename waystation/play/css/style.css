@@ -2771,10 +2771,9 @@ span.pile.plain .art { width: 44px; height: 44px; }
   #modal .box { min-width: 0; }
   #modal .modal-head, #modal-tag { min-width: 0; }
   #modal-tag { flex: 0 1 auto; }
-  /* the two smallest buttons of the top bar (Store +, the menu) take a 44 px touch without growing on the bar */
-  .ro .plus, .sb-btn { position: relative; }
-  .ro .plus::after, .sb-btn::after { content: ''; position: absolute; inset: -6px; }
-  .sb-btn::after { inset: -4px; }
+  /* the two smallest buttons of the top bar (Store +, the menu) already take a 44 px touch in Port Solace (section 31 above: .sb-btn::after -5px, .ro .plus::after -11px);
+     the smaller insets Build the Ages uses here made both 42 px, so they are not repeated (release-1208) */
+  .sb-btn { position: relative; }
   /* text buttons take a 44 px touch too (Forgot your password?, Back to sign in, Do not show offers) */
   .pfoot .linkish, .perr .linkish, .pop-off { display: inline-flex; align-items: center; min-height: 44px; }
   /* iOS zooms the page into any field written under 16 px: the recovery phrase and save-data boxes were 12 px */
@@ -2808,4 +2807,9 @@ span.pile.plain .art { width: 44px; height: 44px; }
    never takes a click either way (#celebrate has pointer-events: none). Phones have their own rule above. */
 @media (min-width: 1024px), (min-width: 761px) and (pointer: fine), (min-width: 761px) and (pointer: none) {
   body[data-panel] .cele-wrap { left: calc(var(--rail-w) + var(--inset) + max(var(--panel-w), 360px) + 16px); right: 16px; width: auto; max-width: 560px; }
+}
+/* release-1208: on a phone held sideways the map's last label ran past the right edge of the screen (the map is drawn
+   edge to edge there, and a label is centred on its node); the map keeps a margin at each side */
+@media (max-height: 480px) and (orientation: landscape) and (max-width: 1023px) {
+  .galaxy-wrap { padding-left: 9%; padding-right: 9%; }
 }
