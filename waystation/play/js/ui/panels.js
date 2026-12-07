@@ -535,6 +535,7 @@ const Panels = {
       let h = `<div class="tiles"><div class="tile"><span class="tile-lbl">Station rate</span><span class="tile-val num c-amber-hi">+${Fmt.n(rate)}<small>/min</small></span></div>` +
         `<div class="tile"><span class="tile-lbl">Power</span><span class="tile-val num ${over ? 'c-bad' : T.flare ? 'c-warn' : 'c-ice'}">${over ? GLYPH.down + ' ' : T.flare ? GLYPH.sq + ' ' : ''}${T.used}<small> / ${T.produced}</small></span></div>` +   /*qa:L6*/ // the second figure small, as in the station panel: at full size "▼ 213 / 145" was cut short
         `<div class="tile"><span class="tile-lbl">Berths</span><span class="tile-val num c-ice">${T.docks}</span></div></div>`;
+      if (typeof Battle !== 'undefined' && Battle.on && typeof BattlePanel !== 'undefined' && BattlePanel.buildJump) h += BattlePanel.buildJump();   /*bt:build*/ // a way down to the Defences shelf
       const sIdx = sectorIndex(s.sector || 'home');
       // A1.2: is there any empty cell inside the plot that touches the station? If not, every tier needs more plot.
       const plot = ctx.meta.plot();
@@ -568,9 +569,11 @@ const Panels = {
             `<div class="card-side"><div class="cost">${Fmt.n(price)}</div>${pips(d.power)}${unlocked && poor ? `<div class="need">Need ${Fmt.n(price - s.credits)}</div>` : ''}</div></div>`;
         }
       }
+      if (typeof Battle !== 'undefined' && Battle.on && typeof BattlePanel !== 'undefined' && BattlePanel.buildShelf) h += BattlePanel.buildShelf();   /*bt:build*/ // the Defences shelf: pieces that guard against raids (ui/battle-panel.js)
       paint(F.body, h, sig, 'b');
     };
     const click = e => {
+      if (typeof Battle !== 'undefined' && Battle.on && typeof BattlePanel !== 'undefined' && BattlePanel.buildClick && BattlePanel.buildClick(e)) return;   /*bt:build*/ // a defence piece's card
       const card = e.target.closest('.card[data-mod]'); if (!card) return;
       const id = card.dataset.mod, d = MODULES[id]; if (!d) return;
       if (!Sim.tierUnlocked(d.tier)) {
@@ -590,7 +593,7 @@ const Panels = {
       ctx.ui.place(ctx.engine.placing() === id ? null : id);
     };
     F.body.addEventListener('click', click);
-    F.body.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.closest('.card[data-mod]')) { e.preventDefault(); click(e); } });
+    F.body.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.closest('.card[data-mod], .card[data-bdef]')) { e.preventDefault(); click(e); } });
     render();
     return { update: render, destroy() { } };
   },

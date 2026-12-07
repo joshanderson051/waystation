@@ -58,7 +58,7 @@ const Battle = (() => {
   function seasonEnd(t) { const d = new Date(t); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1); }
   function fresh(t) {
     return { v: 1, trophies: 0, best: 0, medals: 0, wins: 0, losses: 0, defWins: 0, defLosses: 0, army: {}, levels: {}, queue: [], rest: {}, def: {}, log: [],
-      season: seasonKey(t), paid: {}, daily: { key: '', stars: 0, bonus: false, chest: false }, pending: [], rewards: [], shieldUntil: 0, raidAt: 0, nextId: 1, seen: false, streak: 0, bestStreak: 0, defSeenAt: 0 };
+      season: seasonKey(t), paid: {}, daily: { key: '', stars: 0, bonus: false, chest: false }, pending: [], rewards: [], shieldUntil: 0, raidAt: 0, nextId: 1, seen: false, streak: 0, bestStreak: 0, defSeenAt: 0, defGuide: 0 };
   }
   // Called from Meta._fixup on every load, import and cloud pull. A save without the field gets the defaults; what is
   // there is cleaned so that nothing below has to doubt it. profile.v stays 2.
@@ -69,6 +69,7 @@ const Battle = (() => {
     for (const k of ['trophies', 'best', 'medals', 'wins', 'losses', 'defWins', 'defLosses', 'streak', 'bestStreak']) b[k] = int(b[k], 0, 1e9, 0);
     b.best = Math.max(b.best, b.trophies); b.bestStreak = Math.max(b.bestStreak, b.streak);
     if (!Number.isFinite(b.defSeenAt) || b.defSeenAt < 0) b.defSeenAt = 0;
+    b.defGuide = b.defGuide === 1 ? 1 : 0;                      // the guided first placement: done once (or skipped), never again
     for (const k of Object.keys(b.army)) { if (!ROLE_IDS.includes(k)) delete b.army[k]; else { b.army[k] = int(b.army[k], 0, 1000, 0); if (!b.army[k]) delete b.army[k]; } }
     for (const k of Object.keys(b.levels)) { if (!own(BC.ROLES, k)) delete b.levels[k]; else b.levels[k] = int(b.levels[k], 1, R.maxUnitLevel, 1); }
     b.queue = b.queue.filter(q => isObj(q) && ROLE_IDS.includes(q.role) && Number.isFinite(q.readyAt) && Number.isFinite(q.ms)).slice(0, 400);
@@ -298,6 +299,146 @@ const Battle = (() => {
     Sim.state.credits += refund; Sim.earn(refund, 'defences'); Meta._syncWallet();
     defChanged('remove', { id: d.id, r, c });
     return { ok: true, refund };
+  }
+
+  // ---------------------------------------------------------------- defences, guided (BATTLES.md section 17)
+  // Nothing here changes a rule: placing, moving and paying go through the functions above. No random numbers.
+  // How far a piece reaches, in cells from the middle of its cell: what a tower or the artillery can hit (the
+  // artillery not nearer than `min`), how far a guard house sees, how near a trap lets someone come.
+  function defReach(id) {
+    const D = BC.DEFENCES[id]; if (!D) return null;
+    const max = D.range || D.sight || D.trigger || 0;
+    return max ? { max: max / 1000, min: (D.min || 0) / 1000, kind: D.range ? 'shot' : D.sight ? 'sight' : 'trigger' } : null;
+  }
+  // The four sides as the player sees them on the slanted map: rows count toward the lower left, columns toward the
+  // lower right, so the side before the first row is the upper right ("north-east").
+  const SIDE_IDS = ['ne', 'se', 'sw', 'nw'];
+  function townShape() {
+    const s = Sim.state; if (!s || !s.grid || !s.grid.length) return null;
+    const pl = s.plot || { r0: 0, c0: 0, r1: s.grid.length - 1, c1: s.grid[0].length - 1 };
+    let r0 = 1e9, c0 = 1e9, r1 = -1, c1 = -1, n = 0, sr = 0, sc = 0;
+    for (let r = 0; r < s.grid.length; r++) for (let c = 0; c < s.grid[r].length; c++) { if (!s.grid[r][c]) continue; n++; sr += r; sc += c; if (r < r0) r0 = r; if (r > r1) r1 = r; if (c < c0) c0 = c; if (c > c1) c1 = c; }
+    if (!n) return null;
+    const free = [];
+    for (let r = Math.max(0, pl.r0); r <= pl.r1 && r < s.grid.length; r++) for (let c = Math.max(0, pl.c0); c <= pl.c1 && c < s.grid[r].length; c++) if (!s.grid[r][c] && Sim.inPlot(r, c, s)) free.push({ r, c });
+    return { box: { r0, c0, r1, c1 }, centre: { x: sc / n + 0.5, y: sr / n + 0.5 }, free, n };
+  }
+  // the middles of the cells that lie just outside the buildings' box on one side: where an attacker first stands
+  function sidePoints(box, side) {
+    const pts = [];
+    if (side === 'ne' || side === 'sw') for (let c = box.c0; c <= box.c1; c++) pts.push({ x: c + 0.5, y: side === 'ne' ? box.r0 - 0.5 : box.r1 + 1.5 });
+    else for (let r = box.r0; r <= box.r1; r++) pts.push({ x: side === 'nw' ? box.c0 - 0.5 : box.c1 + 1.5, y: r + 0.5 });
+    return pts;
+  }
+  function sideCover(box, list) {
+    const shooters = list.filter(d => d.id === 'tower' || d.id === 'artillery').map(d => ({ x: d.c + 0.5, y: d.r + 0.5, R: defReach(d.id) }));
+    return SIDE_IDS.map(id => {
+      const pts = sidePoints(box, id), seen = new Set(); let covered = 0;
+      for (const p of pts) { let hit = false; shooters.forEach((t, i) => { const d = Math.hypot(p.x - t.x, p.y - t.y); if (d <= t.R.max && d >= t.R.min) { hit = true; seen.add(i); } }); if (hit) covered++; }
+      return { id, points: pts.length, covered, shooters: seen.size };
+    });
+  }
+  // how many more pieces the free land could take: a town that has filled its land has no room for a defence
+  function defRoom() { const T = townShape(); return T ? Math.max(0, T.free.length - pieces().length) : 0; }
+  const weakestOf = sides => sides.slice().sort((a, b) => a.covered / a.points - b.covered / b.points || a.shooters - b.shooters || SIDE_IDS.indexOf(a.id) - SIDE_IDS.indexOf(b.id))[0];
+  // "Your defence at a glance": how many of each kind stand and may stand, and the side an attacker would choose.
+  // state: 'none' (nothing stands), 'open' (a side nothing can shoot at), 'part' (a side partly out of reach), 'good'
+  function defGlance() {
+    return cached('glance:' + activeId(), () => {
+      const T = townShape(), counts = defCounts(), kinds = DEF_IDS.map(id => ({ id, n: counts[id], limit: defLimit(id) }));
+      const placed = kinds.reduce((a, k) => a + k.n, 0), allowed = kinds.reduce((a, k) => a + k.limit, 0);
+      if (!T) return { kinds, placed, allowed, room: 0, sides: [], weakest: null, state: 'none' };
+      const sides = sideCover(T.box, pieces()), w = weakestOf(sides), shooters = counts.tower + counts.artillery;
+      return { kinds, placed, allowed, room: Math.max(0, T.free.length - placed), sides, weakest: w.id, state: !placed ? 'none' : !shooters || !w.covered ? 'open' : w.covered < w.points ? 'part' : 'good' };
+    });
+  }
+  // The guided first placement: three steps, shown until done once or skipped (profile.battle.defGuide).
+  // null when it is over, or where no tower may stand yet.
+  function defGuide() {
+    const b = P(); if (!b || b.defGuide || defLimit('tower') < 1) return null;
+    const n = defCounts(), walls = Math.min(3, defLimit('wall'));
+    return { step: n.tower < 1 ? 1 : n.wall < walls ? 2 : 3, tower: n.tower >= 1, wallsDone: n.wall >= walls, walls, wallsHave: n.wall };
+  }
+  function defGuideDone(skipped) { const b = P(); if (!b || b.defGuide) return false; b.defGuide = 1; S.ver++; Meta._dirty(); emit('def', { what: 'guide', skipped: !!skipped }); return true; }
+
+  // Auto-arrange: a sensible place for every piece that stands and for the new ones the money reaches, at this town
+  // level. The guard house and the artillery nearest the middle, towers spread round the buildings so every side is in
+  // reach, one line of wall a step outside them starting on the side least in reach, traps where the wall ends. The same town, pieces and
+  // purse always give the same answer. Returns { layout: [{ id, lvl, r, c, state: 'same'|'moved'|'new', from? }],
+  // adds, moves, cost, same } or null where there is no town.
+  function defArrange() {
+    const T = townShape(); if (!T) return null;
+    const s = Sim.state, have = pieces().sort((a, b) => b.lvl - a.lvl || a.r - b.r || a.c - b.c), counts = defCounts(), box = T.box;
+    const taken = new Set(), cx = T.centre.x, cy = T.centre.y;
+    const open = f => !taken.has(key(f.r, f.c));
+    const nearest = (x, y, list) => { let best = null, bd = 1e9; for (const f of list || T.free) { if (!open(f)) continue; const d = Math.hypot(f.c + 0.5 - x, f.r + 0.5 - y); if (d < bd - 1e-9) { bd = d; best = f; } } return best; };
+    // how many steps of free land lie between a cell and the nearest building (1: it touches one, corners count)
+    const built = (r, c) => !!(s.grid[r] && s.grid[r][c]);
+    const stepsOut = f => { for (let k = 1; k <= 3; k++) for (let r = f.r - k; r <= f.r + k; r++) for (let c = f.c - k; c <= f.c + k; c++) if (built(r, c)) return k; return 4; };
+    // the free cells at one distance from the town, in order round it
+    const band = [[], [], [], [], []];
+    for (const f of T.free) band[stepsOut(f)].push({ r: f.r, c: f.c, a: Math.atan2(f.r + 0.5 - cy, f.c + 0.5 - cx) });
+    for (const b of band) b.sort((p, q) => p.a - q.a || p.r - q.r || p.c - q.c);
+    // from one cell of a band outward, one to each hand in turn
+    const outward = (list, start) => { const n = list.length, o = []; if (!n) return o; o.push(list[start]); for (let i = 1; o.length < n; i++) { o.push(list[(start + i) % n]); if (o.length < n) o.push(list[(start - i + n * 2) % n]); } return o; };
+
+    // what to lay out: all that stands, then new pieces while the money lasts, a round at a time so no kind is left
+    // out. Walls only as far as one line round the town takes them: a second line is the player's own choice.
+    const cap = id => (id === 'wall' ? Math.max(counts.wall, Math.min(defLimit(id), band[2].length)) : defLimit(id));
+    const want = Object.assign({}, counts); let purse = money(), room = T.free.length - have.length;
+    for (let bought = true; bought && room > 0;) {
+      bought = false;
+      for (const id of ['tower', 'guard', 'artillery', 'trap', 'wall']) {
+        for (let i = id === 'wall' ? 4 : 1; i > 0 && room > 0; i--) { const cost = defCost(id, 1); if (want[id] >= cap(id) || purse < cost) break; want[id]++; purse -= cost; room--; bought = true; }
+      }
+    }
+    const slots = { wall: [], tower: [], artillery: [], trap: [], guard: [] };
+    const take = (id, f) => { if (!f) return false; taken.add(key(f.r, f.c)); slots[id].push({ r: f.r, c: f.c }); return true; };
+    for (let i = 0; i < want.guard; i++) take('guard', nearest(cx, cy));
+    for (let i = 0; i < want.artillery; i++) take('artillery', nearest(cx, cy));
+    // towers: evenly round the cells that touch the town; fewer than four start toward a corner, where one sees two sides
+    if (want.tower) {
+      const ring = band[1].filter(open), n = want.tower, L = ring.length;
+      const corner = n >= 4 || !L ? 0 : ring.reduce((b, q, i) => (Math.hypot(q.c - box.c1 - 1, q.r - box.r0 + 1) < Math.hypot(ring[b].c - box.c1 - 1, ring[b].r - box.r0 + 1) ? i : b), 0);
+      for (let i = 0; i < n; i++) { const q = L ? ring[(corner + Math.round(i * L / n)) % L] : null; take('tower', q && open(q) ? q : nearest(q ? q.c + 0.5 : cx, q ? q.r + 0.5 : cy)); }
+    }
+    // walls one step outside the towers, from the middle of the side least in reach; traps where the wall ends
+    const shots = slots.tower.map(q => ({ id: 'tower', r: q.r, c: q.c })).concat(slots.artillery.map(q => ({ id: 'artillery', r: q.r, c: q.c })));
+    const weak = weakestOf(sideCover(box, shots)).id, pts = sidePoints(box, weak), mid = pts[Math.floor(pts.length / 2)];
+    const from = list => { let b = 0, bd = 1e9; list.forEach((q, i) => { const d = Math.hypot(q.c + 0.5 - mid.x, q.r + 0.5 - mid.y); if (d < bd - 1e-9) { bd = d; b = i; } }); return outward(list, b); };
+    const line = from(band[2]).concat(from(band[3]), from(band[1]), from(band[4]));
+    let at = 0;
+    const next = () => { for (; at < line.length; at++) if (open(line[at])) return line[at++]; return null; };
+    for (let i = 0; i < want.wall; i++) if (!take('wall', next())) break;
+    for (let i = 0; i < want.trap; i++) if (!take('trap', next())) break;
+
+    // who goes where: a piece already on one of its kind's places stays; the others take the places left, best first
+    const layout = []; let cost = 0, adds = 0, moves = 0;
+    for (const id of DEF_IDS) {
+      const mine = have.filter(d => d.id === id), list = slots[id].slice(), rest = [];
+      for (const d of mine) { const i = list.findIndex(q => q.r === d.r && q.c === d.c); if (i >= 0) { list.splice(i, 1); layout.push({ id, lvl: d.lvl, r: d.r, c: d.c, state: 'same' }); } else rest.push(d); }
+      for (const d of rest) {
+        const q = list.shift();
+        if (q) { layout.push({ id, lvl: d.lvl, r: q.r, c: q.c, state: 'moved', from: { r: d.r, c: d.c } }); moves++; }
+      }
+      for (const q of list) { layout.push({ id, lvl: 1, r: q.r, c: q.c, state: 'new' }); cost += defCost(id, 1); adds++; }
+    }
+    return { layout, adds, moves, cost, same: !adds && !moves, open: weak };
+  }
+  // Accept a proposal: the moves are free and happen together, the new pieces are bought one by one through placeDef
+  // (the ordinary price and every ordinary rule). A town that has changed under the proposal refuses it ('stale').
+  function applyArrange(p) {
+    if (!p || !Array.isArray(p.layout)) return { ok: false, why: 'none' };
+    const s = Sim.state, m = defMap(), movers = p.layout.filter(d => d.state === 'moved'), from = new Set(movers.map(d => key(d.from.r, d.from.c)));
+    const ground = (r, c) => !!s && !!s.grid[r] && c >= 0 && c < s.grid[r].length && !s.grid[r][c] && Sim.inPlot(r, c, s);
+    for (const d of movers) { const o = m[key(d.from.r, d.from.c)]; if (!o || o.id !== d.id || !ground(d.r, d.c) || (m[key(d.r, d.c)] && !from.has(key(d.r, d.c)))) return { ok: false, why: 'stale' }; }
+    for (const d of p.layout) if (d.state === 'new' && (!ground(d.r, d.c) || (m[key(d.r, d.c)] && !from.has(key(d.r, d.c))))) return { ok: false, why: 'stale' };
+    const held = movers.map(d => { const o = m[key(d.from.r, d.from.c)]; delete m[key(d.from.r, d.from.c)]; return o; });
+    movers.forEach((d, i) => { m[key(d.r, d.c)] = held[i]; });
+    if (movers.length) defChanged('arrange', { moved: movers.length });
+    let placed = 0, spent = 0, short = 0;
+    for (const d of p.layout) { if (d.state !== 'new') continue; const r = placeDef(d.id, d.r, d.c); if (r.ok) { placed++; spent += r.cost; } else short++; }
+    return { ok: true, moved: movers.length, placed, spent, short };
   }
 
   // ---------------------------------------------------------------- trophies, leagues, season, daily
@@ -879,6 +1020,8 @@ const Battle = (() => {
     upgradeInfo, upgradeUnit, hero, army: armyNow, get queue() { return P() ? P().queue : []; }, get units() { return P() ? P().army : {}; },
     // defence pieces
     pieceAt, pieces, blocks, defCounts, defLimit, defLevelCap, defCost, defRefund, canPlaceDef, canStandDef: (r, c) => !cellFree(r, c), placeDef, moveDef, upgradeDef, defUpgradeInfo, removeDef,
+    // defences, guided (BATTLES.md section 17): a piece's reach, the defence at a glance, the first placement's steps, auto-arrange
+    defReach, defRoom, defGlance, defGuide, defGuideDone, defArrange, applyArrange,
     // trophies and rewards
     get trophies() { return P() ? P().trophies : 0; }, get state() { return P(); }, league, daily, rewards, claim, seasonEnd: () => (signedIn() && S.seasonEndsAt > now() ? S.seasonEndsAt : seasonEnd(now())), log, leaderboard, lootFor,
     get shieldUntil() { const b = P(); return b && b.shieldUntil > now() ? b.shieldUntil : 0; },
