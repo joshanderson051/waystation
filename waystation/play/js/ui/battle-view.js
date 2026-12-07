@@ -355,7 +355,25 @@ const BattleView = (() => {
     again: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4a8 8 0 1 1-7.7 10h2.1A6 6 0 1 0 8 7.5L10.5 10H4V3.5l2.6 2.6A8 8 0 0 1 12 4z"/></svg>',
     medal: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 2h4l1 3 1-3h4l-3 7.3a6.5 6.5 0 1 1-4 0zm5 9a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9z"/></svg>',
     coin: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18zm0 3.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11z"/></svg>',
+    key: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h3v3H4zm5 .5h11v2H9zM4 10.5h3v3H4zm5 .5h11v2H9zM4 16h3v3H4zm5 .5h11v2H9z"/></svg>',
+    centre: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 2h2v3.1A7 7 0 0 1 18.9 11H22v2h-3.1A7 7 0 0 1 13 18.9V22h-2v-3.1A7 7 0 0 1 5.1 13H2v-2h3.1A7 7 0 0 1 11 5.1zm1 5a5 5 0 1 0 0 10 5 5 0 0 0 0-10zm0 3a2 2 0 1 1 0 4 2 2 0 0 1 0-4z"/></svg>',
+    eye: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5c5 0 8.5 3.6 10 7-1.5 3.4-5 7-10 7S3.500 15.400 2 12c1.500-3.400 5-7 10-7zm0 2.500a4.500 4.500 0 1 0 0 9 4.500 4.500 0 0 0 0-9zm0 2a2.500 2.500 0 1 1 0 5 2.500 2.500 0 0 1 0-5z"/></svg>',
+    tick: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.500 16.200 5.300 12l-1.800 1.800 6 6L21 8.300l-1.800-1.800z"/></svg>',
   };
+  const MARK = {
+    hub: 'M3 18h18v2.500H3zM3 7l4.500 4L12 4l4.500 7L21 7l-1.500 9h-15z', tower: 'M6 3h2.500v2H11V3h2v2h2.500V3H18v5l-1.500 1.500V19H19v2H5v-2h2.500V9.500L6 8zm5 9v4h2v-4z',
+    artillery: 'M3 17a3.500 3.500 0 1 0 7 0 3.500 3.500 0 0 0-7 0zm8.500-1.500 9-9 1.500 1.500-7.500 9zM12 19h9v2h-9zM5 9l5-5 2 2-5 5z', guard: 'M12 2c5 0 8 3.500 8 8v3h-3.500v-2H13v10h-2V11H7.500v2H4v-3c0-4.500 3-8 8-8zM7 15h3v6H7zm7 0h3v6h-3z',
+    wall: 'M3 6h4v2h3V6h4v2h3V6h4v13H3zm2 6v5h5v-5zm7 0v5h7v-5z', security: 'M12 2l8 3v6c0 5-3.400 9-8 11-4.600-2-8-6-8-11V5zm0 4.500L8 8v3.500c0 2.600 1.600 4.900 4 6.200 2.400-1.300 4-3.600 4-6.200V8z',
+  };
+  function drawMark(kind, plate, ink) {
+    const n = 96, cv = canvas(n, n), g = cv.getContext('2d');
+    g.fillStyle = 'rgba(0,0,0,.35)'; g.beginPath(); g.arc(n / 2, n / 2 + 4, 40, 0, 7); g.fill();
+    g.fillStyle = plate; g.beginPath(); g.arc(n / 2, n / 2, 40, 0, 7); g.fill();
+    g.lineWidth = 6; g.strokeStyle = '#FFFFFF'; g.stroke();
+    const gr = g.createLinearGradient(0, 8, 0, 60); gr.addColorStop(0, 'rgba(255,255,255,.38)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.beginPath(); g.arc(n / 2, n / 2, 37, 0, 7); g.fill();
+    g.save(); g.translate(n / 2 - 27, n / 2 - 27); g.scale(2.25, 2.25); g.fillStyle = ink; g.fill(new Path2D(MARK[kind] || MARK.tower), 'evenodd'); g.restore();
+    return cv;
+  }
   // one mark a role, for the corner of its card (a sword, a bow, a wall of shields, ...)
   const EMBLEM = {
     line: 'M5 19l2-2 9-11 3-1-1 3-11 9zM5 14l5 5', ranged: 'M6 3c8 2 12 8 12 18M6 3l12 18M4 12h13l-3-3m3 3l-3 3', shield: 'M12 2l8 3v6c0 5-3.4 9-8 11-4.6-2-8-6-8-11V5z',
@@ -423,6 +441,11 @@ const BattleView = (() => {
       this.ptr = new Map(); this.sel = null; this.zoneFlash = 0; this.listeners = [];
       this.tex = { fx: {}, piece: new Map(), unit: {}, geom: new Map(), own: [] };
       this.outcome = null; this.resultShown = false; this.endCalled = false;
+      // the look (BATTLES.md 16): defenders stand on red, the army on its own colour (on blue where that colour is itself red)
+      { const h = hueOf(this.team), red = h < 28 || h > 332; this.mineInt = red ? 0x3DA5FF : this.teamInt; this.theirsInt = 0xFF3B30; this.mineCss = red ? '#3DA5FF' : this.team; }
+      this.chip = null; this.follow = false; this.nums = []; this.coachStep = 0;
+      this.place = this.word('place', 'town'); this.groundW = this.word('ground', 'ground');
+      let cs = ((o.seed >>> 0) ^ 0x9E3779B9) >>> 0 || 5; this.crand = () => { cs ^= cs << 13; cs >>>= 0; cs ^= cs >>> 17; cs ^= cs << 5; cs >>>= 0; return cs / 4294967296; };   // decoration's own random numbers
       this.newBattle();
       this.buildDom();
     }
@@ -450,6 +473,10 @@ const BattleView = (() => {
           (replay ? `<button type="button" class="bv-btn bv-x" data-bv="close" aria-label="Close">${SVG.close}</button>`
             : `<button type="button" class="bv-btn bv-end" data-bv="end">${SVG.flag}<span>${esc(W.surrender || 'End Battle')}</span></button>`) +
         `</div>` +
+        `<div class="bv-goals" role="list" aria-label="${esc(W.stars || 'Stars')}">${[['half', '50% destroyed'], ['hub', W.townCentre || 'Town centre'], ['all', 'Everything']].map(g => `<span class="bv-goal" role="listitem" data-g="${g[0]}">${SVG.star}<b>${esc(g[1])}</b></span>`).join('')}</div>` +
+        (replay ? '' : `<div class="bv-brief" role="status"><b>${esc(op.real ? 'This is another player’s ' + this.word('place', 'town') + '.' : 'This is a rival ' + this.word('place', 'town') + ', built like yours.')}</b><span>Destroy ${esc(this.word('building', 'building'))}s to earn ${esc(String(W.stars || 'stars').toLowerCase())}. Tap any ${esc(this.word('building', 'building'))} to see what it is.</span><span class="bv-brief-how">Pick a card, then tap the glowing ${esc(this.word('ground', 'ground'))} to send ${esc(String(W.units || 'units').toLowerCase())} in.</span></div>`) +
+        `<div class="bv-tools">${replay ? '' : `<button type="button" class="bv-btn bv-tool" data-bv="help" aria-label="How to attack">?</button>`}<button type="button" class="bv-btn bv-tool" data-bv="legend" aria-label="What the marks mean" aria-pressed="false">${SVG.key}</button><button type="button" class="bv-btn bv-tool" data-bv="centre" aria-label="Back to the town">${SVG.centre}</button><button type="button" class="bv-btn bv-tool" data-bv="follow" aria-label="Follow the fight" aria-pressed="false">${SVG.eye}</button></div>` +
+        `<div class="bv-legend" hidden></div><div class="bv-chip" hidden></div><div class="bv-coach" hidden></div>` +
         `<div class="bv-hint" role="status"></div><div class="bv-banner" aria-hidden="true"></div>` +
         (replay
           ? `<div class="bv-replay"><button type="button" class="bv-btn bv-round" data-bv="pause" aria-label="Pause">${SVG.pause}</button>` +
@@ -475,7 +502,7 @@ const BattleView = (() => {
       if (!this.root) return;
       const $ = s => this.root.querySelector(s);
       this.el = { stage: $('.bv-stage'), canvas: $('.bv-canvas'), clock: $('.bv-clock-time'), clockLabel: $('.bv-clock-label'), pct: $('.bv-pct'), stars: [...this.root.querySelectorAll('.bv-top .bv-stars i')],
-        hint: $('.bv-hint'), banner: $('.bv-banner'), bar: $('.bv-bar'), replay: $('.bv-replay'), confirm: $('.bv-confirm'), result: $('.bv-result'), veil: $('.bv-veil'), top: $('.bv-top'), track: $('.bv-track i') };
+        hint: $('.bv-hint'), banner: $('.bv-banner'), goals: [...this.root.querySelectorAll('.bv-goal')], brief: $('.bv-brief'), tools: $('.bv-tools'), legend: $('.bv-legend'), chipEl: $('.bv-chip'), coach: $('.bv-coach'), bar: $('.bv-bar'), replay: $('.bv-replay'), confirm: $('.bv-confirm'), result: $('.bv-result'), veil: $('.bv-veil'), top: $('.bv-top'), track: $('.bv-track i') };
       this.on(this.root, 'click', e => this.onClick(e));
       this.on(document, 'keydown', e => this.onKey(e), true);
       this.on(document, 'visibilitychange', () => this.onVisibility());
@@ -497,7 +524,7 @@ const BattleView = (() => {
       this.app = app; this.vw = r.width; this.vh = r.height;
       const C = () => new PIXI.Container(), L = this.L = {};
       L.world = C(); app.stage.addChild(L.world);
-      for (const k of ['ground', 'tint', 'zone', 'decor', 'decal', 'shade', 'sorted', 'over', 'bars']) { L[k] = C(); L.world.addChild(L[k]); }
+      for (const k of ['ground', 'tint', 'zone', 'decor', 'decal', 'marks', 'shade', 'sorted', 'over', 'badges', 'bars']) { L[k] = C(); L.world.addChild(L[k]); }
       L.sorted.sortableChildren = true;
       app.stage.eventMode = 'none';
       if (!this._ctx) {
@@ -551,7 +578,8 @@ const BattleView = (() => {
       this.root.dataset.phase = this.battle.phase;
       if (this.el.veil) { this.el.veil.classList.add('bv-out'); setTimeout(() => { if (this.el && this.el.veil) this.el.veil.remove(); }, 420); }
       this.town = glob.townTicker; if (this.town && this.town.started) { try { this.town.stop(); } catch (e) { this.town = null; } } else this.town = null;   // the town is covered: its frames are saved for the fight
-      if (this.mode === 'fight') { this.hint(`Tap outside the red line to send in your ${String(this.word('units', 'units')).toLowerCase()}`, 0); cue('horn'); }
+      if (this.mode === 'fight') { cue('horn'); this.startCoach(false); }
+      this.buildLegend();
       this.last = performance.now();
       const loop = now => { if (this.dead) return; this.raf = requestAnimationFrame(loop); this.frame(now); };
       this.raf = requestAnimationFrame(loop);
@@ -570,23 +598,27 @@ const BattleView = (() => {
       // until the painted ground is in (or if it never comes): the theme's own green, in one flat field
       // world.field (Port Solace): station deck plates under the map only, open space beyond (BATTLE.field in its battle-data.js)
       const F = this.world.field || null;
-      const flat = F ? new PIXI.Graphics().rect(0, 0, W * U, H * U).fill({ color: toInt(F.deck) }) : new PIXI.Graphics().rect(-M * U, -M * U, (W + 2 * M) * U, (H + 2 * M) * U).fill({ color: toInt(lighten(th.fertile || '#7DAA46', 0.12)) });
+      const flat = F ? new PIXI.Graphics().rect(0, 0, W * U, H * U).fill({ color: toInt(F.glass || '#0A1320'), alpha: 0.6 }) : new PIXI.Graphics().rect(-M * U, -M * U, (W + 2 * M) * U, (H + 2 * M) * U).fill({ color: toInt(lighten(th.fertile || '#7DAA46', 0.12)) });
       iso.addChild(flat);
-      if (F && F.plates) {                                 // a station's deck: bright panels, one to a cell, with seams, bolts and guide lights
+      if (F && F.plates && F.bright) {                     // (a bright plated deck, when a world asks for one) a station's deck: bright panels, one to a cell, with seams, bolts and guide lights
         const n = 256, tex = this.own(paintGround({ plates: true, base: F.deck, light: F.deckLight || lighten(F.deck, 0.12), dark: F.seam }, n)); tex.source.addressMode = 'repeat';
         const ts = new PIXI.TilingSprite({ texture: tex, width: W * U, height: H * U }); ts.tileScale.set(4 * U / n); iso.addChild(ts);
       }
       const P = (x, y) => [(x - y) * HW, (x + y) * HH], quad = (g, x0, y0, x1, y1) => g.poly([...P(x0, y0), ...P(x1, y0), ...P(x1, y1), ...P(x0, y1)]);
       const t = new PIXI.Graphics();
       // the land beyond the field lies in shade, so the field itself is the brightest thing on the screen
-      for (const [x0, y0, x1, y1] of [[-M, -M, W + M, 0], [-M, H, W + M, H + M], [-M, 0, 0, H], [W, 0, W + M, H]]) quad(t, x0, y0, x1, y1).fill({ color: F ? toInt(F.shade) : 0x0E2A12, alpha: F ? 0 : 0.2 });   // space: no shaded land beyond
-      for (let i = 1; i <= 3; i++) quad(t, -i * 0.22, -i * 0.22, W + i * 0.22, H + i * 0.22).stroke({ width: 5, color: 0x0E2A12, alpha: 0.09 });
-      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if ((x + y) % 2 === 0) quad(t, x, y, x + 1, y + 1).fill({ color: 0xFFFFFF, alpha: 0.03 });
-      quad(t, 0, 0, W, H).stroke({ width: 2.5, color: 0xFFFFFF, alpha: 0.55 });
+      // a town on its land, as on the town screen: no board, no painted border (a station keeps its deck's edge)
+      if (F) {
+        const nd = (x, y) => x >= 0 && y >= 0 && x < W && y < H && !!b.nodrop[y * W + x], pad = toInt(F.pad || '#161C26'), panel = toInt(F.panel || '#222A36'), rim = toInt(F.light || '#8FD8FF');
+        for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (nd(x, y)) quad(t, x, y, x + 1, y + 1).fill({ color: pad, alpha: 0.97 });
+        for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (nd(x, y)) quad(t, x + 0.06, y + 0.06, x + 0.94, y + 0.94).fill({ color: panel, alpha: 0.9 });
+        for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { if (!nd(x, y)) continue; for (const [a, c, d, e, f] of [[!nd(x, y - 1), x, y, x + 1, y], [!nd(x, y + 1), x, y + 1, x + 1, y + 1], [!nd(x - 1, y), x, y, x, y + 1], [!nd(x + 1, y), x + 1, y, x + 1, y + 1]]) if (a) t.moveTo(...P(c, d)).lineTo(...P(e, f)); }
+        t.stroke({ width: 1.6, color: rim, alpha: 0.6 });
+        quad(t, 0, 0, W, H).stroke({ width: 1.5, color: rim, alpha: 0.35 });
+      }
       if (F) {   // the deck's seams, the slab's two sides where the deck ends and guide lights along its edge
-        for (let i = 0; i <= W; i++) t.moveTo(...P(i, 0)).lineTo(...P(i, H)); for (let j = 0; j <= H; j++) t.moveTo(...P(0, j)).lineTo(...P(W, j)); t.stroke({ width: 1.2, color: toInt(F.seam), alpha: 0.45 });
-        const D = 14; t.poly([...P(0, H), ...P(W, H), P(W, H)[0], P(W, H)[1] + D, P(0, H)[0], P(0, H)[1] + D]).fill({ color: toInt(F.edge) }); t.poly([...P(W, 0), ...P(W, H), P(W, H)[0], P(W, H)[1] + D, P(W, 0)[0], P(W, 0)[1] + D]).fill({ color: toInt(darken(F.edge, 0.3)) });
-        for (let i = 0; i < W; i++) t.circle(...P(i + 0.5, H), 2.2).circle(...P(i + 0.5, 0), 2.2); for (let j = 0; j < H; j++) t.circle(...P(0, j + 0.5), 2.2).circle(...P(W, j + 0.5), 2.2); t.fill({ color: toInt(F.light), alpha: 0.9 });
+        for (let i = 0; i <= W; i++) t.moveTo(...P(i, 0)).lineTo(...P(i, H)); for (let j = 0; j <= H; j++) t.moveTo(...P(0, j)).lineTo(...P(W, j)); t.stroke({ width: 1, color: toInt(F.light || '#8FD8FF'), alpha: 0.1 });
+        for (let i = 0; i < W; i++) t.circle(...P(i + 0.5, H), 2.2).circle(...P(i + 0.5, 0), 2.2); for (let j = 0; j < H; j++) t.circle(...P(0, j + 0.5), 2.2).circle(...P(W, j + 0.5), 2.2); t.fill({ color: toInt(F.light), alpha: 0.55 });
       }
       L.tint.addChild(t);
       // where no one may be dropped: red when a tap lands there, and its edge always in sight while units are left
@@ -596,9 +628,22 @@ const BattleView = (() => {
         quad(fill, x, y, x + 1, y + 1).fill({ color: 0xFF3B30, alpha: 1 });
         for (const [a, c, d, e, f] of [[!no(x, y - 1), x, y, x + 1, y], [!no(x, y + 1), x, y + 1, x + 1, y + 1], [!no(x - 1, y), x, y, x, y + 1], [!no(x + 1, y), x + 1, y, x + 1, y + 1]]) if (a) { line.moveTo(...P(c, d)).lineTo(...P(e, f)); under.moveTo(...P(c, d)).lineTo(...P(e, f)); }
       }
-      under.stroke({ width: 6, color: 0xB01208, alpha: 0.5, cap: 'round' }); line.stroke({ width: 2.4, color: 0xFFD0C8, alpha: 1, cap: 'round' }); line.addChildAt(under, 0);
+      under.stroke({ width: 5, color: 0xB01208, alpha: 0.4, cap: 'round' }); line.stroke({ width: 1.8, color: 0xFFD0C8, alpha: 1, cap: 'round' }); line.addChildAt(under, 0);
+      // the way in: the ground just outside that line, lit in the army's colour (the rules are the core's; this only shows them)
+      const band = new PIXI.Graphics(), edge = new PIXI.Graphics(), near = (x, y, d) => { for (let j = -d; j <= d; j++) for (let i = -d; i <= d; i++) if (no(x + i, y + j)) return true; return false; };
+      const BW = 2, lit = (x, y) => x >= 0 && y >= 0 && x < W && y < H && !no(x, y) && near(x, y, BW);
+      // strongest beside the line, fading outward over two cells; its inner edge is a bright line in the same colour
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        if (!lit(x, y)) continue;
+        quad(band, x, y, x + 1, y + 1).fill({ color: 0xFFFFFF, alpha: near(x, y, 1) ? 1 : 0.5 });
+        for (const [a, c, d, e, f] of [[no(x, y - 1), x, y, x + 1, y], [no(x, y + 1), x, y + 1, x + 1, y + 1], [no(x - 1, y), x, y, x, y + 1], [no(x + 1, y), x + 1, y, x + 1, y + 1]]) if (a) edge.moveTo(...P(c, d)).lineTo(...P(e, f));
+      }
+      band.tint = this.mineInt; edge.stroke({ width: 3, color: 0xFFFFFF, alpha: 1, cap: 'round' }); edge.tint = toInt(lighten(this.mineCss, 0.45));
+      band.alpha = 0; edge.alpha = 0;
       fill.alpha = 0; line.alpha = this.mode === 'fight' ? 0.85 : 0;
-      L.zone.addChild(fill, line); this.zone = { fill, line };
+      L.zone.addChild(band, edge, fill, line); this.zone = { fill, line, band, edge };
+      // rings and reach circles lie on the ground: one container in the ground's own projection
+      const im = new PIXI.Container(); im.setFromMatrix(new PIXI.Matrix(HW / U, HH / U, -HW / U, HH / U, 0, 0)); L.marks.addChild(im); this.isoMarks = im;
     }
     async loadGround() {
       const WA = glob.worldArt, RA = glob.regionArt, reg = this.o.region && RA && RA.regions && RA.regions[this.o.region];
@@ -609,8 +654,8 @@ const BattleView = (() => {
         sp.anchor.set(0.5); sp.position.set(c.x, c.y); sp.scale.set(span / Math.max(1, Math.min(t.width, t.height))); sp.alpha = 0.85;
         this.L.ground.addChildAt(sp, 0); return;
       }
-      const own = this.world.ground;
-      if (own && own.base) {                              // the world's own battle ground, painted here (no download)
+      const own = this.world.ground, photo = (reg && reg.ground && reg.ground.land) || (WA && WA.ground && WA.ground.land);
+      if (own && own.base && !photo) {                              // the world's own battle ground, painted here (no download)
         const n = this.phone ? 384 : 512, c = paintGround(own, n), tex = this.own(c); tex.source.addressMode = 'repeat';
         // in screen space (not on the diamond), so blades stand upright: a tile is `cells` cells wide on the screen
         const b = this.battle, M = this.M, x0 = -(b.H + M) * HW, x1 = (b.W + M) * HW, y0 = -2 * M * HH, y1 = (b.W + b.H + 2 * M) * HH;
@@ -623,9 +668,9 @@ const BattleView = (() => {
       const t = await this.load(url);
       if (!t || this.dead) return;
       // the painted ground, lifted: a fight is played in full daylight whatever the hour in the town
-      const n = Math.min(this.phone ? 512 : 1024, t.width), c = canvas(n, n), g = c.getContext('2d');
+      const n = Math.min(1024, t.width), c = canvas(n, n), g = c.getContext('2d');
       let tex = t;
-      try { const h = canvas(n / 2, n / 2); h.getContext('2d').drawImage(t.source.resource, 0, 0, n / 2, n / 2); g.imageSmoothingQuality = 'high'; g.globalAlpha = 1; g.drawImage(t.source.resource, 0, 0, n, n); g.globalAlpha = 0.55; g.drawImage(h, 0, 0, n, n); g.globalAlpha = 1; brighten(c, 1.22, 1.08, 1.05); tex = this.own(c); } catch (e) { tex = t; }
+      try { const h = canvas(n / 2, n / 2); h.getContext('2d').drawImage(t.source.resource, 0, 0, n / 2, n / 2); g.imageSmoothingQuality = 'high'; g.drawImage(t.source.resource, 0, 0, n, n); brighten(c, 1.1, 1.05, 1.03); tex = this.own(c); } catch (e) { tex = t; }
       tex.source.addressMode = 'repeat';
       const b = this.battle, U = this.U64, M = this.M, ts = new PIXI.TilingSprite({ texture: tex, width: (b.W + 2 * M) * U, height: (b.H + 2 * M) * U });
       ts.position.set(-M * U, -M * U); ts.tileScale.set(cells * U / tex.width);
@@ -671,11 +716,19 @@ const BattleView = (() => {
         L.sorted.addChild(v.sp);
         this.S.push(v);
         this.dress(v);
+        const mk = s.id === 'hub' ? 'hub' : s.kind === 2 ? 'tower' : s.kind === 3 ? 'artillery' : s.kind === 5 ? 'guard' : s.id === 'security' ? 'security' : null;
+        if (mk) {
+          v.mk = mk;
+          v.mark = new PIXI.Sprite(fx.disc); v.mark.anchor.set(0.5); v.mark.position.set(p.x, p.y); v.mark.scale.set(mk === 'hub' ? 0.86 : 0.66); v.mark.tint = mk === 'hub' ? 0xFFC93D : this.theirsInt; v.mark.alpha = 0.6; L.marks.addChild(v.mark);
+          v.badge = new PIXI.Sprite(this.markTex(mk)); v.badge.anchor.set(0.5, 1); L.badges.addChild(v.badge);
+          if (!s.alive) { v.mark.visible = false; v.badge.visible = false; }
+        }
         if (!s.alive) { v.alive = false; v.sp.visible = false; if (v.shade) v.shade.visible = false; if (s.kind !== 4 && s.max > 1) this.rubble(v, true); else if (s.kind === 4) this.trapDecal(v); }
         else if (s.kind === 4) v.sp.visible = false;         // a trap is not seen until it springs
       }
     }
-    dropStructure(v) { for (const k of ['sp', 'shade', 'crack', 'rub']) if (v[k]) { v[k].destroy(); v[k] = null; } if (v.bar) this.freeBar(v); }
+    dropStructure(v) { for (const k of ['sp', 'shade', 'crack', 'rub', 'mark', 'badge', 'aim']) if (v[k]) { v[k].destroy(); v[k] = null; } if (v.bar) this.freeBar(v); }
+    markTex(kind) { const m = this.tex.mark || (this.tex.mark = {}); if (!m[kind]) m[kind] = this.own(drawMark(kind, kind === 'hub' ? '#F2B01E' : '#E0322B', kind === 'hub' ? '#4A2C00' : '#FFFFFF')); return m[kind]; }
     wallMask(v) { const s = this.battle.S[v.i], at = (r, c) => { const j = this.wallAt.get(r * 100 + c); return j != null && this.battle.S[j].alive; }; return (at(s.r - 1, s.c) ? 1 : 0) | (at(s.r, s.c + 1) ? 2 : 0) | (at(s.r + 1, s.c) ? 4 : 0) | (at(s.r, s.c - 1) ? 8 : 0); }
     piece(id, lvl, mask) {
       const key = id + '@' + lvl + ':' + mask; let p = this.tex.piece.get(key);
@@ -692,7 +745,7 @@ const BattleView = (() => {
     }
     async loadBuildings() {
       const b = this.battle, P = glob.pack; if (!P) return;
-      const size = !this.phone && (window.devicePixelRatio || 1) * this.cam.start * 2 * HW * 1.6 > 280 ? 512 : 256, jobs = [];
+      const size = this.q >= 0.6 && (window.devicePixelRatio || 1) * this.cam.start * 2 * HW * 1.6 > 200 ? 512 : 256, jobs = [];
       for (const v of this.S) {
         const s = b.S[v.i]; let url = null, width = 0;
         if (s.kind === 0) {
@@ -706,6 +759,12 @@ const BattleView = (() => {
         }
         if (!url) continue;
         jobs.push(this.load(url).then(t => { if (!t || this.dead || !v.sp) return; v.art = this.stand(t, width); v.real = true; if (v.alive || v.fall >= 0) this.dress(v); }));
+      }
+      // optional pictures of what is left when something falls (ART-REQUESTS.md): x_ruin_<piece>, x_rubble_small, x_rubble_large
+      this.extra = this.extra || {};
+      for (const [name, w] of [['ruin_wall', 1.02], ['ruin_tower', 0.9], ['ruin_artillery', 0.95], ['ruin_guard', 0.95], ['rubble_small', 0.92], ['rubble_large', 1.05]]) {
+        if (!this.hasBattleArt('x_' + name)) continue;
+        jobs.push(this.load(this.packUrl('battle', 'x_' + name, 256)).then(t => { if (t && !this.dead) this.extra[name] = this.stand(t, 2 * HW * w); }));
       }
       await Promise.all(jobs);
     }
@@ -724,10 +783,10 @@ const BattleView = (() => {
       const person = id => { if (!(id in people)) { const s = P && P.sheets && P.sheets[id] && P.sheets[id].kind === 'person' ? P.sheet(id) : null; people[id] = s ? this.load(s.url).then(t => (t ? { t, s } : null)) : Promise.resolve(null); } return people[id]; };
       const B3 = P && P.battle3d && P.battle3d.units ? P.battle3d : null;
       for (const role of roles) {
-        const R = STAND[role], real = P && P.sheets && P.sheets['battle_' + (role === 'guard' ? 'line' : role)];
+        const own = role === 'guard' && P && P.sheets && P.sheets.battle_guard, R = STAND[role], real = own || (P && P.sheets && P.sheets['battle_' + (role === 'guard' ? 'line' : role)]);
         const m3 = B3 && B3.units[role === 'guard' ? 'line' : role];
         jobs.push((async () => {
-          if (m3) {                                           // photographed from a model: nine headings of walk, attack, fall
+          if (m3 && !own) {                                   // photographed from a model: nine headings of walk, attack, fall
             const small = this.phone && !(this.vw > 700), g = B3.grid, k = small ? g.small : 1;   // phones take the lighter sheet (three quarters of the size); a desktop the full one
             const t = await this.load(P.base + B3.dir + (role === 'guard' ? 'line' : role) + (small ? '-s' : '') + '.webp');
             if (t && !this.dead) {
@@ -741,7 +800,7 @@ const BattleView = (() => {
           }
           if (real) {
             const two = real.file2x && (window.devicePixelRatio || 1) > 1.3 && !this.phone, t = await this.load(P.base + (two ? real.file2x : real.file));
-            if (t) { atlas(role, t, real, two ? 2 : 1, real.big ? R.h * 1.08 : R.h); this.tex.unit[role].tint = role === 'guard' ? toInt(mix('#ffffff', this.rival, 0.4)) : 0xFFFFFF; return; }
+            if (t) { atlas(role, t, real, two ? 2 : 1, real.big ? R.h * 1.08 : R.h); this.tex.unit[role].tint = role === 'guard' && !own ? toInt(mix('#ffffff', this.rival, 0.4)) : 0xFFFFFF; return; }
           }
           let got = null;
           for (const id of R.from) { got = await person(id); if (got) break; }
@@ -757,11 +816,11 @@ const BattleView = (() => {
 
     // ------------------------------------------------------------ units
     unitView(u) {
-      const L = this.L, fx = this.tex.fx, h = (u.i * 2654435761) >>> 0, an = (h % 628) / 100, rr = ((h >>> 10) % 100) / 100 * 0.2, dx = Math.cos(an) * rr, dy = Math.sin(an) * rr;
+      const L = this.L, fx = this.tex.fx, h = (u.i * 2654435761) >>> 0, an = (h % 628) / 100, rr = 0.07 + ((h >>> 10) % 100) / 100 * 0.27, dx = Math.cos(an) * rr, dy = Math.sin(an) * rr;
       const hero = u.role === 'hero1' || u.role === 'hero2';
       const v = { i: u.i, role: u.role, team: u.team, hero, px: u.x, py: u.y, x: u.x, y: u.y, ox: (dx - dy) * HW, oy: (dx + dy) * HH, wx: 0, wy: 0, row: 'front', dir: 1, dist: 0, lastX: null, lastY: 0,
         hp: u.hp, max: u.max, alive: true, dying: -1, born: this.vt, atk: -1e9, lunge: -1e9, lx: 0, ly: 0, hurt: -1e9, bar: null, still: 0, atlas: this.tex.unit[u.role] || null, sp: new PIXI.Sprite(), shade: new PIXI.Sprite(fx.shade), ring: new PIXI.Sprite(fx.disc), aura: null };
-      v.shade.anchor.set(0.5); v.ring.anchor.set(0.5); v.ring.tint = toInt(u.team === 0 ? this.team : this.rival);
+      v.shade.anchor.set(0.5); v.ring.anchor.set(0.5); v.ring.tint = u.team === 0 ? this.mineInt : this.theirsInt;
       L.shade.addChild(v.shade, v.ring); L.sorted.addChild(v.sp);
       if (hero || u.role === 'healer') { v.aura = new PIXI.Sprite(hero ? fx.aura : fx.glow); v.aura.anchor.set(0.5); v.aura.tint = hero ? 0xFFD23F : 0x7CFF8A; v.aura.blendMode = 'add'; L.shade.addChild(v.aura); }
       this.U[u.i] = v;
@@ -812,8 +871,9 @@ const BattleView = (() => {
         const sp = v.sp; sp.visible = true; sp.texture = tex; sp.anchor.set(0.5, A.ay); sp.scale.set(flip ? -sc : sc, sc); sp.rotation = rot; sp.alpha = alpha; sp.position.set(wx + ox, wy + oy); sp.zIndex = Math.round(wy * 10) + 2;
         const k = h / 38; v.shade.position.set(wx, wy); v.shade.scale.set(0.5 * k, 0.5 * k); v.shade.alpha = 0.5 * alpha;
         const boosted = u && (u.rally > b.t || u.ward > b.t || u.charge > b.t), pulse = boosted ? 1 + 0.12 * Math.sin(vt / 90) : 1;
-        v.ring.position.set(wx, wy); v.ring.scale.set(0.36 * k * pulse * (boosted ? 1.35 : 1)); v.ring.alpha = (boosted ? 1 : 0.7) * alpha;
-        if (v.team === 0) v.ring.tint = u && u.ward > b.t ? 0x5CC8FF : u && (u.rally > b.t || u.charge > b.t) ? 0xFFC83D : this.teamInt;
+        v.ring.position.set(wx, wy); v.ring.scale.set(0.42 * k * pulse * (boosted ? 1.35 : 1)); v.ring.alpha = (boosted ? 1 : 0.85) * alpha;
+        if (v.team === 0) v.ring.tint = u && u.ward > b.t ? 0x5CC8FF : u && (u.rally > b.t || u.charge > b.t) ? 0xFFC83D : this.mineInt;
+        if (u && v.team === 0 && u.alive && u.tgt >= 0 && this.S[u.tgt]) this.S[u.tgt].aimed = vt;
         if (v.aura) { const p = 0.5 + 0.5 * Math.sin(vt / 320 + i); v.aura.position.set(wx, v.hero ? wy : wy - h * 0.5); v.aura.scale.set(v.hero ? 0.62 + p * 0.06 : 0.75 + p * 0.2); v.aura.alpha = (v.hero ? 0.75 : 0.3 + p * 0.2) * alpha; }
         if (u && u.charge > b.t && moving && this.budget()) this.part('spark', wx + rand(-3, 3), wy, h * 0.4, -mx * 8, -my * 8, rand(10, 40), 320, { tint: 0xFFB13D, add: true, s0: 0.9, s1: 0.2 });
         if (v.bar) this.placeBar(v, wx, wy - h - 6, v.hero ? 30 : 18, v.hp / v.max, v.team === 0 ? 0x57E36B : 0xFF6B4A, alpha);
@@ -964,6 +1024,7 @@ const BattleView = (() => {
     }
     lunge(v, x, y) { if (!v || v.gone) return; const dx = x - v.wx, dy = y - v.wy, d = Math.hypot(dx, dy) || 1; v.lx = dx / d; v.ly = dy / d; v.atk = this.vt; v.dir = dx >= 0 ? 1 : -1; v.row = Math.abs(dx) >= Math.abs(dy) ? (dx >= 0 ? 'right' : 'left') : (dy >= 0 ? 'front' : 'back'); }
     hitStructure(v, hp, dmg, striker) {
+      if (dmg > 0 && this.q >= 0.5) { v.dAcc = (v.dAcc || 0) + dmg; if (this.vt - (v.dAt || -1e9) > 620) { this.number(v.x, v.y - v.top * 0.6, Math.round(v.dAcc)); v.dAcc = 0; v.dAt = this.vt; } }
       if (!v.alive) return;
       const vt = this.vt, heavy = dmg > v.max * 0.08;
       v.hp = Math.min(v.hp, hp); v.shake = vt; v.flash = vt; v.barAt = vt; v.heavy = heavy;
@@ -1005,6 +1066,8 @@ const BattleView = (() => {
     }
     rubble(v, now) {
       if (v.rub) return;
+      const ex = this.extra && (v.kind === 0 ? this.extra[v.big ? 'rubble_large' : 'rubble_small'] : this.extra['ruin_' + v.id]);
+      if (ex) { const sp = new PIXI.Sprite(ex.tex); sp.anchor.set(ex.ax, ex.ay); sp.position.set(v.x, v.y); sp.scale.set(ex.k); sp.alpha = now ? 1 : 0; this.L.decal.addChild(sp); v.rub = sp; v.rubAt = now ? -1e9 : this.vt; return; }
       const big = v.big || v.kind === 0, key = (v.i % 3) + (big ? 3 : 0), R = this.rubTex || (this.rubTex = {});
       if (!R[key]) { const d = drawRubble(key + 1, big, this.world.style === 'space'); R[key] = { tex: this.own(d.cv), ax: d.ax, ay: d.ay }; }
       const sp = new PIXI.Sprite(R[key].tex); sp.anchor.set(R[key].ax, R[key].ay); sp.position.set(v.x, v.y); sp.scale.set((v.big ? 0.62 : v.kind === 1 ? 0.36 : 0.5)); sp.alpha = now ? 1 : 0;
@@ -1059,6 +1122,13 @@ const BattleView = (() => {
       for (const v of this.S) {
         const sp = v.sp; if (!sp) continue;
         if (v.rub && v.rubAt > -1e8) { const p = clamp((vt - v.rubAt - 120) / 320, 0, 1); v.rub.alpha = p; if (p >= 1) v.rubAt = -1e9; }
+        if (v.badge) {
+          const up = v.alive && v.fall < 0; v.badge.visible = v.mark.visible = up;
+          if (up) { const z = this.cam.z, k = clamp(0.25 / z, 0.17, 0.5) * (v.mk === 'hub' ? 1.25 : 1); v.badge.scale.set(k); v.badge.position.set(v.x, v.y - v.top - (v.bar ? 9 : 2) - (v.mk === 'hub' && !this.reduced ? 2 + 2 * Math.sin(vt / 420) : 0)); }
+        }
+        { const on = v.alive && v.fall < 0 && vt - (v.aimed == null ? -1e9 : v.aimed) < 260;
+          if (on && !v.aim) { v.aim = new PIXI.Graphics().ellipse(0, 0, HW * 0.8, HH * 0.8).stroke({ width: 3, color: 0xFFFFFF, alpha: 1 }); v.aim.tint = 0xFFE14A; v.aim.position.set(v.x, v.y); this.L.marks.addChild(v.aim); }
+          if (v.aim) { v.aim.visible = on; if (on) { const p = this.reduced ? 0.5 : 0.5 + 0.5 * Math.sin(vt / 150); v.aim.alpha = 0.55 + 0.4 * p; v.aim.scale.set(1 + 0.07 * p); } } }
         if (v.fall >= 0) {                                    // down it comes: it sinks into its own dust
           const p = (vt - v.fall) / 520;
           if (p >= 1) { v.fall = -1; sp.visible = false; if (v.shade) v.shade.visible = false; continue; }
@@ -1128,7 +1198,7 @@ const BattleView = (() => {
       if (this.broken) return;
       if (dt < 250) { this.frameMs = lerp(this.frameMs, dt, 0.06); this.tune(); }
       if (this.hold && this.ptr.size === 1 && now >= this.hold.next) { const p = this.ptr.values().next().value; this.hold.next = now + HOLD_EVERY; this.tryDrop(p.x, p.y, this.hold.n++ > 0); }
-      else if (!this.hold && this.gesture === 'tap' && this.ptr.size === 1 && now - this.downAt >= HOLD_MS && this.mode === 'fight') this.hold = { next: now, n: 0 };
+      else if (!this.hold && this.gesture === 'tap' && this.ptr.size === 1 && now - this.downAt >= HOLD_MS && this.mode === 'fight' && !this.structureAt(this.ptr.values().next().value.x, this.ptr.values().next().value.y)) this.hold = { next: now, n: 0 };
       this.advance(dt, false);
       this.draw(Math.min(dt, 100));
     }
@@ -1185,7 +1255,11 @@ const BattleView = (() => {
       this.L.world.scale.set(c.z * zp); this.L.world.position.set(this.cx - c.x * c.z * zp + ox, this.cy - c.y * c.z * zp + oy);
       const zf = this.vt - this.zoneFlash, left = this.mode === 'fight' && !b.over && this.anyLeft;
       this.zone.fill.alpha = zf >= 0 && zf < 900 ? 0.34 * (1 - zf / 900) : this.hold && left ? 0.12 : 0;
-      this.zone.line.alpha = lerp(this.zone.line.alpha, left ? (b.start < 0 ? 0.7 + 0.25 * Math.sin(this.vt / 260) : 0.6) : 0, 0.15);
+      this.zone.line.alpha = 0;                              // the lit band's own edge says where the army may stand
+      { const wave = this.reduced ? 0.5 : 0.5 + 0.5 * Math.sin(this.vt / 380), want = !left ? 0 : b.start < 0 ? 0.3 + 0.16 * wave : this.hold || this.vt - (this.dropAt || -1e9) < 1500 ? 0.3 : 0.2;
+        this.zone.band.alpha = lerp(this.zone.band.alpha, want, 0.12); this.zone.edge.alpha = lerp(this.zone.edge.alpha, left ? (b.start < 0 ? 0.6 + 0.4 * wave : 0.6) : 0, 0.12); }
+      if (this.follow && b.start >= 0 && !b.over && !this.ptr.size) { let n = 0, fx = 0, fy = 0; for (const u of this.U) if (u && !u.gone && u.team === 0 && u.alive) { fx += u.wx; fy += u.wy; n++; } if (n) { c.x = lerp(c.x, fx / n, 0.05); c.y = lerp(c.y, fy / n - 14, 0.05); this.clampCam(); } }
+      this.drawNums(sdt); this.placeChip();
       this.hud();
       try { this.app.renderer.render(this.app.stage); } catch (e) { if (!this.lost) { this.lost = true; this.lostAt = performance.now() - 2000; } }
     }
@@ -1202,7 +1276,7 @@ const BattleView = (() => {
       this.rebuilding = false;
     }
     freeScene() {
-      this.S = []; this.U = []; this.parts = []; this.shots = []; this.timers = []; this.pool = []; this.barPool = [];
+      this.S = []; this.U = []; this.parts = []; this.shots = []; this.timers = []; this.pool = []; this.barPool = []; this.nums = []; this.hubView = null; if (this.chip) { this.chip.ring = null; this.hideChip(); }
       try { if (this.app) this.app.destroy({ removeView: false }, { children: true, texture: false, textureSource: false, context: true }); } catch (e) { /* already gone */ }
       this.app = null;
       for (const t of this.tex.own.slice().reverse()) { try { t.destroy(t.source && t.frame && t.frame.width === t.source.width && t.frame.height === t.source.height); } catch (e) { /* shared source already freed */ } }
@@ -1221,7 +1295,11 @@ const BattleView = (() => {
     measure() {
       const r = this.el.stage.getBoundingClientRect(), top = this.el.top ? this.el.top.getBoundingClientRect().bottom - r.top : 0, low = this.el.bar || this.el.replay, bottom = low ? r.bottom - low.getBoundingClientRect().top : 0;
       this.vw = Math.max(2, r.width); this.vh = Math.max(2, r.height); this.rect = r;
-      this.inTop = clamp(top, 0, this.vh * 0.4) + 4; this.inBottom = clamp(bottom, 0, this.vh * 0.45) + 4;
+      // the goals strip hangs under the top bar (under the End button where that sits on a second row); the town is framed below it
+      const tb = this.el.top ? [...this.el.top.children].reduce((m, n) => Math.max(m, n.getBoundingClientRect().bottom), 0) - r.top : top, gh = this.el.goals && this.el.goals[0] ? 30 : 0;
+      this.root.style.setProperty('--bv-goals-top', Math.round(clamp(tb + 4, 40, this.vh * 0.4)) + 'px');
+      this.inTop = clamp(Math.max(top - 14, tb + 4 + gh), 0, this.vh * 0.42) + 4; this.inBottom = clamp(bottom, 0, this.vh * 0.45) + 4;
+      this.root.style.setProperty('--bv-bottom', Math.round(this.inBottom) + 'px');
       this.cx = this.vw / 2; this.cy = this.inTop + (this.vh - this.inTop - this.inBottom) / 2;
       this.root.style.setProperty('--bv-top', Math.round(this.inTop) + 'px');
     }
@@ -1229,21 +1307,28 @@ const BattleView = (() => {
     // bars, with room round it to send units in (that room may run a little under the bars, which are see-through).
     // A town too big for that at a size a finger can aim at starts at that size instead, centred, and is panned.
     fit(first) {
-      const b = this.battle, c = this.cam, aw = this.vw - 12, ah = this.vh - this.inTop - this.inBottom;
-      const mw = (b.W + b.H) * HW, mh = (b.W + b.H) * HH + 40, TALL = 52;
+      const b = this.battle, c = this.cam, aw = this.vw, ah = this.vh - this.inTop - this.inBottom;
+      const mw = (b.W + b.H) * HW, mh = (b.W + b.H) * HH + 40, TALL = 46;
+      // the town itself (what stands), and the ground no one may be sent onto round it
       let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
-      const see = (gx, gy) => { const px = (gx - gy) * HW, py = (gx + gy) * HH; if (px < x0) x0 = px; if (px > x1) x1 = px; if (py < y0) y0 = py; if (py > y1) y1 = py; };
-      for (let y = 0; y < b.H; y++) for (let x = 0; x < b.W; x++) if (b.nodrop && b.nodrop[y * b.W + x]) { see(x, y); see(x + 1, y); see(x, y + 1); see(x + 1, y + 1); }
-      if (x1 < x0) for (const s of b.S) { see(s.x / FX - 1, s.y / FX - 1); see(s.x / FX + 1, s.y / FX + 1); see(s.x / FX + 1, s.y / FX - 1); see(s.x / FX - 1, s.y / FX + 1); }
-      const tw = x1 - x0, th = y1 - y0 + TALL, room = 1.3;
-      const inside = Math.min(aw / tw, ah / th), around = Math.min(aw / (tw + 2 * room * HW), (ah + (this.inTop + this.inBottom) * 0.5) / (th + 2 * room * HH));
-      c.min = Math.min(aw / mw, ah / mh) * 0.97;
-      c.start = clamp(Math.min(inside, around) * (this.vh > this.vw * 1.3 ? 1.14 : 1), Math.max(c.min, 0.42), 1.7);   // a tall phone starts a little closer: the edges are a short pan away
-      c.max = clamp(Math.max(2.4, c.start * 2.4), 2.4, 4);
+      for (const s of b.S) { if (s.kind === 4) continue; const gx = s.x / FX, gy = s.y / FX, px = (gx - gy) * HW, py = (gx + gy) * HH; x0 = Math.min(x0, px - HW * 0.92); x1 = Math.max(x1, px + HW * 0.92); y0 = Math.min(y0, py - HH); y1 = Math.max(y1, py + HH); }
+      if (x1 < x0) { x0 = 0; x1 = HW * 2; y0 = 0; y1 = HH * 2; }
+      const tw = x1 - x0, th = y1 - y0 + TALL;
+      this.townBox = { x0, x1, y0: y0 - TALL, y1 };
+      // the town fills nine tenths of the width; the lit ground to send the army onto shows above, below and at the sides.
+      // A wide screen is held by its height instead, with room for that ground.
+      const short = this.vh < 480, byW = aw * 0.9 / tw, byH = ah / (th + (short ? 0.6 : this.vh < 640 ? 0.9 : 2.4) * HH);   // a phone on its side has little height: the town takes nearly all of it
+      c.min = Math.min(aw / mw, ah / mh, Math.min(byW, byH) * 0.6) * 0.97;
+      c.start = clamp(Math.min(byW, byH), Math.max(c.min, 0.34), 2.2);
+      c.max = clamp(Math.max(3.2, c.start * 3), 3.2, 5);
       if (first) { c.z = c.start; c.x = (x0 + x1) / 2; c.y = (y0 + y1) / 2 - TALL / 2; }
       c.z = clamp(c.z, c.min, c.max);
       this.clampCam();
     }
+    // tools and the report: how much of the screen's width the town takes as the camera stands
+    townShare() { const t = this.townBox, c = this.cam; return t ? { share: +((t.x1 - t.x0) * c.z / this.vw).toFixed(3), cell: +(2 * HW * c.z).toFixed(1), zoom: +c.z.toFixed(3), max: +c.max.toFixed(2) } : null; }
+    recentre() { this.fit(true); this.setFollow(false); }
+    setFollow(on) { this.follow = !!on; const b = this.root && this.root.querySelector('[data-bv="follow"]'); if (b) b.setAttribute('aria-pressed', String(this.follow)); }
     clampCam() { const b = this.battle, c = this.cam; c.x = clamp(c.x, -b.H * HW, b.W * HW); c.y = clamp(c.y, 0, (b.W + b.H) * HH); }
     zoomAt(sx, sy, z) { const c = this.cam, w = this.screenToWorld(sx, sy); c.z = clamp(z, c.min, c.max); c.x = w.x - (sx - this.cx) / c.z; c.y = w.y - (sy - this.cy) / c.z; this.clampCam(); }
     resize() {
@@ -1274,7 +1359,7 @@ const BattleView = (() => {
         const p = at(e), dx = p.x - q.x, dy = p.y - q.y; q.x = p.x; q.y = p.y;
         if (this.ptr.size === 1) {
           if (this.gesture === 'tap' && !this.hold && Math.hypot(p.x - q.sx, p.y - q.sy) > TAP_SLOP) this.gesture = 'pan';
-          if (this.gesture === 'pan') { this.cam.x -= dx / this.cam.z; this.cam.y -= dy / this.cam.z; this.clampCam(); }
+          if (this.gesture === 'pan') { if (this.follow) this.setFollow(false); this.cam.x -= dx / this.cam.z; this.cam.y -= dy / this.cam.z; this.clampCam(); }
         } else if (this.ptr.size === 2 && this.pinch) {
           const [a, c] = [...this.ptr.values()], d = Math.hypot(a.x - c.x, a.y - c.y) || 1, mx = (a.x + c.x) / 2, my = (a.y + c.y) / 2;
           this.cam.x -= (mx - this.pinch.mx) / this.cam.z; this.cam.y -= (my - this.pinch.my) / this.cam.z; this.pinch.mx = mx; this.pinch.my = my;
@@ -1284,12 +1369,107 @@ const BattleView = (() => {
       const up = e => {
         const q = this.ptr.get(e.pointerId); if (!q) return;
         this.ptr.delete(e.pointerId);
-        if (this.gesture === 'tap' && !this.hold && e.type === 'pointerup') this.tryDrop(q.x, q.y, false);
+        if (this.gesture === 'tap' && !this.hold && e.type === 'pointerup') { const hit = this.structureAt(q.x, q.y); if (hit) this.showChip(hit); else { this.hideChip(); this.tryDrop(q.x, q.y, false); } }
         this.hold = null; this.gesture = this.ptr.size ? 'rest' : null; this.pinch = null;
       };
       this.on(st, 'pointerup', up); this.on(st, 'pointercancel', up);
       this.on(st, 'wheel', e => { if (!this.ready) return; e.preventDefault(); const p = at(e); this.zoomAt(p.x, p.y, this.cam.z * Math.exp(-clamp(e.deltaY, -240, 240) * 0.0016)); }, { passive: false });
       this.on(st, 'contextmenu', e => e.preventDefault());
+    }
+    // The building or defence under a point of the screen, where nobody may be sent anyway (so a tap there is a question, not an order).
+    structureAt(sx, sy) {
+      if (!this.ready || this.confirming) return null;
+      const w = this.screenToWorld(sx, sy), f = this.toFixed(w.x, w.y), b = this.battle;
+      let best = null;
+      for (const v of this.S) { if (!v.alive || v.fall >= 0 || v.kind === 4 || !v.sp || !v.sp.visible) continue; if (Math.abs(w.x - v.x) <= HW * 0.6 && w.y >= v.y - v.top - 3 && w.y <= v.y + HH * 0.75 && (!best || v.y > best.y)) best = v; }
+      if (!best) return null;
+      if (this.mode === 'fight' && !b.over && this.B.canDrop(b, f.x, f.y) && this.anyLeft) return null;   // open ground behind a tall building: that tap sends the army
+      return best;
+    }
+    describe(v) {
+      const s = this.battle.S[v.i], D = this.B.DEFENCES || {}, W = this.world, M = typeof MODULES !== 'undefined' && MODULES ? MODULES[s.id] : null, cells = n => (n / FX).toFixed(n % FX ? 1 : 0);
+      let name, what, range = 0, min = 0;
+      if (s.kind === 0) {
+        name = s.id === 'hub' ? (this.words.townCentre || (M && M.name) || 'Town centre') : (M && M.name) || s.id;
+        if (s.id === 'hub') { range = s.lvl >= 2 && D.hub ? D.hub.range : 0; what = 'The heart of the ' + this.place + '. Destroy it for a star.' + (range ? ' It shoots attackers that come near.' : ''); }
+        else if (s.id === 'security') { range = D.security ? D.security.range : 0; what = 'Shoots attackers within its reach, one at a time.'; }
+        else what = 'Does not fight back. Destroying it counts toward the stars.';
+      } else {
+        name = (W.defences && W.defences[s.id] && W.defences[s.id].name) || s.id;
+        if (s.kind === 1) what = 'Blocks the way in. Wall breakers bring it down fast.';
+        else if (s.kind === 2) { range = D.tower.range; what = 'Shoots one attacker at a time, and hits hard. Send many small units, or strike it first.'; }
+        else if (s.kind === 3) { range = D.artillery.range; min = D.artillery.min || 0; what = 'Throws shot that hurts a whole group. It cannot hit anyone standing close to it.'; }
+        else if (s.kind === 5) { range = D.guard.sight; what = 'Sends out ' + (D.guard.n[s.lvl - 1] || 3) + ' defenders when attackers come near.'; }
+        else what = '';
+      }
+      return { name, lvl: s.lvl, what, range, min, reach: range ? cells(range) : '' };
+    }
+    showChip(v) {
+      const el = this.el && this.el.chipEl; if (!el) return;
+      const d = this.describe(v); this.hideChip();
+      this.chip = { v, at: performance.now(), hp: -1 };
+      el.innerHTML = '<b class="bv-chip-name">' + esc(d.name) + '</b><span class="bv-chip-lv">Level ' + d.lvl + '</span><span class="bv-chip-hp"><i></i></span><span class="bv-chip-hpn num"></span>' + (d.what ? '<span class="bv-chip-what">' + esc(d.what) + '</span>' : '') + (d.reach ? '<span class="bv-chip-reach">Reach: ' + d.reach + ' squares (the ring)</span>' : '');
+      el.dataset.kind = v.mk || (v.kind === 1 ? 'wall' : 'building'); el.hidden = false;
+      if (d.range && this.isoMarks) {
+        const s = this.battle.S[v.i], U = this.U64, g = new PIXI.Graphics(), cx = s.x / FX * U, cy = s.y / FX * U, R = d.range / FX * U;
+        g.circle(cx, cy, R).fill({ color: 0xFF3B30, alpha: 0.13 }).circle(cx, cy, R).stroke({ width: 5, color: 0xFFFFFF, alpha: 0.85 }).circle(cx, cy, R - 4).stroke({ width: 4, color: 0xFF3B30, alpha: 0.9 });
+        if (d.min) g.circle(cx, cy, d.min / FX * U).fill({ color: 0x1B2A1B, alpha: 0.28 }).circle(cx, cy, d.min / FX * U).stroke({ width: 3, color: 0xFFFFFF, alpha: 0.6 });
+        this.isoMarks.addChild(g); this.chip.ring = g;
+      }
+      cue('ui'); this.placeChip();
+    }
+    hideChip() { const c = this.chip; if (!c) return; if (c.ring) c.ring.destroy(); this.chip = null; if (this.el && this.el.chipEl) this.el.chipEl.hidden = true; }
+    placeChip() {
+      const c = this.chip; if (!c || !this.el) return;
+      const v = c.v, el = this.el.chipEl;
+      if (!v.alive || performance.now() - c.at > 6500) { this.hideChip(); return; }
+      if (v.hp !== c.hp) { c.hp = v.hp; el.querySelector('.bv-chip-hp i').style.transform = 'scaleX(' + clamp(v.hp / v.max, 0, 1) + ')'; el.querySelector('.bv-chip-hpn').textContent = number(Math.max(0, Math.round(v.hp))) + ' / ' + number(v.max); }
+      const z = this.cam.z, sx = (v.x - this.cam.x) * z + this.cx, sy = (v.y - v.top - 14 - this.cam.y) * z + this.cy, w = el.offsetWidth || 200, h = el.offsetHeight || 80;
+      const x = clamp(sx - w / 2, 6, this.vw - w - 6), below = sy - h - 6 < this.inTop, y = below ? Math.min(this.vh - this.inBottom - h - 4, (v.y + HH - this.cam.y) * z + this.cy + 8) : sy - h - 6;
+      el.style.transform = 'translate(' + Math.round(x) + 'px,' + Math.round(y) + 'px)';
+    }
+    // a small number over what was just hurt (drawn text, a handful at most, reused)
+    number(x, y, n) {
+      if (this.reduced || !this.L || n <= 0) return;
+      const live = this.nums.filter(q => q.on).length; if (live >= (this.phone ? 5 : 9)) return;
+      let q = this.nums.find(k => !k.on);
+      if (!q) { let t; try { t = new PIXI.Text({ text: '', style: { fontFamily: 'Barlow Condensed, Arial Narrow, sans-serif', fontSize: 26, fontWeight: '700', fill: 0xFFF3D0, stroke: { color: 0x2B1B08, width: 5, join: 'round' } } }); } catch (e) { return; } t.anchor.set(0.5, 1); q = { t, on: false }; this.L.bars.addChild(t); this.nums.push(q); }
+      q.t.text = '-' + n; q.on = true; q.x = x + (this.crand() - 0.5) * 14; q.y = y; q.age = 0; q.t.visible = true;
+    }
+    drawNums(dt) {
+      for (const q of this.nums) { if (!q.on) continue; q.age += dt; const p = q.age / 760; if (p >= 1) { q.on = false; q.t.visible = false; continue; } const k = clamp(0.4 / this.cam.z, 0.24, 0.8); q.t.scale.set(k * (p < 0.15 ? 0.7 + 2 * p : 1)); q.t.position.set(q.x, q.y - 20 * ease(p)); q.t.alpha = p < 0.6 ? 0.92 : 0.92 * (1 - (p - 0.6) / 0.4); }
+    }
+    // ---- the first battle's three steps, shown until gone through once; "?" brings them back
+    coachSeen() { try { return localStorage.getItem('bv.coach') === '1'; } catch (e) { return true; } }
+    startCoach(force) {
+      if (this.mode !== 'fight' || !this.el || !this.el.coach) return;
+      if (!this.order || !this.order.length) return;
+      if (!force && this.coachSeen()) return;                // the notice at the start says it in a line
+      this.hint('', 0); this.coach(this.firstDrop ? 3 : 1);
+    }
+    coach(n) {
+      const el = this.el && this.el.coach; if (!el) return;
+      clearTimeout(this.coachT); this.coachStep = n;
+      if (!n) { el.hidden = true; this.root.removeAttribute('data-coach'); return; }
+      const units = String(this.word('units', 'units')).toLowerCase(), hero = this.order.some(r => this.battle.heroes[r]);
+      const text = n === 1 ? ['Pick a card', 'Each card is one kind of ' + units + '. Tap the one to send first.'] : n === 2 ? ['Tap the glowing ' + this.groundW, 'Your ' + units + ' enter where you tap, at the edge of the ' + this.place + '. Hold to send many.'] : ['They fight on their own', hero ? 'Send the rest in where it helps. Tap your hero\'s card once he is in to fire his ability.' : 'Send the rest in where it helps. Tap a ' + this.word('building', 'building') + ' to see what it does.'];
+      el.innerHTML = '<span class="bv-coach-n">' + n + ' of 3</span><b>' + esc(text[0]) + '</b><span class="bv-coach-t">' + esc(text[1]) + '</span><span class="bv-coach-row"><button type="button" class="bv-btn bv-ghost" data-bv="coach-skip">Skip</button>' + (n === 3 ? '<button type="button" class="bv-btn bv-primary" data-bv="coach-done">Got it</button>' : '') + '</span><i class="bv-coach-arrow" aria-hidden="true"></i>';
+      el.dataset.step = n; el.hidden = false; this.root.dataset.coach = n;
+      if (n === 3) this.coachT = setTimeout(() => this.coachDone(), 9000);
+    }
+    coachDone() { try { localStorage.setItem('bv.coach', '1'); } catch (e) { /* private mode: shown again next time */ } this.coach(0); }
+    buildLegend() {
+      const el = this.el && this.el.legend; if (!el) return;
+      const dot = c => '<i class="bv-dot" style="background:' + c + '"></i>', pic = k => { try { return '<img alt="" src="' + drawMark(k, k === 'hub' ? '#F2B01E' : '#E0322B', k === 'hub' ? '#4A2C00' : '#FFFFFF').toDataURL() + '">'; } catch (e) { return dot('#E0322B'); } };
+      const D = (this.world.defences) || {}, nm = (k, d) => (D[k] && D[k].name) || d, units = this.word('units', 'Units');
+      el.innerHTML = '<b class="bv-legend-h">What the marks mean</b><ul>' +
+        '<li>' + pic('hub') + '<span>' + esc(this.words.townCentre || 'Town centre') + ': one star</span></li>' +
+        '<li>' + pic('tower') + '<span>' + esc(nm('tower', 'Tower')) + ': shoots one attacker</span></li>' +
+        '<li>' + pic('artillery') + '<span>' + esc(nm('artillery', 'Artillery')) + ': hurts groups</span></li>' +
+        '<li>' + pic('guard') + '<span>' + esc(nm('guard', 'Guard house')) + ': sends out defenders</span></li>' +
+        '<li>' + dot(this.mineCss) + '<span>Your ' + esc(String(units).toLowerCase()) + ' and where they may enter</span></li>' +
+        '<li>' + dot('#FF3B30') + '<span>Defenders and their reach</span></li>' +
+        '<li>' + dot('#FFE14A') + '<span>Yellow outline: under attack now</span></li></ul>';
     }
     left(role) { const b = this.battle, H = b.heroes[role]; return H ? (H.has && H.u < 0 ? 1 : 0) : (b.pool[role] || 0); }
     get anyLeft() { return this.order ? this.order.some(r => this.left(r) > 0) : false; }
@@ -1307,12 +1487,13 @@ const BattleView = (() => {
     drop(role, x, y) {
       const b = this.battle, B = this.B, p = this.toWorld(x, y);
       if (this.mode !== 'fight' || b.over || this.commands.length >= B.rules.maxCommands - 3) return false;
-      if (!B.canDrop(b, x, y)) { this.zoneFlash = this.vt; this.ripple(p.x, p.y, false); cue('deny'); this.hint(this.word('tooClose', 'Too close to the town. Send them in outside the red line'), 1800); return false; }
+      if (!B.canDrop(b, x, y)) { this.zoneFlash = this.vt; this.ripple(p.x, p.y, false); cue('deny'); this.hint('Too close to the ' + this.place + '. Tap the glowing ' + this.groundW + ' further out', 1800); return false; }
       const cmd = { t: b.t, kind: 'drop', role, x, y };
       if (!B.command(b, cmd)) return false;
       this.commands.push(cmd);
       const u = b.U[b.U.length - 1]; if (u && !this.U[u.i]) this.unitView(u);
-      this.ripple(p.x, p.y, true); cue('drop', this.order.indexOf(role));
+      this.ripple(p.x, p.y, true); cue('drop', this.order.indexOf(role)); this.dropAt = this.vt;
+      if (this.coachStep === 1 || this.coachStep === 2) this.coach(3);
       if (!this.firstDrop) { this.firstDrop = true; this.hint('', 0); this.banner(esc(this.word('battle', 'Battle')) + '!', 'go', 900); }
       this.refreshBar();
       return true;
@@ -1335,11 +1516,16 @@ const BattleView = (() => {
       const b = this.battle, B = this.B, bar = this.el.bar, ids = Object.keys(b.pool).filter(r => b.pool[r] > 0).concat(Object.keys(b.heroes).filter(h => b.heroes[h].has));
       this.order = ids;
       if (!bar) return;
+      if (!ids.length) {                                    // nobody to send: say so, and where to get them
+        bar.classList.add('bv-bar-empty');
+        bar.innerHTML = '<div class="bv-noarmy"><b>You have no ' + esc(String(this.word('units', 'troops')).toLowerCase()) + ' yet</b><span>Train an army first. It takes a moment, and then this ' + esc(this.place) + ' is yours to attack.</span><button type="button" class="bv-btn bv-primary" data-bv="train">' + esc(this.word('train', 'Train') + ' an army') + '</button></div>';
+        this.measure(); this.fit(!this.firstFit); this.firstFit = true; return;
+      }
       bar.innerHTML = `<div class="bv-pick" aria-live="polite"></div><div class="bv-cards">` + ids.map((r, n) => {
         const hero = !!b.heroes[r], H = hero ? (this.world.heroes && this.world.heroes[r]) || {} : null;
         return `<button type="button" class="bv-unit${hero ? ' bv-hero' : ''}" data-bv="unit" data-role="${r}" aria-pressed="false" title="${esc(this.unitName(r))}" aria-label="${esc(this.unitName(r))}">` +
           `<span class="bv-pic"><canvas width="192" height="224"></canvas></span>${emblem(r)}<span class="bv-lv num">${b.levels[r] || 1}</span>` +
-          (hero ? `<span class="bv-ab">${esc(H.abilityName || b.heroes[r].ability)}</span><span class="bv-hp"><i></i></span>` : `<span class="bv-n num"></span>`) + `</button>`;
+          (hero ? `<span class="bv-ab">${esc(H.abilityName || b.heroes[r].ability)}</span><span class="bv-hp"><i></i></span>` : `<span class="bv-n num"></span>`) + `<span class="bv-nm">${esc(this.unitName(r))}</span></button>`;
       }).join('') + `</div>`;
       for (const btn of bar.querySelectorAll('.bv-unit')) this.cardPicture(btn.querySelector('canvas'), btn.dataset.role);
       this.select(ids[0] || null); this.refreshBar();
@@ -1390,6 +1576,7 @@ const BattleView = (() => {
       // the percent follows what has been seen to fall, not what the core already knows
       let down = 0; for (const v of this.S) if (!v.alive && v.fall < 0 && b.S[v.i].counts) down++; else if (v.fall >= 0 && b.S[v.i].counts) down++;
       const pct = b.over && this.resultShown ? Math.floor(b.down * 100 / b.total) : Math.floor(down * 100 / b.total);
+      if (el.goals && el.goals.length) { const hub = this.hubView || (this.hubView = this.S.find(v => v.id === 'hub')), g = (pct >= 50 ? 1 : 0) | (hub && !hub.alive ? 2 : 0) | (pct >= 100 ? 4 : 0); if (g !== this.shownGoals) { this.shownGoals = g; el.goals.forEach((n, i) => n.classList.toggle('on', !!(g & (1 << i)))); } }
       if (pct !== this.shownPct) { this.shownPct = pct; el.pct.textContent = pct + '%'; el.pct.classList.remove('bump'); void el.pct.offsetWidth; el.pct.classList.add('bump'); }
       if (el.track) { const f = b.start < 0 ? 0 : clamp((b.t - b.start) / this.B.rules.FIGHT_TICKS, 0, 1); if (Math.abs(f - (this.trackF || 0)) > 0.002 || b.over) { this.trackF = f; el.track.style.transform = `scaleX(${b.over ? 1 : f})`; } }
       if (this.el.bar && this.vt - (this.heroAt || 0) > 200) {   // the heroes' cards: health, and how long an ability still holds
@@ -1405,7 +1592,15 @@ const BattleView = (() => {
       const btn = e.target.closest('[data-bv]'); if (!btn || btn.disabled) return;
       const b = this.battle;
       switch (btn.dataset.bv) {
-        case 'unit': { const r = btn.dataset.role, H = b.heroes[r]; cue('ui'); if (H && H.u >= 0) { if (!this.fire(r)) this.hint('', 0); } else this.select(r); break; }
+        case 'unit': { const r = btn.dataset.role, H = b.heroes[r]; cue('ui'); if (H && H.u >= 0) { if (!this.fire(r)) this.hint('', 0); } else { this.select(r); if (this.coachStep === 1) this.coach(2); } break; }
+        case 'help': cue('ui'); if (this.coachStep) this.coach(0); else this.startCoach(true); break;
+        case 'coach-skip': case 'coach-done': cue('ui'); this.coachDone(); break;
+        case 'legend': { cue('ui'); this.hideChip(); const on = this.el.legend.hidden; this.el.legend.hidden = !on; btn.setAttribute('aria-pressed', String(on)); break; }
+        case 'centre': cue('ui'); this.recentre(); break;
+        case 'follow': cue('ui'); this.setFollow(!this.follow); break;
+        case 'train': { cue('ui'); this.close(); setTimeout(() => { try { if (typeof BattlePanel !== 'undefined') BattlePanel.open('army'); } catch (x) { /* the panel is the game's own */ } }, 80); break; }
+        case 'replay': { cue('ui'); const o = this.o, cmds = this.commands.slice(); this.close(); setTimeout(() => open(Object.assign({}, o, { mode: 'replay', commands: cmds, onEnd: null, onClose: null, speed: 2 })), 120); break; }
+        case 'attack': { cue('ui'); this.close(); setTimeout(() => { try { if (typeof BattlePanel !== 'undefined') { BattlePanel.open('attack'); setTimeout(() => { const q = document.querySelector('#panel [data-act="find"], #panel [data-act="next"]'); if (q && typeof Battle !== 'undefined' && !Battle.match) q.click(); }, 260); } } catch (x) { /* the panel is the game's own */ } }, 80); break; }
         case 'end': if (b.over) break; cue('ui'); this.confirming = true; this.el.confirm.hidden = false; this.el.confirm.querySelector('.bv-q').textContent = b.start < 0 ? 'Leave without a fight?' : `End the battle now? You keep the ${String(this.word('stars', 'stars')).toLowerCase()} you have won.`; this.el.confirm.querySelector('[data-bv="quit"]').textContent = this.word('surrender', 'End Battle'); this.el.confirm.querySelector('[data-bv="stay"]').focus(); break;
         case 'stay': cue('ui'); this.confirming = false; this.el.confirm.hidden = true; break;
         case 'quit': this.confirming = false; this.el.confirm.hidden = true; this.end(); break;
@@ -1434,7 +1629,7 @@ const BattleView = (() => {
     finish() {
       if (this.ended) return;
       this.ended = true; this.hold = null; this.confirming = false; if (this.el.confirm) this.el.confirm.hidden = true;
-      this.hint('', 0); this.root.dataset.phase = 'over';
+      this.hint('', 0); this.root.dataset.phase = 'over'; this.coach(0); this.hideChip();
       this.result = this.B.result(this.battle);
       this.callEnd();
       clearTimeout(this.resultT); this.resultT = setTimeout(() => this.showResult(), document.hidden ? 0 : 1400);
@@ -1453,10 +1648,12 @@ const BattleView = (() => {
       const title = replay ? (W.replay || 'Replay') : win ? (W.victory || 'Victory') : (W.defeat || 'Defeat');
       this.el.result.innerHTML = `<div class="bv-card bv-res" data-win="${win ? 1 : 0}" data-replay="${replay ? 1 : 0}"><div class="bv-res-rays" aria-hidden="true"></div>` +
         `<div class="bv-res-ribbon"><h2 class="bv-res-title">${esc(title)}</h2></div>` +
+        (!replay && this.hasBattleArt(win ? 'x_emblem_victory' : 'x_emblem_defeat') ? `<img class="bv-res-emblem" alt="" src="${esc(this.packUrl('battle', win ? 'x_emblem_victory' : 'x_emblem_defeat', 256))}">` : '') +
         `<div class="bv-stars bv-res-stars" role="img" aria-label="${r.stars} of 3 ${esc(W.stars || 'Stars')}">${[0, 1, 2].map(() => `<i>${SVG.star}</i>`).join('')}</div>` +
         `<div class="bv-res-pct"><b class="num">0%</b><span>destroyed</span></div>` +
+        `<ul class="bv-res-why">${[[r.pct >= 50, 'Half the ' + this.place + ' destroyed'], [!!r.hubDown, (W.townCentre || 'Town centre') + ' destroyed'], [r.pct >= 100, 'Everything destroyed']].map(g => `<li data-on="${g[0] ? 1 : 0}">${g[0] ? SVG.tick : SVG.close}<span>${esc(g[1])}</span></li>`).join('')}</ul>` +
         `<div class="bv-res-rows"></div><p class="bv-res-note"></p>` +
-        `<div class="bv-row">${replay ? `<button type="button" class="bv-btn bv-ghost" data-bv="again">${SVG.again}<span>${esc(W.replay || 'Watch Again')}</span></button>` : ''}<button type="button" class="bv-btn bv-primary" data-bv="home">${replay ? 'Close' : 'Return Home'}</button></div></div>`;
+        `<div class="bv-row bv-res-acts">${replay ? `<button type="button" class="bv-btn bv-ghost" data-bv="again">${SVG.again}<span>${esc(W.replay || 'Watch Again')}</span></button>` : (this.commands.some(c => c.kind === 'drop') ? `<button type="button" class="bv-btn bv-ghost" data-bv="replay">${SVG.play}<span>Watch replay</span></button>` : '') + `<button type="button" class="bv-btn bv-ghost" data-bv="attack">${SVG.flag}<span>Attack again</span></button>`}<button type="button" class="bv-btn bv-primary" data-bv="home">${replay ? 'Close' : 'Return Home'}</button></div></div>`;
       this.el.result.dataset.win = win && !replay ? '1' : '0';
       // a win rains confetti in the team's colour and gold (CSS only; none when motion is reduced)
       if (win && !replay && !this.reduced) {
@@ -1516,7 +1713,7 @@ const BattleView = (() => {
       if (this.mode === 'fight' && b && !b.over) { const cmd = { t: b.t, kind: 'end' }; if (this.B.command(b, cmd)) this.commands.push(cmd); }
       if (b) { this.result = this.B.result(b); this.callEnd(); }
       this.dead = true;
-      cancelAnimationFrame(this.raf); clearInterval(this.awayT); clearTimeout(this.resultT); clearTimeout(this.hintT); clearTimeout(this.bannerT); for (const t of this.resT || []) clearTimeout(t);
+      cancelAnimationFrame(this.raf); clearInterval(this.awayT); clearTimeout(this.resultT); clearTimeout(this.hintT); clearTimeout(this.bannerT); clearTimeout(this.coachT); for (const t of this.resT || []) clearTimeout(t);
       for (const [t, type, fn, opt] of this.listeners) t.removeEventListener(type, fn, opt);
       this.listeners = []; if (this.ro) this.ro.disconnect();
       this.freeScene();

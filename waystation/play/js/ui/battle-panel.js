@@ -155,7 +155,7 @@ const BattlePanel = (() => {
       return `<ol class="bt-steps" aria-label="Your first battle">` +
         step(1, f.army, !f.army, f.army ? 'Your army is in camp' : f.training ? 'Your army is training' : `<button type="button" class="linkish" data-tabgo="army">${esc(W('train', 'Train'))} an army</button>`) +
         step(2, f.match, f.army && !f.match, 'Find a rival and look the station over') +
-        step(3, false, f.army && f.match, 'Attack: tap outside the red line to send your army in') + `</ol>`;
+        step(3, false, f.army && f.match, 'Attack: tap the glowing deck at the station’s edge to send your fleet in') + `</ol>`;
     };
     // the scout's report on the rival on the card: what defends the station and what a plain attack would come to
     const ODDS = { easy: ['An easy target', 'good'], good: ['A good chance', 'good'], even: ['An even fight', 'warn'], hard: ['A hard fight', 'bad'], veryhard: ['Very hard', 'bad'] };
@@ -188,13 +188,13 @@ const BattlePanel = (() => {
       } else {
         const o = m.opponent, lg = BC.league(o.trophies);
         h += `<div class="bt-rival"><div class="bt-thumb" data-thumb="${esc(m.id)}"></div>` +
-          `<div class="bt-rival-head">${badge(lg, 40)}<div class="bt-rival-main"><div class="bt-rival-name">${esc(o.name)}</div>${m.revenge ? `<span class="bt-rev-mark">${glyph('revenge', 12)}Revenge</span>` : ''}<div class="bt-rival-sub micro">${esc(o.league || lg.name)} ${MIDDOT} ${esc(W('townCentre', 'Station'))} level ${m.base.level}</div></div>${Battle.canReport({ kind: 'rival' }) ? flag('rival') : ''}${troph(o.trophies)}</div>` +
+          `<div class="bt-rival-head">${badge(lg, 40)}<div class="bt-rival-main"><span class="bt-rival-kind micro">${o.real ? 'Another player\u2019s station' : 'Rival station'}</span><div class="bt-rival-name">${esc(o.name)}</div>${m.revenge ? `<span class="bt-rev-mark">${glyph('revenge', 12)}Revenge</span>` : ''}<div class="bt-rival-sub micro">${esc(o.league || lg.name)} ${MIDDOT} ${esc(W('townCentre', 'Station'))} level ${m.base.level}</div></div>${Battle.canReport({ kind: 'rival' }) ? flag('rival') : ''}${troph(o.trophies)}</div>` +
           `<div class="bt-pays"><div class="bt-pays-row head"><span class="tile-lbl">${esc(W('victory', 'Victory'))} pays</span></div>` +
           m.loot.map((l, i) => `<div class="bt-pays-row">${stars(i + 1, 14)}<span class="bt-pays-loot">${troph(l.trophies != null ? l.trophies : m.win, true)}${coin(l.money)}${medal(l.medals)}</span></div>`).join('') +
           `<div class="bt-pays-row foot"><span class="tile-lbl">${esc(W('defeat', 'Defeat'))}</span>${troph(m.lose, true)}</div></div>` + scoutCard(m) +
           `<div class="bt-actions"><button type="button" class="btn big" data-act="next"${M.busy ? ' disabled' : ''}><span>${esc(W('next', 'Next'))}</span>${coin(Battle.nextFee())}</button>` +
-          `<button type="button" class="btn big primary bt-go" data-act="attack"${M.busy || Battle.fighting ? ' disabled' : ''}>${glyph('battle', 18)}<span>${esc(W('attack', 'Attack'))}</span></button></div>` +
-          (can.ok ? '' : `<p class="bt-note warn">${icon('warn', 14)}<span>${esc(why(can))}${can.why === 'empty' ? `. <button type="button" class="linkish" data-tabgo="army">${esc(W('train', 'Train'))}</button>` : ''}</span></p>`) + `</div>`;
+          (can.ok || can.why !== 'empty' ? `<button type="button" class="btn big primary bt-go" data-act="attack"${M.busy || Battle.fighting ? ' disabled' : ''}>${glyph('battle', 18)}<span>${esc(W('attack', 'Attack'))}</span></button>` : `<button type="button" class="btn big primary bt-go bt-train-first" data-tabgo="army"><span>${esc(W('train', 'Train'))} an army</span></button>`) + `</div>` +
+          (can.ok ? '' : `<p class="bt-note warn">${icon('warn', 14)}<span>${can.why === 'empty' ? 'You have no ' + esc(String(W('units', 'troops')).toLowerCase()) + ' yet. Train an army in the ' + esc(W('army', 'Army')) + ' tab, then come back to attack this station.' : esc(why(can))}</span></p>`) + `</div>`;
       }
       h += shelf(W('army', 'Army'), null) + campLine() + armyStrip();
       paint(F.body, h, sig, 'attack');
