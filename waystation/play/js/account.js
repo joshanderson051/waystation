@@ -591,16 +591,27 @@ const Account = (() => {
     return r;
   }
 
+  // Meta ad measurement (adtrack.js): only for a player who came from one of our ads. The account server sends the same
+  // CompleteRegistration (reg.<user id>) itself; Meta keeps one.
+  function adIds() {
+    try { const a = typeof window !== 'undefined' && window.AdTrack; if (!a || !a.active) return null; const i = a.ids(); return i && (i.fbc || i.fbp) ? i : null; } catch (e) { return null; }
+  }
+  function adSignup(user) {
+    try { const a = typeof window !== 'undefined' && window.AdTrack; if (a && a.active && user && user.id) a.track('CompleteRegistration', {}, { eventId: `reg.${user.id}`, relay: false }); } catch (e) { /* never in the way */ }
+  }
+
   async function signup(email, password) {
     bindOnce();
     if (!state.available) return unavailable();
     if (!validEmail(email)) return fail('Enter a valid email address', { code: 'bad-email' });
     if (typeof password !== 'string' || password.length < 10) return fail('Use a password of at least 10 characters', { code: 'weak-password' });
     let data;
-    try { data = await call('/signup', { method: 'POST', auth: false, body: { email: cleanEmail(email), password } }); }
+    const ad = adIds();
+    try { data = await call('/signup', { method: 'POST', auth: false, body: { email: cleanEmail(email), password, ...(ad ? { ad } : {}) } }); }
     catch (err) { return netFail(err); }
     clearMarker();
     setSignedIn(data.user, data.token);
+    adSignup(data.user);
     const r = meta() ? await runPush({ baseVersion: 0, force: true }) : fail('no-profile');
     return { ok: true, recovery: data.recovery, user: { ...state.user }, status: r.ok ? 'local' : r.status || 'local' };
   }
