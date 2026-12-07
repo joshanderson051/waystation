@@ -31,6 +31,8 @@ const BattleView = (() => {
   const MAX_STEPS = 24;                                      // ticks drawn with their events in one frame; more than that is caught up silently
   const HOLD_MS = 230, HOLD_EVERY = 115, TAP_SLOP = 9;       // a held finger starts dropping after this long, then this often; a tap may wander this far
   const BAKE = 3;                                            // stand-in pictures are drawn at this many texture px per world px
+  const PX_M = 31;                                           // world px a metre, for units photographed from models (a man of 1.75 m: 54 px)
+  const ATK_MS = 560, FALL_MS = 900;                         // how long a modelled unit's attack and fall play
 
   const clamp = (v, a, b) => v < a ? a : v > b ? b : v, lerp = (a, b, t) => a + (b - a) * t;
   const ease = t => 1 - (1 - t) * (1 - t) * (1 - t), rand = (a, b) => a + Math.random() * (b - a);
@@ -59,13 +61,14 @@ const BattleView = (() => {
   // ---------------------------------------------------------------- drawing stand-ins (2D canvas, baked once a fight)
   function canvas(w, h) { const c = document.createElement('canvas'); c.width = Math.max(1, Math.ceil(w)); c.height = Math.max(1, Math.ceil(h)); return c; }
   // Brighter and cleaner than the photographs they come from: saturation and a lift, by hand (Safari has no ctx.filter).
-  function brighten(cv, sat, lift) {
+  function brighten(cv, sat, lift, con) {
+    con = con || 1;
     try {
       const g = cv.getContext('2d', { willReadFrequently: true }), im = g.getImageData(0, 0, cv.width, cv.height), d = im.data;
       for (let i = 0; i < d.length; i += 4) {
         if (!d[i + 3]) continue;
         const r = d[i], gr = d[i + 1], b = d[i + 2], l = 0.3 * r + 0.59 * gr + 0.11 * b;
-        d[i] = clamp((l + (r - l) * sat) * lift, 0, 255); d[i + 1] = clamp((l + (gr - l) * sat) * lift, 0, 255); d[i + 2] = clamp((l + (b - l) * sat) * lift, 0, 255);
+        const C = v => (v - 128) * con + 128; d[i] = clamp(C((l + (r - l) * sat) * lift), 0, 255); d[i + 1] = clamp(C((l + (gr - l) * sat) * lift), 0, 255); d[i + 2] = clamp(C((l + (b - l) * sat) * lift), 0, 255);
       }
       g.putImageData(im, 0, 0);
     } catch (e) { /* a picture from another origin cannot be read: it stays as it is */ }
@@ -133,23 +136,64 @@ const BattleView = (() => {
     else B.gable(-a - 0.04, -a - 0.04, a + 0.04, a + 0.04, z, z + 15, ROOF);
     return { cv, ax: ox / w, ay: oy / h };
   }
-  function drawRubble(seed, big) {
+  // The battlefield's own ground (world.ground in the world's battle content): painted here, tileable, bright and clean,
+  // with soft patches of colour and a sprinkle of small things, so the figures stand out the way they do in the best
+  // mobile strategy games. { base, light, dark, specks: [colours], tufts: true|false, plates: true (a station deck) }.
+  function paintGround(G, n) {
+    const c = canvas(n, n), g = c.getContext('2d');
+    let st = 0x9E3779B9; const r = () => { st ^= st << 13; st >>>= 0; st ^= st >>> 17; st ^= st << 5; st >>>= 0; return st / 4294967296; };
+    const wrap = (fn) => { for (const dx of [-n, 0, n]) for (const dy of [-n, 0, n]) fn(dx, dy); };   // everything near an edge is drawn again on the far side
+    g.fillStyle = G.base; g.fillRect(0, 0, n, n);
+    if (G.plates) {
+      const P = n / 4;
+      for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) {
+        const k = r(); g.fillStyle = k < 0.33 ? G.light : k < 0.66 ? G.base : mix(G.base, G.dark, 0.35); g.fillRect(x * P + 2, y * P + 2, P - 4, P - 4);
+        const gr = g.createLinearGradient(x * P, y * P, x * P + P, y * P + P); gr.addColorStop(0, 'rgba(255,255,255,.18)'); gr.addColorStop(1, 'rgba(0,0,0,.08)'); g.fillStyle = gr; g.fillRect(x * P + 2, y * P + 2, P - 4, P - 4);
+        g.fillStyle = G.dark; for (const [bx, by] of [[10, 10], [P - 10, 10], [10, P - 10], [P - 10, P - 10]]) { g.beginPath(); g.arc(x * P + bx, y * P + by, 2.6, 0, TAU); g.fill(); }
+        if (r() < 0.05) { g.save(); g.beginPath(); g.rect(x * P + 2, y * P + P - 16, P - 4, 12); g.clip(); for (let i = -2; i < P / 10 + 2; i++) { g.fillStyle = i % 2 ? '#F2C230' : '#2A2D33'; g.beginPath(); g.moveTo(x * P + i * 10, y * P + P - 4); g.lineTo(x * P + i * 10 + 10, y * P + P - 16); g.lineTo(x * P + i * 10 + 20, y * P + P - 16); g.lineTo(x * P + i * 10 + 10, y * P + P - 4); g.fill(); } g.restore(); }
+      }
+      g.strokeStyle = G.dark; g.lineWidth = 3; for (let i = 0; i <= 4; i++) { g.beginPath(); g.moveTo(i * P, 0); g.lineTo(i * P, n); g.moveTo(0, i * P); g.lineTo(n, i * P); g.stroke(); }
+      for (let i = 0; i < 10; i++) { const x = Math.floor(r() * 4) * P, y = Math.floor(r() * 4) * P + P * (0.2 + r() * 0.6); g.fillStyle = 'rgba(92,224,255,.95)'; g.fillRect(x - 2, y - 5, 4, 10); g.fillStyle = 'rgba(92,224,255,.25)'; g.fillRect(x - 5, y - 9, 10, 18); }
+      return c;
+    }
+    // soft patches, large: lighter and darker blobs, each drawn on all sides so the tile meets itself
+    for (let i = 0; i < 26; i++) {
+      const x = r() * n, y = r() * n, rad = n * (0.08 + r() * 0.16), col = r() < 0.55 ? G.light : G.dark, a = 0.45 + r() * 0.35;
+      wrap((dx, dy) => { const gr = g.createRadialGradient(x + dx, y + dy, 0, x + dx, y + dy, rad); const [R, Gg, B] = rgb(col); gr.addColorStop(0, `rgba(${R},${Gg},${B},${a})`); gr.addColorStop(1, `rgba(${R},${Gg},${B},0)`); g.fillStyle = gr; g.beginPath(); g.arc(x + dx, y + dy, rad, 0, TAU); g.fill(); });
+    }
+    // tufts: little fans of blades, lighter on top
+    if (G.tufts !== false) for (let i = 0; i < n * 0.55; i++) {
+      const x = r() * n, y = r() * n, s = 3 + r() * 4, dark = mix(G.dark, '#000000', 0.12), lite = mix(G.light, '#ffffff', 0.25);
+      wrap((dx, dy) => { if (x + dx < -12 || x + dx > n + 12 || y + dy < -12 || y + dy > n + 12) return; g.lineCap = 'round'; for (let b = -2; b <= 2; b++) { g.strokeStyle = b % 2 ? dark : lite; g.lineWidth = 1.6; g.beginPath(); g.moveTo(x + dx + b * 0.8, y + dy); g.lineTo(x + dx + b * s * 0.45, y + dy - s * (1 - Math.abs(b) * 0.15)); g.stroke(); } });
+    }
+    // specks: flowers, pebbles, petals; few
+    const sp = G.specks || [];
+    for (let i = 0; i < n * 0.06 && sp.length; i++) {
+      const x = r() * n, y = r() * n, col = sp[Math.floor(r() * sp.length)], s = 1.3 + r() * 1.3;
+      wrap((dx, dy) => { if (x + dx < -6 || x + dx > n + 6 || y + dy < -6 || y + dy > n + 6) return; g.fillStyle = 'rgba(0,0,0,.18)'; g.beginPath(); g.ellipse(x + dx + 0.8, y + dy + 1.2, s, s * 0.7, 0, 0, TAU); g.fill(); g.fillStyle = col; g.beginPath(); g.arc(x + dx, y + dy, s, 0, TAU); g.fill(); g.fillStyle = 'rgba(255,255,255,.55)'; g.beginPath(); g.arc(x + dx - s * 0.35, y + dy - s * 0.35, s * 0.35, 0, TAU); g.fill(); });
+    }
+    return c;
+  }
+  // a station's wreckage: plates of hull metal, a few still glowing
+  const METAL_A = { top: '#C9D3DE', left: '#8E9BAA', right: '#6F7B89' }, METAL_B = { top: '#9AA6B4', left: '#6A7584', right: '#535D6A' }, METAL_HOT = { top: '#FFB25A', left: '#E2742A', right: '#B5531C' };
+  function drawRubble(seed, big, metal) {
     const s = 2, w = 2 * HW * s, h = 2 * HH * s + 20 * s, cv = canvas(w, h), g = cv.getContext('2d'), ox = w / 2, oy = h - HH * s;
     let st = seed * 7919 + 13; const r = () => { st = (st * 1103515245 + 12345) & 0x7fffffff; return st / 0x7fffffff; };
     g.save(); g.translate(ox, oy); g.scale(1, RATIO);
-    const gr = g.createRadialGradient(0, 0, 4 * s, 0, 0, HW * s * 0.95); gr.addColorStop(0, 'rgba(34,26,18,.72)'); gr.addColorStop(0.6, 'rgba(44,34,22,.45)'); gr.addColorStop(1, 'rgba(48,36,24,0)');
+    const gr = g.createRadialGradient(0, 0, 4 * s, 0, 0, HW * s * 0.95); gr.addColorStop(0, 'rgba(60,44,28,.5)'); gr.addColorStop(0.6, 'rgba(70,52,32,.28)'); gr.addColorStop(1, 'rgba(70,52,32,0)');
     g.fillStyle = gr; g.beginPath(); g.arc(0, 0, HW * s, 0, TAU); g.fill(); g.restore();
     const B = Blocks(g, ox, oy, s), n = big ? 30 : 20;
     const stones = []; for (let i = 0; i < n; i++) stones.push([(r() - 0.5) * 0.74, (r() - 0.5) * 0.74, 0.025 + r() * r() * 0.075, 1 + r() * r() * (big ? 7 : 5), r()]);
     stones.sort((a, b) => (a[0] + a[1]) - (b[0] + b[1]));
-    for (const [x, y, k, z, c] of stones) { const m = c < 0.35 ? MAT[1] : c < 0.6 ? TIMBER : c < 0.8 ? ROOF : MAT[2]; B.box(x - k, y - k * (0.6 + c * 0.6), x + k, y + k * (0.6 + c * 0.6), 0, z, tone(m, -0.2 - c * 0.14)); }
-    for (let i = 0; i < (big ? 5 : 3); i++) { const a = B.P((r() - 0.5) * 0.6, (r() - 0.5) * 0.6, 2), d = (r() - 0.5) * 2; g.lineCap = 'round'; g.strokeStyle = 'rgba(40,24,10,.85)'; g.lineWidth = 3.4 * s; g.beginPath(); g.moveTo(a[0] - 9 * s, a[1] - d * 3 * s); g.lineTo(a[0] + 9 * s, a[1] + d * 3 * s); g.stroke(); g.strokeStyle = '#7A5630'; g.lineWidth = 2.2 * s; g.stroke(); }   // a few fallen beams
+    for (const [x, y, k, z, c] of stones) { const m = metal ? (c < 0.5 ? METAL_A : c < 0.85 ? METAL_B : METAL_HOT) : c < 0.35 ? MAT[1] : c < 0.6 ? TIMBER : c < 0.8 ? ROOF : MAT[2]; B.box(x - k, y - k * (0.6 + c * 0.6), x + k, y + k * (0.6 + c * 0.6), 0, z, tone(m, -0.04 - c * 0.1)); }
+    if (!metal) for (let i = 0; i < (big ? 5 : 3); i++) { const a = B.P((r() - 0.5) * 0.6, (r() - 0.5) * 0.6, 2), d = (r() - 0.5) * 2; g.lineCap = 'round'; g.strokeStyle = 'rgba(40,24,10,.85)'; g.lineWidth = 3.4 * s; g.beginPath(); g.moveTo(a[0] - 9 * s, a[1] - d * 3 * s); g.lineTo(a[0] + 9 * s, a[1] + d * 3 * s); g.stroke(); g.strokeStyle = '#7A5630'; g.lineWidth = 2.2 * s; g.stroke(); }   // a few fallen beams
     return { cv, ax: 0.5, ay: oy / h };
   }
 
   // The small pictures every effect is made of, on one sheet so they draw in one batch.
   const FX_CELLS = { puff: [0, 0, 64, 64], glow: [64, 0, 64, 64], ring: [128, 0, 128, 128], shade: [0, 64, 64, 32], tring: [64, 64, 64, 32], spark: [0, 96, 16, 16], chunk: [16, 96, 12, 12], arrow: [32, 96, 28, 8],
-    stone: [0, 112, 16, 16], plus: [16, 112, 16, 16], star: [32, 104, 24, 24], bolt: [64, 96, 28, 8], white: [96, 96, 8, 8], crack: [0, 128, 96, 96], leaf: [100, 110, 10, 10], aura: [128, 128, 96, 48], cross: [96, 128, 28, 28] };
+    stone: [0, 112, 16, 16], plus: [16, 112, 16, 16], star: [32, 104, 24, 24], bolt: [64, 96, 28, 8], white: [96, 96, 8, 8], crack: [0, 128, 96, 96], leaf: [100, 110, 10, 10], aura: [128, 128, 96, 48], cross: [96, 128, 28, 28],
+    flame: [128, 176, 32, 48], pill: [160, 176, 32, 12], pillbg: [160, 192, 32, 16], disc: [192, 176, 64, 32], ember: [160, 212, 12, 12] };
   function drawFxSheet() {
     const cv = canvas(256, 256), g = cv.getContext('2d');
     const radial = (x, y, r, stops) => { const gr = g.createRadialGradient(x, y, 0, x, y, r); stops.forEach(([o, c]) => gr.addColorStop(o, c)); g.fillStyle = gr; g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill(); };
@@ -174,6 +218,15 @@ const BattleView = (() => {
     g.fillStyle = '#fff'; g.beginPath(); g.ellipse(105, 115, 4.5, 2.4, 0.6, 0, TAU); g.fill();                                                                             // leaf
     g.save(); g.translate(176, 152); g.scale(1, 0.5); radial(0, 0, 46, [[0, 'rgba(255,255,255,0)'], [0.55, 'rgba(255,255,255,.1)'], [0.82, 'rgba(255,255,255,.75)'], [1, 'rgba(255,255,255,0)']]); g.restore();   // aura
     g.save(); g.translate(110, 142); g.lineCap = 'round'; g.strokeStyle = '#fff'; g.lineWidth = 5; g.beginPath(); g.moveTo(-9, -9); g.lineTo(9, 9); g.moveTo(9, -9); g.lineTo(-9, 9); g.stroke(); g.restore();   // cross
+    // flame: a teardrop, white at the heart (tinted orange and yellow, drawn additive)
+    g.save(); g.translate(144, 218); { const gr = g.createRadialGradient(0, -6, 1, 0, -10, 22); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.45, 'rgba(255,255,255,.75)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.beginPath(); g.moveTo(0, -40); g.bezierCurveTo(9, -22, 15, -8, 12, 2); g.bezierCurveTo(8, 9, -8, 9, -12, 2); g.bezierCurveTo(-15, -8, -9, -22, 0, -40); g.fill(); } g.restore();
+    // pill: a health bar's fill, rounded with a light top; pillbg: its dark case
+    const pill = (x, y, w, h, fill) => { g.beginPath(); g.roundRect(x, y, w, h, h / 2); g.fillStyle = fill; g.fill(); };
+    pill(161, 177, 30, 10, '#fff'); g.globalAlpha = 0.35; pill(163, 178, 26, 3.5, '#fff'); g.globalAlpha = 1;
+    pill(160, 192, 32, 16, 'rgba(18,12,8,.92)'); g.lineWidth = 1.5; g.strokeStyle = 'rgba(255,255,255,.55)'; g.beginPath(); g.roundRect(160.75, 192.75, 30.5, 14.5, 7.25); g.stroke();
+    // disc: the ground under a unit of the army, soft in the middle with a bright rim
+    g.save(); g.translate(224, 192); g.scale(1, 0.5); { const gr = g.createRadialGradient(0, 0, 0, 0, 0, 30); gr.addColorStop(0, 'rgba(255,255,255,.28)'); gr.addColorStop(0.72, 'rgba(255,255,255,.22)'); gr.addColorStop(0.86, 'rgba(255,255,255,.95)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.beginPath(); g.arc(0, 0, 30, 0, TAU); g.fill(); } g.restore();
+    radial(166, 218, 5.5, [[0, '#fff'], [0.4, 'rgba(255,255,255,.85)'], [1, 'rgba(255,255,255,0)']]);                                                                   // ember
     return cv;
   }
 
@@ -405,7 +458,7 @@ const BattleView = (() => {
           : `<div class="bv-bar" role="toolbar" aria-label="${esc(W.army || 'Army')}"></div>`) +
         `<div class="bv-confirm" hidden><div class="bv-card"><p class="bv-q"></p><div class="bv-row"><button type="button" class="bv-btn bv-ghost" data-bv="stay">Keep Fighting</button><button type="button" class="bv-btn bv-danger" data-bv="quit"></button></div></div></div>` +
         `<div class="bv-result" hidden></div>` +
-        `<div class="bv-veil" role="status"><span>${esc(replay ? 'Opening the replay' : 'Launching at ' + (op.name || 'the rival station')   /*ps*/)}</span></div>` +
+        `<div class="bv-veil" role="status"><span>${esc(replay ? 'Opening the replay' : this.word('marching', 'Marching to') + ' ' + (op.name || this.word('rivalThe', 'the rival town')))}</span></div>` +
         `</div>`;
       const O = glob.overlays;
       this.sheet = false;
@@ -438,7 +491,7 @@ const BattleView = (() => {
       const cv = this.el.canvas, r = this.el.stage.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
       this.res = Math.min(dpr, this.q < 0.6 ? 1.5 : 2);
       const app = new PIXI.Application();
-      await app.init({ canvas: cv, width: Math.max(2, r.width), height: Math.max(2, r.height), resolution: this.res, autoDensity: true, background: this.world.field ? toInt(this.world.field.background) : 0x29521f,   /*ps*/ antialias: !this.phone,
+      await app.init({ canvas: cv, width: Math.max(2, r.width), height: Math.max(2, r.height), resolution: this.res, autoDensity: true, background: this.world.field ? toInt(this.world.field.background) : 0x29521f, antialias: !this.phone,
         preference: 'webgl', powerPreference: 'high-performance', autoStart: false, sharedTicker: false });
       try { app.ticker.stop(); } catch (e) { /* never started */ }
       this.app = app; this.vw = r.width; this.vh = r.height;
@@ -515,18 +568,22 @@ const BattleView = (() => {
       const iso = new PIXI.Container(); iso.setFromMatrix(new PIXI.Matrix(HW / U, HH / U, -HW / U, HH / U, 0, 0));
       L.ground.addChild(iso); this.iso = iso; this.U64 = U;
       // until the painted ground is in (or if it never comes): the theme's own green, in one flat field
-      /*ps*/ // world.field (Port Solace): station deck plates under the map only, open space beyond (BATTLE.field in js/battle-data.js)
+      // world.field (Port Solace): station deck plates under the map only, open space beyond (BATTLE.field in its battle-data.js)
       const F = this.world.field || null;
       const flat = F ? new PIXI.Graphics().rect(0, 0, W * U, H * U).fill({ color: toInt(F.deck) }) : new PIXI.Graphics().rect(-M * U, -M * U, (W + 2 * M) * U, (H + 2 * M) * U).fill({ color: toInt(lighten(th.fertile || '#7DAA46', 0.12)) });
       iso.addChild(flat);
+      if (F && F.plates) {                                 // a station's deck: bright panels, one to a cell, with seams, bolts and guide lights
+        const n = 256, tex = this.own(paintGround({ plates: true, base: F.deck, light: F.deckLight || lighten(F.deck, 0.12), dark: F.seam }, n)); tex.source.addressMode = 'repeat';
+        const ts = new PIXI.TilingSprite({ texture: tex, width: W * U, height: H * U }); ts.tileScale.set(4 * U / n); iso.addChild(ts);
+      }
       const P = (x, y) => [(x - y) * HW, (x + y) * HH], quad = (g, x0, y0, x1, y1) => g.poly([...P(x0, y0), ...P(x1, y0), ...P(x1, y1), ...P(x0, y1)]);
       const t = new PIXI.Graphics();
       // the land beyond the field lies in shade, so the field itself is the brightest thing on the screen
-      for (const [x0, y0, x1, y1] of [[-M, -M, W + M, 0], [-M, H, W + M, H + M], [-M, 0, 0, H], [W, 0, W + M, H]]) quad(t, x0, y0, x1, y1).fill({ color: F ? toInt(F.shade) : 0x0E2A12, alpha: F ? 0 : 0.42 });   /*ps*/ // space: no shaded land beyond, the nebula shows
+      for (const [x0, y0, x1, y1] of [[-M, -M, W + M, 0], [-M, H, W + M, H + M], [-M, 0, 0, H], [W, 0, W + M, H]]) quad(t, x0, y0, x1, y1).fill({ color: F ? toInt(F.shade) : 0x0E2A12, alpha: F ? 0 : 0.2 });   // space: no shaded land beyond
       for (let i = 1; i <= 3; i++) quad(t, -i * 0.22, -i * 0.22, W + i * 0.22, H + i * 0.22).stroke({ width: 5, color: 0x0E2A12, alpha: 0.09 });
-      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if ((x + y) % 2 === 0) quad(t, x, y, x + 1, y + 1).fill({ color: 0xFFFFFF, alpha: 0.05 });
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if ((x + y) % 2 === 0) quad(t, x, y, x + 1, y + 1).fill({ color: 0xFFFFFF, alpha: 0.03 });
       quad(t, 0, 0, W, H).stroke({ width: 2.5, color: 0xFFFFFF, alpha: 0.55 });
-      if (F) {   /*ps*/ // the deck's seams, the slab's two sides where the deck ends and guide lights along its edge
+      if (F) {   // the deck's seams, the slab's two sides where the deck ends and guide lights along its edge
         for (let i = 0; i <= W; i++) t.moveTo(...P(i, 0)).lineTo(...P(i, H)); for (let j = 0; j <= H; j++) t.moveTo(...P(0, j)).lineTo(...P(W, j)); t.stroke({ width: 1.2, color: toInt(F.seam), alpha: 0.45 });
         const D = 14; t.poly([...P(0, H), ...P(W, H), P(W, H)[0], P(W, H)[1] + D, P(0, H)[0], P(0, H)[1] + D]).fill({ color: toInt(F.edge) }); t.poly([...P(W, 0), ...P(W, H), P(W, H)[0], P(W, H)[1] + D, P(W, 0)[0], P(W, 0)[1] + D]).fill({ color: toInt(darken(F.edge, 0.3)) });
         for (let i = 0; i < W; i++) t.circle(...P(i + 0.5, H), 2.2).circle(...P(i + 0.5, 0), 2.2); for (let j = 0; j < H; j++) t.circle(...P(0, j + 0.5), 2.2).circle(...P(W, j + 0.5), 2.2); t.fill({ color: toInt(F.light), alpha: 0.9 });
@@ -546,11 +603,20 @@ const BattleView = (() => {
     async loadGround() {
       const WA = glob.worldArt, RA = glob.regionArt, reg = this.o.region && RA && RA.regions && RA.regions[this.o.region];
       let url = null, cells = 7;
-      if (this.world.field && !reg && !(WA && WA.ground && WA.ground.land)) {   /*ps*/ // the sector's painted nebula behind the station, dimmed
+      if (this.world.field && !reg && !(WA && WA.ground && WA.ground.land)) {   // Port Solace: the sector's painted nebula behind the station, dimmed
         const t = this.world.field.backdrop ? await this.load(this.world.field.backdrop) : null; if (!t || this.dead) return;
         const b = this.battle, c = this.toWorld(b.W * 500, b.H * 500), sp = new PIXI.Sprite(t), span = (b.W + b.H + 2 * this.M) * HW;
         sp.anchor.set(0.5); sp.position.set(c.x, c.y); sp.scale.set(span / Math.max(1, Math.min(t.width, t.height))); sp.alpha = 0.85;
         this.L.ground.addChildAt(sp, 0); return;
+      }
+      const own = this.world.ground;
+      if (own && own.base) {                              // the world's own battle ground, painted here (no download)
+        const n = this.phone ? 384 : 512, c = paintGround(own, n), tex = this.own(c); tex.source.addressMode = 'repeat';
+        // in screen space (not on the diamond), so blades stand upright: a tile is `cells` cells wide on the screen
+        const b = this.battle, M = this.M, x0 = -(b.H + M) * HW, x1 = (b.W + M) * HW, y0 = -2 * M * HH, y1 = (b.W + b.H + 2 * M) * HH;
+        const ts = new PIXI.TilingSprite({ texture: tex, width: x1 - x0, height: y1 - y0 }); ts.position.set(x0, y0); ts.tileScale.set((own.cells || 4) * 2 * HW / n);
+        this.L.ground.addChildAt(ts, Math.min(1, this.L.ground.children.length));
+        return;
       }
       if (reg && reg.ground && reg.ground.land) { url = RA.base + ((this.phone && reg.ground.land.small) || reg.ground.land.url); cells = reg.ground.land.cells || 7; }
       else if (WA && WA.ground && WA.ground.land) { url = WA.base + WA.ground.land.url; cells = WA.ground.land.cells || 7; }
@@ -559,7 +625,7 @@ const BattleView = (() => {
       // the painted ground, lifted: a fight is played in full daylight whatever the hour in the town
       const n = Math.min(this.phone ? 512 : 1024, t.width), c = canvas(n, n), g = c.getContext('2d');
       let tex = t;
-      try { g.drawImage(t.source.resource, 0, 0, n, n); brighten(c, 1.2, 1.1); tex = this.own(c); } catch (e) { tex = t; }
+      try { const h = canvas(n / 2, n / 2); h.getContext('2d').drawImage(t.source.resource, 0, 0, n / 2, n / 2); g.imageSmoothingQuality = 'high'; g.globalAlpha = 1; g.drawImage(t.source.resource, 0, 0, n, n); g.globalAlpha = 0.55; g.drawImage(h, 0, 0, n, n); g.globalAlpha = 1; brighten(c, 1.22, 1.08, 1.05); tex = this.own(c); } catch (e) { tex = t; }
       tex.source.addressMode = 'repeat';
       const b = this.battle, U = this.U64, M = this.M, ts = new PIXI.TilingSprite({ texture: tex, width: (b.W + 2 * M) * U, height: (b.H + 2 * M) * U });
       ts.position.set(-M * U, -M * U); ts.tileScale.set(cells * U / tex.width);
@@ -656,9 +722,23 @@ const BattleView = (() => {
       };
       const people = {};
       const person = id => { if (!(id in people)) { const s = P && P.sheets && P.sheets[id] && P.sheets[id].kind === 'person' ? P.sheet(id) : null; people[id] = s ? this.load(s.url).then(t => (t ? { t, s } : null)) : Promise.resolve(null); } return people[id]; };
+      const B3 = P && P.battle3d && P.battle3d.units ? P.battle3d : null;
       for (const role of roles) {
         const R = STAND[role], real = P && P.sheets && P.sheets['battle_' + (role === 'guard' ? 'line' : role)];
+        const m3 = B3 && B3.units[role === 'guard' ? 'line' : role];
         jobs.push((async () => {
+          if (m3) {                                           // photographed from a model: nine headings of walk, attack, fall
+            const small = this.phone && !(this.vw > 700), g = B3.grid, k = small ? g.small : 1;   // phones take the lighter sheet (three quarters of the size); a desktop the full one
+            const t = await this.load(P.base + B3.dir + (role === 'guard' ? 'line' : role) + (small ? '-s' : '') + '.webp');
+            if (t && !this.dead) {
+              const cell = m3.cell || g.cell, cw = Math.round(cell[0] * k), ch = Math.round(cell[1] * k), cols = m3.idle + 1, rows = [];
+              for (let d = 0; d < g.dirs; d++) { const row = []; for (let c = 0; c < cols; c++) row.push(this.sub(t, c * cw, d * ch, cw, ch)); rows.push(row); }
+              const scale = m3.span * PX_M * (this.phone ? 1.15 : 1) / cw, h = m3.h * k * scale;
+              this.tex.unit[role] = { d3: m3, rows, scale, ay: g.foot, h, attack: true, real: true, tint: role === 'guard' ? toInt(mix('#ffffff', this.rival, 0.55)) : 0xFFFFFF };
+              if (role !== 'guard') { const c = await this.load(P.base + B3.dir + role + '-card.webp'); if (c && this.tex.unit[role]) { this.tex.unit[role].cardTex = c; this.refreshCard(role); } }
+              return;
+            }
+          }
           if (real) {
             const two = real.file2x && (window.devicePixelRatio || 1) > 1.3 && !this.phone, t = await this.load(P.base + (two ? real.file2x : real.file));
             if (t) { atlas(role, t, real, two ? 2 : 1, real.big ? R.h * 1.08 : R.h); this.tex.unit[role].tint = role === 'guard' ? toInt(mix('#ffffff', this.rival, 0.4)) : 0xFFFFFF; return; }
@@ -680,7 +760,7 @@ const BattleView = (() => {
       const L = this.L, fx = this.tex.fx, h = (u.i * 2654435761) >>> 0, an = (h % 628) / 100, rr = ((h >>> 10) % 100) / 100 * 0.2, dx = Math.cos(an) * rr, dy = Math.sin(an) * rr;
       const hero = u.role === 'hero1' || u.role === 'hero2';
       const v = { i: u.i, role: u.role, team: u.team, hero, px: u.x, py: u.y, x: u.x, y: u.y, ox: (dx - dy) * HW, oy: (dx + dy) * HH, wx: 0, wy: 0, row: 'front', dir: 1, dist: 0, lastX: null, lastY: 0,
-        hp: u.hp, max: u.max, alive: true, dying: -1, born: this.vt, atk: -1e9, lunge: -1e9, lx: 0, ly: 0, hurt: -1e9, bar: null, still: 0, atlas: this.tex.unit[u.role] || null, sp: new PIXI.Sprite(), shade: new PIXI.Sprite(fx.shade), ring: new PIXI.Sprite(fx.tring), aura: null };
+        hp: u.hp, max: u.max, alive: true, dying: -1, born: this.vt, atk: -1e9, lunge: -1e9, lx: 0, ly: 0, hurt: -1e9, bar: null, still: 0, atlas: this.tex.unit[u.role] || null, sp: new PIXI.Sprite(), shade: new PIXI.Sprite(fx.shade), ring: new PIXI.Sprite(fx.disc), aura: null };
       v.shade.anchor.set(0.5); v.ring.anchor.set(0.5); v.ring.tint = toInt(u.team === 0 ? this.team : this.rival);
       L.shade.addChild(v.shade, v.ring); L.sorted.addChild(v.sp);
       if (hero || u.role === 'healer') { v.aura = new PIXI.Sprite(hero ? fx.aura : fx.glow); v.aura.anchor.set(0.5); v.aura.tint = hero ? 0xFFD23F : 0x7CFF8A; v.aura.blendMode = 'add'; L.shade.addChild(v.aura); }
@@ -699,25 +779,40 @@ const BattleView = (() => {
         const mx = wx - v.lastX, my = wy - v.lastY, step = Math.hypot(mx, my), moving = step > 0.02 && v.dying < 0;
         v.lastX = wx; v.lastY = wy; v.wx = wx; v.wy = wy;
         if (moving) { v.dist += step; v.still = 0; v.row = Math.abs(mx) >= Math.abs(my) ? (mx >= 0 ? 'right' : 'left') : (my >= 0 ? 'front' : 'back'); v.dir = mx >= 0 ? 1 : -1; } else v.still += dt;
-        let tex, rot = 0, ox = 0, oy = 0, sc = A.scale;
+        let tex, rot = 0, ox = 0, oy = 0, sc = A.scale, flip = false, alpha = 1;
         const at = vt - v.atk, stride = h * 0.95;
-        if (A.attack && at >= 0 && at < 440) tex = (v.dir >= 0 ? A.frames.attackRight : A.frames.attackLeft)[Math.min(3, Math.floor(at / 110))];
+        if (A.d3) {                                           // a modelled unit: its heading from where it goes or strikes
+          const m = A.d3;
+          if (moving) v.yaw = Math.atan2(mx, my / RATIO);
+          let yaw = v.yaw || 0, col = m.idle;
+          if (v.dying >= 0) {
+            const p = (vt - v.dying) / FALL_MS; if (p >= 1) { this.freeUnit(v); continue; }
+            if (m.fall) col = m.fall[0] + Math.min(m.fall[1] - 1, Math.floor(p * 1.5 * m.fall[1]));
+            alpha = p < 0.72 ? 1 : 1 - (p - 0.72) / 0.28;
+          } else if (m.attack && at >= 0 && at < ATK_MS) {
+            if (v.lx || v.ly) { yaw = Math.atan2(v.lx, v.ly / RATIO); v.yaw = yaw; }
+            col = m.attack[0] + Math.min(m.attack[1] - 1, Math.floor(at / ATK_MS * m.attack[1]));
+          } else if (moving || v.still < 140) col = m.walk[0] + Math.floor(v.dist / Math.max(8, m.stride * PX_M) * m.walk[1]) % m.walk[1];
+          const d16 = ((Math.round(yaw / (Math.PI / 8)) % 16) + 16) % 16;
+          flip = d16 > 8; tex = A.rows[flip ? 16 - d16 : d16][col];
+        }
+        else if (A.attack && at >= 0 && at < 440) tex = (v.dir >= 0 ? A.frames.attackRight : A.frames.attackLeft)[Math.min(3, Math.floor(at / 110))];
         else if (moving || v.still < 140 || (u && u.tgt >= 0)) { const f = A.frames[v.row] || A.frames.front; tex = f[moving || v.still < 140 ? Math.floor(v.dist / stride * 8) % f.length : 0]; }
         else { const f = A.frames.idle || A.frames.front; tex = f[Math.floor(vt / 250 + i) % f.length]; }
-        if (moving) { oy -= Math.abs(Math.sin(v.dist / stride * TAU)) * h * 0.04; rot = v.dir * 0.055; }
-        if (!A.attack && at >= 0 && at < 260) { const p = at / 260, s = Math.sin(p * Math.PI); if (u && u.rng >= 1500) rot = -v.dir * 0.2 * (p < 0.5 ? s : -s * 0.5); else { ox += v.lx * s * h * 0.26; oy += v.ly * s * h * 0.26; rot = v.dir * 0.16 * s; } }
+        if (moving && !A.d3) { oy -= Math.abs(Math.sin(v.dist / stride * TAU)) * h * 0.04; rot = v.dir * 0.055; }
+        if (A.d3) { /* the sheet itself walks, strikes and falls */ }
+        else if (!A.attack && at >= 0 && at < 260) { const p = at / 260, s = Math.sin(p * Math.PI); if (u && u.rng >= 1500) rot = -v.dir * 0.2 * (p < 0.5 ? s : -s * 0.5); else { ox += v.lx * s * h * 0.26; oy += v.ly * s * h * 0.26; rot = v.dir * 0.16 * s; } }
         else if (A.attack && at >= 110 && at < 330 && u && u.rng < 1500) { const s = Math.sin((at - 110) / 220 * Math.PI); ox += v.lx * s * h * 0.16; oy += v.ly * s * h * 0.16; }
         const born = vt - v.born; if (born < 200) { const p = born / 200; oy -= (1 - p) * (1 - p) * 22; sc *= 0.6 + 0.4 * ease(p) + Math.sin(p * Math.PI) * 0.12; }
         const hurt = vt - v.hurt, healed = vt - (v.healed == null ? -1e9 : v.healed); v.sp.tint = hurt >= 0 && hurt < 110 ? 0xFF8A80 : healed >= 0 && healed < 180 ? 0xB4FFBC : (A.tint || 0xFFFFFF);
-        let alpha = 1;
-        if (v.dying >= 0) {                                   // no blood: the figure tips over and is gone in a puff
+        if (v.dying >= 0 && !A.d3) {                          // no blood: the figure tips over and is gone in a puff
           const p = (vt - v.dying) / 420; if (p >= 1) { this.freeUnit(v); continue; }
           rot = v.dir * 1.45 * ease(p); alpha = 1 - p * p; oy += p * 3;
         }
-        const sp = v.sp; sp.visible = true; sp.texture = tex; sp.anchor.set(0.5, A.ay); sp.scale.set(sc); sp.rotation = rot; sp.alpha = alpha; sp.position.set(wx + ox, wy + oy); sp.zIndex = Math.round(wy * 10) + 2;
+        const sp = v.sp; sp.visible = true; sp.texture = tex; sp.anchor.set(0.5, A.ay); sp.scale.set(flip ? -sc : sc, sc); sp.rotation = rot; sp.alpha = alpha; sp.position.set(wx + ox, wy + oy); sp.zIndex = Math.round(wy * 10) + 2;
         const k = h / 38; v.shade.position.set(wx, wy); v.shade.scale.set(0.5 * k, 0.5 * k); v.shade.alpha = 0.5 * alpha;
         const boosted = u && (u.rally > b.t || u.ward > b.t || u.charge > b.t), pulse = boosted ? 1 + 0.12 * Math.sin(vt / 90) : 1;
-        v.ring.position.set(wx, wy); v.ring.scale.set(0.42 * k * pulse * (boosted ? 1.35 : 1)); v.ring.alpha = (boosted ? 1 : 0.85) * alpha;
+        v.ring.position.set(wx, wy); v.ring.scale.set(0.36 * k * pulse * (boosted ? 1.35 : 1)); v.ring.alpha = (boosted ? 1 : 0.7) * alpha;
         if (v.team === 0) v.ring.tint = u && u.ward > b.t ? 0x5CC8FF : u && (u.rally > b.t || u.charge > b.t) ? 0xFFC83D : this.teamInt;
         if (v.aura) { const p = 0.5 + 0.5 * Math.sin(vt / 320 + i); v.aura.position.set(wx, v.hero ? wy : wy - h * 0.5); v.aura.scale.set(v.hero ? 0.62 + p * 0.06 : 0.75 + p * 0.2); v.aura.alpha = (v.hero ? 0.75 : 0.3 + p * 0.2) * alpha; }
         if (u && u.charge > b.t && moving && this.budget()) this.part('spark', wx + rand(-3, 3), wy, h * 0.4, -mx * 8, -my * 8, rand(10, 40), 320, { tint: 0xFFB13D, add: true, s0: 0.9, s1: 0.2 });
@@ -726,12 +821,12 @@ const BattleView = (() => {
     }
 
     // ------------------------------------------------------------ health bars (only on what has been hurt)
-    showBar(v) { if (v.bar) return; const b = this.barPool.pop() || { bg: new PIXI.Sprite(this.tex.fx.white), fg: new PIXI.Sprite(this.tex.fx.white) }; b.bg.tint = 0x1A1208; b.bg.anchor.set(0, 0.5); b.fg.anchor.set(0, 0.5); this.L.bars.addChild(b.bg, b.fg); v.bar = b; }
+    showBar(v) { if (v.bar) return; const b = this.barPool.pop() || { bg: new PIXI.Sprite(this.tex.fx.pillbg), fg: new PIXI.Sprite(this.tex.fx.pill) }; b.bg.tint = 0xFFFFFF; b.bg.anchor.set(0, 0.5); b.fg.anchor.set(0, 0.5); this.L.bars.addChild(b.bg, b.fg); v.bar = b; }
     freeBar(v) { const b = v.bar; if (!b) return; v.bar = null; b.bg.removeFromParent(); b.fg.removeFromParent(); if (this.barPool.length < 80) this.barPool.push(b); else { b.bg.destroy(); b.fg.destroy(); } }
     placeBar(v, x, y, w, f, colour, alpha) {
-      const b = v.bar, z = clamp(1 / this.cam.z, 0.55, 1.7), W = w * z, H = 3.6 * z; f = clamp(f, 0, 1);
-      b.bg.position.set(x - W / 2 - z, y); b.bg.scale.set((W + 2 * z) / 8, (H + 2 * z) / 8); b.bg.alpha = 0.85 * alpha;
-      b.fg.position.set(x - W / 2, y); b.fg.scale.set(Math.max(0.01, W * f) / 8, H / 8); b.fg.tint = colour; b.fg.alpha = alpha;
+      const b = v.bar, z = clamp(1 / this.cam.z, 0.6, 1.3), W = w * 1.25 * z, H = 6 * z; f = clamp(f, 0, 1);
+      b.bg.position.set(x - W / 2 - 1.6 * z, y); b.bg.scale.set((W + 3.2 * z) / 32, (H + 3.2 * z) / 16); b.bg.alpha = 0.95 * alpha;
+      b.fg.position.set(x - W / 2, y); b.fg.scale.set(Math.max(0.01, W * f) / 32 * 1.0667, H / 12 * 1.2); b.fg.tint = colour; b.fg.alpha = alpha;
     }
 
     // ------------------------------------------------------------ particles and things in flight
@@ -814,14 +909,14 @@ const BattleView = (() => {
             let dur, key;
             if (e.k === 'u') {
               key = 'u' + e.id; const v = this.U[e.id], u = b.U[e.id], h = v && v.atlas ? v.atlas.h : 30;
-              if (v) { v.atk = vt; v.dir = to.x >= from.x ? 1 : -1; v.row = Math.abs(to.x - from.x) >= Math.abs(to.y - from.y) ? (to.x >= from.x ? 'right' : 'left') : (to.y >= from.y ? 'front' : 'back'); from.x += v.ox; from.y += v.oy; }
-              if (e.splash) { dur = clamp(d * 55, 260, 420); cue('sling'); this.shoot('stone', { x: from.x, y: from.y, z: h * 0.9 }, { x: to.x, y: to.y, z: 6 }, dur, 34 + d * 7, { shadow: true, spin: 0.25, scale: 0.8, land: () => this.blast(to.x, to.y, e.splash, false) }); }
-              else { dur = clamp(d * 34, 90, 200); cue('arrow'); const hero = u && u.role === 'hero2'; this.shoot('arrow', { x: from.x, y: from.y, z: h * 0.7 }, { x: to.x + rand(-4, 4), y: to.y, z: rand(8, 22) }, dur, 6 + d * 4, { scale: hero ? 1.25 : 0.95, tint: hero ? 0xFFE9A0 : 0xFFFFFF, trail: hero ? 0xFFE9A0 : 0 }); }
+              if (v) { const dx = to.x - from.x, dy = to.y - from.y, dd = Math.hypot(dx, dy) || 1; v.lx = dx / dd; v.ly = dy / dd; v.atk = vt; v.dir = to.x >= from.x ? 1 : -1; v.row = Math.abs(to.x - from.x) >= Math.abs(to.y - from.y) ? (to.x >= from.x ? 'right' : 'left') : (to.y >= from.y ? 'front' : 'back'); from.x += v.ox; from.y += v.oy; }
+              if (e.splash) { dur = clamp(d * 55, 260, 420); cue('sling'); this.shoot('stone', { x: from.x, y: from.y, z: h * 0.9 }, { x: to.x, y: to.y, z: 6 }, dur, 34 + d * 7, { shadow: true, spin: 0.25, scale: 1.05, trail: 0xD9CBB0, land: () => this.blast(to.x, to.y, e.splash, false) }); }
+              else { dur = clamp(d * 34, 90, 200); cue('arrow'); const hero = u && u.role === 'hero2'; this.shoot('arrow', { x: from.x, y: from.y, z: h * 0.7 }, { x: to.x + rand(-4, 4), y: to.y, z: rand(8, 22) }, dur, 6 + d * 4, { scale: hero ? 1.5 : 1.25, tint: hero ? 0xFFE9A0 : 0xFFFFFF, trail: hero ? 0xFFE9A0 : 0 }); }
             } else {
               key = 's' + e.id; const v = this.S[e.id]; if (v) { v.fire = vt; this.glow(v.x, v.y, v.top * 0.9, 0.55, 0xFFE2A0, 160, 0.9); }
               const z0 = v ? v.top * 0.9 : 30;
-              if (e.splash) { dur = clamp(d * 50, 280, 440); cue('sling'); this.shoot('stone', { x: from.x, y: from.y, z: z0 }, { x: to.x, y: to.y, z: 2 }, dur, 40 + d * 8, { shadow: true, spin: 0.3, land: () => this.blast(to.x, to.y, e.splash, true) }); }
-              else { dur = clamp(d * 30, 80, 180); cue('bolt'); this.shoot('bolt', { x: from.x, y: from.y, z: z0 }, { x: to.x, y: to.y, z: 12 }, dur, 3 + d * 2, { scale: 1.05 }); }
+              if (e.splash) { dur = clamp(d * 50, 280, 440); cue('sling'); this.shoot('stone', { x: from.x, y: from.y, z: z0 }, { x: to.x, y: to.y, z: 2 }, dur, 40 + d * 8, { shadow: true, spin: 0.3, scale: 1.25, trail: 0xD9CBB0, land: () => this.blast(to.x, to.y, e.splash, true) }); }
+              else { dur = clamp(d * 30, 80, 180); cue('bolt'); this.shoot('bolt', { x: from.x, y: from.y, z: z0 }, { x: to.x, y: to.y, z: 12 }, dur, 3 + d * 2, { scale: 1.4, trail: 0xFFF2C4 }); }
             }
             shotAt.set(key, dur);
             break;
@@ -894,11 +989,13 @@ const BattleView = (() => {
     collapse(v) {
       if (!v.alive) return;
       const vt = this.vt, s = this.battle.S[v.i], wall = v.kind === 1, size = v.big ? 1.9 : wall ? 0.6 : 1;
-      v.alive = false; v.hp = 0; v.fall = vt; if (v.bar) this.freeBar(v); if (v.crack) { v.crack.destroy(); v.crack = null; }
+      v.alive = false; v.hp = 0; v.fall = vt; v.downAt = vt; if (v.bar) this.freeBar(v); if (v.crack) { v.crack.destroy(); v.crack = null; }
       this.dust(v.x, v.y, wall ? 5 : 12, size, 0xE2D2AE, 1.4);
       this.dust(v.x, v.y - v.top * 0.4, wall ? 2 : 6, size * 0.8, 0xCFC3A6, 2);
       this.chips(v.x, v.y, v.top * 0.5, wall ? 5 : 12, wall ? [0xD8CDB4, 0xA8926C] : [0xD8CDB4, 0xC26A44, 0x9A6C3A, 0xEDE4CF], size * 0.9 + 0.3);
       this.glow(v.x, v.y, v.top * 0.4, 1.3 * size, 0xFFE9B0, 260, 0.75);
+      if (!wall) { const n = Math.round((v.big ? 16 : 9) * this.q); for (let i = 0; i < n && this.budget(); i++) { const a = rand(0, TAU), sp = rand(30, 90) * size; this.part('glow', v.x, v.y, v.top * rand(0.2, 0.6), Math.cos(a) * sp, Math.sin(a) * sp * RATIO, rand(30, 80), rand(300, 520), { tint: [0xFF5A14, 0xFF9A22, 0xFFD24A][i % 3], add: true, s0: 0.5 * size, s1: 1.1 * size, a0: 0.95, drag: 2.5 }); }
+        for (let i = 0; i < Math.round(6 * this.q); i++) this.part('puff', v.x + rand(-12, 12) * size, v.y, v.top * 0.5, rand(-6, 6), 0, rand(24, 44), rand(1600, 2400), { tint: 0x3A3632, s0: 0.3 * size, s1: 1.1 * size, a0: 0.55, drag: 0.5, delay: 120 + i * 90 }); }
       this.ring(v.x, v.y, HW * 1.5 * size, 0xFFF4D6, 420, { a0: 0.6 });
       this.shake(v.big ? 11 : wall ? 1.2 : 4.5); if (v.big) this.punch = vt;
       cue('crumble', v.big ? 1 : wall ? 0 : 0.4);
@@ -908,7 +1005,7 @@ const BattleView = (() => {
     rubble(v, now) {
       if (v.rub) return;
       const big = v.big || v.kind === 0, key = (v.i % 3) + (big ? 3 : 0), R = this.rubTex || (this.rubTex = {});
-      if (!R[key]) { const d = drawRubble(key + 1, big); R[key] = { tex: this.own(d.cv), ax: d.ax, ay: d.ay }; }
+      if (!R[key]) { const d = drawRubble(key + 1, big, this.world.style === 'space'); R[key] = { tex: this.own(d.cv), ax: d.ax, ay: d.ay }; }
       const sp = new PIXI.Sprite(R[key].tex); sp.anchor.set(R[key].ax, R[key].ay); sp.position.set(v.x, v.y); sp.scale.set((v.big ? 0.62 : v.kind === 1 ? 0.36 : 0.5)); sp.alpha = now ? 1 : 0;
       this.L.decal.addChild(sp); v.rub = sp; v.rubAt = now ? -1e9 : this.vt;
     }
@@ -962,7 +1059,10 @@ const BattleView = (() => {
           if (v.shade) v.shade.alpha = 0.5 * (1 - p);
           continue;
         }
-        if (!v.alive) continue;
+        if (!v.alive) {                                       // what is left smoulders a while
+          if (v.downAt && v.kind !== 1 && vt - v.downAt < 7000 && vt - (v.smokeAt || 0) > 340 && this.budget()) { v.smokeAt = vt; const k = 1 - (vt - v.downAt) / 7000; this.part('puff', v.x + rand(-10, 10), v.y, 4, rand(-4, 4), 0, rand(16, 30), 1600, { tint: 0x5A544C, s0: 0.2, s1: 0.7 * (0.5 + k), a0: 0.45 * k + 0.1, drag: 0.4 }); if (Math.random() < 0.4 * k) this.part('ember', v.x + rand(-10, 10), v.y, 6, rand(-10, 10), rand(-4, 4), rand(30, 60), 800, { tint: 0xFFA040, add: true, s0: 0.8, s1: 0.2 }); }
+          continue;
+        }
         const sh = vt - v.shake, fi = vt - v.fire;
         let x = v.x, sx = 1, sy = 1;
         if (sh >= 0 && sh < 240) { const k = 1 - sh / 240; x += Math.sin(sh / 14) * (v.heavy ? 2.4 : 1.3) * k; sy -= 0.035 * k * (v.heavy ? 1.6 : 1); sx += 0.02 * k; }
@@ -973,7 +1073,12 @@ const BattleView = (() => {
         if (f < 0.6 && v.kind !== 1 && v.kind !== 4) {
           if (!v.crack) { v.crack = new PIXI.Sprite(this.tex.fx.crack); v.crack.anchor.set(0.5); this.L.sorted.addChild(v.crack); }
           v.crack.position.set(x, v.y - v.top * 0.42); v.crack.zIndex = sp.zIndex + 1; v.crack.scale.set(Math.min(0.62, v.top / 96) * (v.big ? 1.3 : 1)); v.crack.alpha = f < 0.3 ? 0.95 : 0.55;
-          if (f < 0.3 && vt - v.smokeAt > 260 && this.budget()) { v.smokeAt = vt; this.part('puff', x + rand(-10, 10), v.y - 4, v.top * rand(0.5, 0.9), rand(-4, 4), 0, rand(20, 34), 1100, { tint: 0x4A4640, s0: 0.14, s1: 0.42, a0: 0.55 }); }
+          if (f < 0.5 && vt - v.smokeAt > (f < 0.25 ? 120 : 220) && this.budget()) {
+            v.smokeAt = vt; const w = (v.big ? 22 : 13), fx0 = x + rand(-w, w), fz = v.top * rand(0.45, 0.8);
+            this.part('flame', fx0, v.y - 2, fz, rand(-3, 3), 0, rand(26, 46), rand(380, 560), { tint: [0xFF6A1A, 0xFFA024, 0xFFD040][Math.floor(rand(0, 3))], add: true, s0: rand(0.42, 0.62) * (v.big ? 1.3 : 1), s1: 0.15, a0: 1, a1: 0.1 });
+            if (Math.random() < 0.5) this.part('ember', fx0, v.y - 2, fz + 6, rand(-14, 14), rand(-6, 6), rand(40, 80), 900, { tint: 0xFFB347, add: true, s0: 0.9, s1: 0.2, drag: 0.6 });
+            if (Math.random() < 0.6) this.part('puff', fx0, v.y - 4, fz + 10, rand(-5, 5), 0, rand(22, 36), 1500, { tint: f < 0.25 ? 0x2E2A26 : 0x55504A, s0: 0.22, s1: 0.75, a0: 0.6, drag: 0.4 });
+          }
         }
         if (v.bar) {
           const age = vt - v.barAt, alpha = age > 3600 ? Math.max(0, 1 - (age - 3600) / 500) : 1;
@@ -1126,7 +1231,7 @@ const BattleView = (() => {
       const tw = x1 - x0, th = y1 - y0 + TALL, room = 1.3;
       const inside = Math.min(aw / tw, ah / th), around = Math.min(aw / (tw + 2 * room * HW), (ah + (this.inTop + this.inBottom) * 0.5) / (th + 2 * room * HH));
       c.min = Math.min(aw / mw, ah / mh) * 0.97;
-      c.start = clamp(Math.min(inside, around), Math.max(c.min, 0.42), 1.7);
+      c.start = clamp(Math.min(inside, around) * (this.vh > this.vw * 1.3 ? 1.14 : 1), Math.max(c.min, 0.42), 1.7);   // a tall phone starts a little closer: the edges are a short pan away
       c.max = clamp(Math.max(2.4, c.start * 2.4), 2.4, 4);
       if (first) { c.z = c.start; c.x = (x0 + x1) / 2; c.y = (y0 + y1) / 2 - TALL / 2; }
       c.z = clamp(c.z, c.min, c.max);
@@ -1195,7 +1300,7 @@ const BattleView = (() => {
     drop(role, x, y) {
       const b = this.battle, B = this.B, p = this.toWorld(x, y);
       if (this.mode !== 'fight' || b.over || this.commands.length >= B.rules.maxCommands - 3) return false;
-      if (!B.canDrop(b, x, y)) { this.zoneFlash = this.vt; this.ripple(p.x, p.y, false); cue('deny'); this.hint('Too close to the station. Send them in outside the red line', 1800);   /*ps*/ return false; }
+      if (!B.canDrop(b, x, y)) { this.zoneFlash = this.vt; this.ripple(p.x, p.y, false); cue('deny'); this.hint(this.word('tooClose', 'Too close to the town. Send them in outside the red line'), 1800); return false; }
       const cmd = { t: b.t, kind: 'drop', role, x, y };
       if (!B.command(b, cmd)) return false;
       this.commands.push(cmd);
@@ -1236,10 +1341,13 @@ const BattleView = (() => {
     cardPicture(cv, role) {
       const A = this.tex.unit[role], g = cv.getContext('2d'); if (!A) return;
       try {
+        if (A.cardTex) { const img = A.cardTex.source.resource, k = Math.min(cv.width / img.width, cv.height / img.height) * 1.08; g.clearRect(0, 0, cv.width, cv.height); g.imageSmoothingQuality = 'high'; g.drawImage(img, (cv.width - img.width * k) / 2, cv.height - img.height * k, img.width * k, img.height * k); return; }
+        if (!A.frames) return;
         const t = (A.frames.idle || A.frames.front)[0], f = t.frame, k = Math.min(cv.width / f.width, cv.height / f.height) * 1.12;
         g.imageSmoothingQuality = 'high'; g.drawImage(t.source.resource, f.x, f.y, f.width, f.height, (cv.width - f.width * k) / 2, cv.height - f.height * k + (1 - A.ay) * f.height * k - 2, f.width * k, f.height * k);
       } catch (e) { /* a card without its picture still has its mark and its number */ }
     }
+    refreshCard(role) { const btn = this.el && this.el.bar && this.el.bar.querySelector(`.bv-unit[data-role="${role}"] canvas`); if (btn) this.cardPicture(btn, role); }
     select(role) {
       this.sel = role;
       if (!this.el.bar) return;
@@ -1337,11 +1445,18 @@ const BattleView = (() => {
       const r = this.result, replay = this.mode === 'replay', win = r.stars >= 1, W = this.words;
       const title = replay ? (W.replay || 'Replay') : win ? (W.victory || 'Victory') : (W.defeat || 'Defeat');
       this.el.result.innerHTML = `<div class="bv-card bv-res" data-win="${win ? 1 : 0}" data-replay="${replay ? 1 : 0}"><div class="bv-res-rays" aria-hidden="true"></div>` +
-        `<h2 class="bv-res-title">${esc(title)}</h2>` +
+        `<div class="bv-res-ribbon"><h2 class="bv-res-title">${esc(title)}</h2></div>` +
         `<div class="bv-stars bv-res-stars" role="img" aria-label="${r.stars} of 3 ${esc(W.stars || 'Stars')}">${[0, 1, 2].map(() => `<i>${SVG.star}</i>`).join('')}</div>` +
         `<div class="bv-res-pct"><b class="num">0%</b><span>destroyed</span></div>` +
         `<div class="bv-res-rows"></div><p class="bv-res-note"></p>` +
         `<div class="bv-row">${replay ? `<button type="button" class="bv-btn bv-ghost" data-bv="again">${SVG.again}<span>${esc(W.replay || 'Watch Again')}</span></button>` : ''}<button type="button" class="bv-btn bv-primary" data-bv="home">${replay ? 'Close' : 'Return Home'}</button></div></div>`;
+      this.el.result.dataset.win = win && !replay ? '1' : '0';
+      // a win rains confetti in the team's colour and gold (CSS only; none when motion is reduced)
+      if (win && !replay && !this.reduced) {
+        const cols = [this.team, '#FFD23F', '#FFFFFF', '#5CD6FF', '#7CFF8A', '#FF7AB6'], bits = [];
+        for (let i = 0; i < 46; i++) bits.push(`<i style="left:${(Math.random() * 100).toFixed(1)}%;background:${cols[i % cols.length]};animation-delay:${(Math.random() * 1.4).toFixed(2)}s;animation-duration:${(2.2 + Math.random() * 1.8).toFixed(2)}s;--r:${Math.round(Math.random() * 720 - 360)}deg;--x:${Math.round(Math.random() * 120 - 60)}px"></i>`);
+        this.el.result.insertAdjacentHTML('afterbegin', `<div class="bv-confetti" aria-hidden="true">${bits.join('')}</div>`);
+      }
       this.el.result.hidden = false;
       const stars = [...this.el.result.querySelectorAll('.bv-res-stars i')], pct = this.el.result.querySelector('.bv-res-pct b');
       if (!replay) cue(win ? 'win' : 'lose');
@@ -1358,7 +1473,7 @@ const BattleView = (() => {
       const o = this.outcome, rows = this.el.result.querySelector('.bv-res-rows'), note = this.el.result.querySelector('.bv-res-note'); if (!rows) return;
       if (!o) { rows.innerHTML = this.waiting ? `<div class="bv-res-wait">Counting the ${esc(String(this.word('loot', 'spoils')).toLowerCase())}</div>` : ''; return; }
       const W = this.words, out = [], sign = n => (n > 0 ? '+' : n < 0 ? '−' : '') + number(Math.abs(n));
-      if (typeof o.trophies === 'number') out.push(`<div class="bv-res-row" data-k="trophies" data-up="${o.trophies >= 0 ? 1 : 0}">${SVG.trophy}<span>${esc(W.trophies || 'Trophies')}</span><b class="num">${sign(o.trophies)}</b>${typeof o.trophiesNow === 'number' ? `<small class="num">${number(o.trophiesNow)}</small>` : ''}</div>`);
+      if (typeof o.trophies === 'number') out.push(`<div class="bv-res-row" data-k="trophies" data-up="${o.trophies >= 0 ? 1 : 0}">${SVG.trophy}<span>${esc(W.trophies || 'Trophies')}</span><b class="num">${sign(o.trophies)}</b>${typeof o.trophiesNow === 'number' ? `<small class="num">now ${number(o.trophiesNow)}</small>` : ''}</div>`);
       const L = o.loot || {};
       if (o.moneyText || L.money > 0) out.push(`<div class="bv-res-row" data-k="money" data-up="1">${SVG.coin}<span>${esc(W.loot || 'Loot')}</span><b class="num">${esc(o.moneyText || '+' + number(L.money))}</b></div>`);
       if (L.medals > 0) out.push(`<div class="bv-res-row" data-k="medals" data-up="1">${SVG.medal}<span>${esc(W.medals || 'Medals')}</span><b class="num">+${number(L.medals)}</b></div>`);

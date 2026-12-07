@@ -20,9 +20,11 @@ const BATTLE = {
   rivalColour: '#2FB4FF',           // the defenders': electric blue
   field: {
     background: '#04060C',          // open space round the station (behind the nebula)
-    deck: '#3A4656',                // the deck plates under the battle map
-    seam: '#5D6C80',                // the seams between plates
-    edge: '#1A212C',                // the slab's side where the deck ends
+    deck: '#9DB0C4',                // the deck plates under the battle map: bright, so the troops stand out
+    deckLight: '#B8C8D8',           // the lighter panels among them
+    plates: true,                   // panels, bolts and guide lights painted by ui/battle-view.js (paintGround)
+    seam: '#5F7186',                // the seams between plates
+    edge: '#4A5868',                // the slab's side where the deck ends
     light: '#5FD3FF',               // guide lights along the deck's edge
     shade: '#02040A',               // the dark laid over the space beyond the deck
   },
@@ -135,6 +137,7 @@ const BATTLE = {
       'Captain Rafe Okoro', 'Overseer Selma Kade', 'Commander Anton Marek', 'Captain Lina Bakker', 'Station Master Cyrus Vale', 'Commander Esme Dray'],
   },
   words: {
+    marching: 'Launching at', rivalThe: 'the rival station', tooClose: 'Too close to the station. Send them in outside the red line',
     battle: 'Battle', battles: 'Battles', attack: 'Launch', findRival: 'Scan for a Rival', next: 'Next Station',
     scout: 'Scan', deploy: 'Deploy', surrender: 'Retreat',
     army: 'Strike Force', units: 'Troops', heroes: 'Officers', train: 'Muster', camp: 'Hangar',
