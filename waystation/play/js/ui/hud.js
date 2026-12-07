@@ -1561,6 +1561,8 @@ const UI = {
     if (err) { err.innerHTML = msg ? esc(msg) + (next ? ` <button type="button" class="linkish" data-portal="${esc(next.act)}">${esc(next.label)}</button>` : '') : ''; err.hidden = !msg; }
     for (const el of $$('#modal .portal .input')) el.removeAttribute('aria-invalid');
     const f = fieldId && $('#' + fieldId); if (f) { f.setAttribute('aria-invalid', 'true'); f.focus(); }
+    // the message stands under the button: on a small phone, or with the keyboard up, it was below the edge of the sheet
+    if (msg && err && typeof err.scrollIntoView === 'function') err.scrollIntoView({ block: 'nearest' });
   },
   portalBusy(on) {
     this._portalBusy = on;
