@@ -294,8 +294,24 @@
   // errands, the greetings and the fading at the doors are the puppet's; the body is a model that walks, stands, talks
   // and waves, and that turns as a body does: yaw 0 faces the viewer, a quarter turn either way faces along the walk.
   const QUARTER = Math.PI / 2, SWING = 5.4;   // SWING: how fast a person turns, radians a second
+  // The work a real figure does at a post (a clip of the shared set, interior-3d.js): by the post's act, and for 'work'
+  // and 'serve' by what the person is called. Without the clip the busy hands of the talking clip stand in.
+  const JOBS = [[/smith|forge|iron|bronze|metal|shipwright|carpenter|cooper|mason|foundry|wheelwright|armou?r|weapon|farrier|joiner|boat ?builder|welder|rivet/i, 'hammer'],
+    [/cook|baker|brew|chef|kitchen|gruel|confection|tamale|soup|stew/i, 'stir_pot'], [/sweep|clean|janitor|custodian|groom|stable ?hand|orderly/i, 'sweep'],
+    [/garden|farm|plant|herb|gather|grower|harvest|hydropon|botan|vine/i, 'kneel_work'],
+    [/technic|operator|navigat|analyst|scientist|research|therap|controller|comms|signal|monitor|dispatch|engineer|medic|nurse|doctor|surgeon|physician|pilot|astronom/i, 'work_console']];
+  function jobFor(act, role) {
+    if (act === 'sit') return 'sit_write';
+    if (act === 'kneel') return 'kneel_work';
+    if (act === 'serve') return /cook|baker|gruel|tamale|soup|stew|cookshop/i.test(role) ? 'stir_pot' : 'serve_counter';
+    if (act !== 'work') return null;
+    for (const [re, job] of JOBS) if (re.test(role || '')) return job;
+    return 'work_bench';
+  }
   class Person3D extends Person {
-    constructor(actor, deck, o) { super({ height: 1.7, front: null, robe: false }, deck, o); this.actor = actor; this.yaw = this.post ? this.aim() : this.dir * 1.05; this.amp = o.robe ? 0.6 : 0.92; }   // amp: how much of the clip's long stride; a long garment takes shorter steps
+    constructor(actor, deck, o) { super({ height: 1.7, front: null, robe: false }, deck, o); this.actor = actor; this.yaw = this.post ? this.aim() : this.dir * 1.05; this.amp = o.robe ? 0.6 : 0.92; this.job = this.post ? jobFor(this.post.act, this.role) : null; }   // amp: how much of the clip's long stride; a long garment takes shorter steps
+    // a sitting or kneeling clip lowers the body itself: the drop a standing body is given at such a post gives way to it
+    get sink() { const s = super.sink; return this.job === 'sit_write' || this.job === 'kneel_work' ? s * (1 - (this.jw || 0)) : s; }
     aim() {
       if (this.state === 'walk') return this.dir * QUARTER;
       const g = this.g;
@@ -320,8 +336,10 @@
       this.z += clamp(this.zT - this.z, -0.22 * dt, 0.22 * dt) * (this.w > 0.3 ? 1 : 0);
       const d = this.deck, edge = Math.min(Math.abs(this.x - d.hatch[0]), Math.abs(this.x - d.hatch[1]));
       this.alpha += (((this.leaving || this.z < 0.27) && edge < 60 ? clamp(edge / 60, 0, 1) : 1) - this.alpha) * (1 - Math.exp(-dt / 0.12));
-      // hands at the work: the talking clip's busy hands, held a little lower
-      a.pose({ walk: clamp(this.w, 0, 1) * this.amp, talk: this.g === 'talk' ? this.gw : this.g === 'work' ? 0.7 * this.gw : 0, wave: this.g === 'wave' ? this.gw : 0, phase: this.phase, dt: still ? 0 : dt });
+      // hands at the work: the post's work clip (or, without one, the talking clip's busy hands, held a little lower)
+      const job = this.g === 'work' && this.hold && a.can && a.can(this.job) ? this.job : null;
+      this.jw = job ? this.gw : 0;
+      a.pose({ walk: clamp(this.w, 0, 1) * this.amp, talk: this.g === 'talk' ? this.gw : this.g === 'work' && !job ? 0.7 * this.gw : 0, wave: this.g === 'wave' ? this.gw : 0, job, jobW: job ? this.gw : 0, phase: this.phase, dt: still ? 0 : dt });
     }
     // the shadow on the floor is drawn here, on the flat canvas under the figures; the figure itself is placed for the stage
     draw(ctx) {
