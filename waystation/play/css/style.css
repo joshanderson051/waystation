@@ -2755,4 +2755,13 @@ span.pile.plain .art { width: 44px; height: 44px; }
   #condition { font-size: 12px; letter-spacing: .06em; }
   #sheet small, #modal small, #panel small { font-size: max(12px, .83em); }
 }
+/* a phone on its side is 370 px tall: the celebration card is one row there (picture beside the words), not a card that fills the screen */
+@media (max-height: 480px) and (orientation: landscape) and (max-width: 1023px) {
+  .cele-band { padding: 8px 18px 10px; }
+  .cele-inner { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 14px; row-gap: 2px; align-items: center; justify-items: start; text-align: left; }
+  .cele-img { grid-row: 1 / span 4; width: 48px; height: 48px; }
+  .cele-title { font-size: 20px; }
+  .cele-sub { display: none; }
+  .cele-rewards { justify-content: flex-start; }
+}
 /* === iPhone-app QA, December 2026 (end) === */
