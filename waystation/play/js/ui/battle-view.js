@@ -911,12 +911,13 @@ const BattleView = (() => {
               key = 'u' + e.id; const v = this.U[e.id], u = b.U[e.id], h = v && v.atlas ? v.atlas.h : 30;
               if (v) { const dx = to.x - from.x, dy = to.y - from.y, dd = Math.hypot(dx, dy) || 1; v.lx = dx / dd; v.ly = dy / dd; v.atk = vt; v.dir = to.x >= from.x ? 1 : -1; v.row = Math.abs(to.x - from.x) >= Math.abs(to.y - from.y) ? (to.x >= from.x ? 'right' : 'left') : (to.y >= from.y ? 'front' : 'back'); from.x += v.ox; from.y += v.oy; }
               if (e.splash) { dur = clamp(d * 55, 260, 420); cue('sling'); this.shoot('stone', { x: from.x, y: from.y, z: h * 0.9 }, { x: to.x, y: to.y, z: 6 }, dur, 34 + d * 7, { shadow: true, spin: 0.25, scale: 1.05, trail: 0xD9CBB0, land: () => this.blast(to.x, to.y, e.splash, false) }); }
+              else if (this.world.projectile === 'bullet' || this.world.projectile === 'laser') { dur = clamp(d * 16, 50, 110); const laser = this.world.projectile === 'laser', col = laser ? 0x5CE8FF : 0xFFE7A0; cue('bolt'); this.glow(from.x, from.y, h * 0.65, 0.55, laser ? 0x8CF2FF : 0xFFD27A, 120, 1); this.shoot('bolt', { x: from.x, y: from.y, z: h * 0.65 }, { x: to.x + rand(-3, 3), y: to.y, z: rand(10, 20) }, dur, 2, { scale: 1.3, tint: col, add: true, trail: col }); }
               else { dur = clamp(d * 34, 90, 200); cue('arrow'); const hero = u && u.role === 'hero2'; this.shoot('arrow', { x: from.x, y: from.y, z: h * 0.7 }, { x: to.x + rand(-4, 4), y: to.y, z: rand(8, 22) }, dur, 6 + d * 4, { scale: hero ? 1.5 : 1.25, tint: hero ? 0xFFE9A0 : 0xFFFFFF, trail: hero ? 0xFFE9A0 : 0 }); }
             } else {
               key = 's' + e.id; const v = this.S[e.id]; if (v) { v.fire = vt; this.glow(v.x, v.y, v.top * 0.9, 0.55, 0xFFE2A0, 160, 0.9); }
               const z0 = v ? v.top * 0.9 : 30;
               if (e.splash) { dur = clamp(d * 50, 280, 440); cue('sling'); this.shoot('stone', { x: from.x, y: from.y, z: z0 }, { x: to.x, y: to.y, z: 2 }, dur, 40 + d * 8, { shadow: true, spin: 0.3, scale: 1.25, trail: 0xD9CBB0, land: () => this.blast(to.x, to.y, e.splash, true) }); }
-              else { dur = clamp(d * 30, 80, 180); cue('bolt'); this.shoot('bolt', { x: from.x, y: from.y, z: z0 }, { x: to.x, y: to.y, z: 12 }, dur, 3 + d * 2, { scale: 1.4, trail: 0xFFF2C4 }); }
+              else { dur = clamp(d * 30, 80, 180); cue('bolt'); const laser = this.world.projectile === 'laser', bullet = this.world.projectile === 'bullet'; this.shoot('bolt', { x: from.x, y: from.y, z: z0 }, { x: to.x, y: to.y, z: 12 }, laser || bullet ? dur * 0.6 : dur, laser || bullet ? 2 : 3 + d * 2, { scale: 1.4, tint: laser ? 0x5CE8FF : bullet ? 0xFFE7A0 : 0xFFFFFF, add: laser || bullet, trail: laser ? 0x5CE8FF : 0xFFF2C4 }); }
             }
             shotAt.set(key, dur);
             break;
@@ -1027,6 +1028,12 @@ const BattleView = (() => {
       if (n <= this.shownStars) return;
       for (let i = this.shownStars; i < n; i++) if (this.el.stars[i]) { this.el.stars[i].classList.add('on'); }
       this.shownStars = n; this.banner(`<span class="bv-bigstar">${SVG.star}</span>`, 'star', 1100); cue('star', n);
+      if (n >= 3 && !this.reduced) {                         // the third star: a burst of gold over the field
+        const x = this.cam.x, y = this.cam.y, m = Math.round(46 * this.q);
+        this.glow(x, y, 40, 4, 0xFFD23F, 700, 0.7); for (let i = 0; i < 3; i++) this.ring(x, y, 160 + i * 70, 0xFFE27A, 760 + i * 120, { delay: i * 120, add: true, a0: 0.8, over: true });
+        for (let i = 0; i < m; i++) { const ang = rand(0, TAU), sp = rand(120, 320); this.part('star', x, y, 40, Math.cos(ang) * sp, Math.sin(ang) * sp * RATIO, rand(80, 220), rand(900, 1400), { tint: [0xFFD23F, 0xFFFFFF, 0xFFB13D][i % 3], add: true, s0: rand(0.9, 1.5), s1: 0.3, vr: rand(-8, 8), g: 160, drag: 0.9 }); }
+        this.shake(6);
+      }
     }
     ability(e) {
       const p = this.toWorld(e.x, e.y), v = this.U[e.u], r = (e.radius || 2500) / FX * 2 * HW * 0.72, hero = (this.world.heroes && this.world.heroes[e.hero]) || {};

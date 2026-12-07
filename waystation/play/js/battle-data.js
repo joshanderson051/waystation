@@ -16,6 +16,7 @@
 
 const BATTLE = {
   style: 'space',
+  projectile: 'laser',   // cyan laser bolts from troops and turrets (ui/battle-view.js)
   teamColour: '#FF7A1A',            // the player's own: hot orange, the colour of Port Solace's hazard paint
   rivalColour: '#2FB4FF',           // the defenders': electric blue
   field: {
