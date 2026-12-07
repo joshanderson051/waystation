@@ -685,6 +685,7 @@ const UI = {
     m.addAM(this.ACCOUNT_BONUS, 'account');
     if (typeof m.save === 'function') m.save();
     this.toast(`Thank you for signing in: ${this.ACCOUNT_BONUS} Antimatter added, and this station is saved to your account.`, 'gold', { icon: 'cloud', chip: 'Account' });
+    try { if (typeof OfferPop !== 'undefined') OfferPop.afterAccount(); } catch (e) { /* no offers file */ }   // OFFERS.md 7: the starter offer, under the notice's rules
     return true;
   },
   _nudgeLog() { try { return JSON.parse(localStorage.getItem('portsolace.accountNudge') || '{}') || {}; } catch (e) { return {}; } },
@@ -728,7 +729,8 @@ const UI = {
     switch (id) {
       case 'missions': return { n: MetaAdapter.missions().filter(m => m.claimable).length + MetaAdapter.achievementBadge(), cls: 'amber' };
       case 'expeditions': return { n: MetaAdapter.expeditions().filter(x => x.status === 'ready').length, cls: 'ice' };
-      case 'store': return { n: StoreAdapter.offer() ? true : 0, cls: 'am' };
+      // OFFERS.md 7: the number of specials with a real end running now (a one-time offer, this week's), else the old dot
+      case 'store': { let n = 0; try { n = typeof OfferPop !== 'undefined' && OfferPop.running ? OfferPop.running().length : 0; } catch (e) { n = 0; } return { n: n || (StoreAdapter.offer() ? true : 0), cls: 'am' }; }
       case 'station': { const ready = MetaAdapter.readyCells().length; return { n: ready > 0 && MetaAdapter.canCollectAll() ? ready : 0, cls: 'amber' }; }
       case 'more': { for (const p of MORE_PANELS) { const b = this.badgeFor(p); if (b.n) return b; } return { n: 0, cls: '' }; }
       default: return { n: 0, cls: '' };
@@ -1229,6 +1231,12 @@ const UI = {
     if (!o.img && !o.icon && typeof GOODS !== 'undefined' && typeof GOOD_IDS !== 'undefined' && typeof msg === 'string' && /sold|bought|paid|cargo|crate|broker|lost|delivered/i.test(msg)) {
       const low = msg.toLowerCase();
       for (const g of GOOD_IDS) { const nm = GOODS[g] && GOODS[g].name; if (nm && low.includes(nm.toLowerCase())) { o.img = Art.url('goods', g, 40); break; } }
+    }
+    // OFFERS.md 7: short of the premium currency for something the player tapped: the toast offers the Store, and once a
+    // visit the offer notice names an offer that brings some (OfferPop.short keeps its rules)
+    if (!o.action && typeof msg === 'string' && msg.indexOf('Not enough') === 0 && msg.includes('Antimatter') && StoreAdapter.offersOn() && !StoreAdapter.off()) {
+      o.action = { label: 'Get Antimatter', fn: () => { this.openPanel('store'); try { OfferPop.point('am-tiles'); } catch (e) { /* no offers file */ } } };
+      setTimeout(() => { try { if (typeof OfferPop !== 'undefined') OfferPop.short(); } catch (e) { /* no offers file */ } }, 1200);
     }
     return Overlays.toast(msg, kind, o);
   },
