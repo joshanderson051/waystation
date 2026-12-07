@@ -799,6 +799,10 @@ const Account = (() => {
     battleReplay: id => battleCall('/battle/replay', { query: 'id=' + encodeURIComponent(String(id)) }),   // -> {ok, base, army, seed, core, commands}
     battleLeaderboard: () => battleCall('/battle/leaderboard'),                   // -> {ok, top, me}
     battleClaim: body => battleCall('/battle/claim', { method: 'POST', body }),   // {playerId, reward} -> {ok, reward, giftId, am, pack}
+    // notifications by account (gate.js; the account Worker's src/push.js): pushPrefs() reads the choice, pushPrefs({offers, tz}) sets it
+    pushPrefs: body => battleCall('/push/prefs', body === undefined ? {} : { method: 'POST', body }),            // -> {ok, offers, offersAt, tz, devices}
+    pushRegister: body => battleCall('/push/register', { method: 'POST', body }),                                // {kind: 'web', subscription} | {kind: 'apns', token, env}, tz, offers?
+    pushUnregister: address => battleCall('/push/unregister', { method: 'POST', body: { address } }),
     battleReport: body => battleCall('/battle/report', { method: 'POST', body }), battleAdminLeague: body => battleCall('/battle/admin-league', { method: 'POST', body }),   /* the owner's own trophies: ui/admin-base.js, BATTLES.md section 16 */ // {matchId} | {battleId} | {name, trophies}: a station name another player should not see -> {ok}
     pull: () => runPull(),
     // "Keep this browser's": overwrite the newest cloud version we know of (state.cloud is never behind the marker)

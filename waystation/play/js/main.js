@@ -254,6 +254,9 @@
     // A9 Port Authority: presence check-ins and gifts; after Meta, Store, Account and the HUD (its modal waits for the title to close)
     if (typeof Gifts !== 'undefined') { try { call(Gifts, 'init'); } catch (e) { /* presence never disturbs play */ } }
     if (has(Store, 'resume')) Store.resume().catch(() => {});
+    // gate.js: the sign-in gate over the title and the notification question (both off unless the build's flags say so)
+    if (typeof Gate !== 'undefined') { try { call(Gate, 'start'); } catch (e) { console.error(e); } }
+    openFromNotice();
   }
 
   // Leaving the page saves the profile, so the silent sign-in's round trip (or a reload) would open a new player's first visit on a
@@ -262,6 +265,30 @@
     if (!has(Sim, 'totals') || !Sim.state) return true;
     const stats = Sim.state.stats;
     return !!(Sim.totals().counts.dock || (stats && stats.shipsServed));
+  }
+  // A tapped notification opens the game with ?open=store (sw.js), or tells the open game: the Store, once the game is on
+  // screen. The wish is kept through a sign-in on the accounts page (sessionStorage), and dropped from the address bar.
+  function openFromNotice() {
+    const KEY = 'bta.open';
+    let what = '';
+    try {
+      const u = new URL(location.href);
+      what = u.searchParams.get('open') || '';
+      if (what) { u.searchParams.delete('open'); history.replaceState(history.state ?? null, '', u.pathname + u.search + u.hash); sessionStorage.setItem(KEY, what); }
+      else what = sessionStorage.getItem(KEY) || '';
+    } catch (e) { /* no storage: this visit only */ }
+    const go = w => {
+      if (w !== 'store') return;
+      const t = setInterval(() => {
+        if (T.open || !Sim.state || (typeof Gate !== 'undefined' && (Gate.open || Gate.asking)) || body.hasAttribute('data-modal')) return;
+        clearInterval(t);
+        try { sessionStorage.removeItem(KEY); } catch (e) { /* nothing kept */ }
+        call(UI, 'openPanel', 'store');
+      }, 400);
+      setTimeout(() => clearInterval(t), 180e3);
+    };
+    if (what) go(what);
+    try { if (navigator.serviceWorker) navigator.serviceWorker.addEventListener('message', e => { if (e.data && e.data.type === 'bta-open') go(String(e.data.open || '')); }); } catch (e) { /* no service worker here */ }
   }
   function on(sel, evt, fn) { const el = $(sel); if (el) el.addEventListener(evt, fn); }
   function safeGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }

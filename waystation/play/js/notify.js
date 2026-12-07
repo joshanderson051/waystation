@@ -329,7 +329,8 @@ const Notify = (() => {
     try {
       if (l && l.token && configured()) api('/unsubscribe', { playerId: l.playerId, token: l.token }, { keepalive: true }).catch(() => {});   // keepalive: survives the tab closing right after
       const reg = registration || (navigator.serviceWorker.getRegistration ? await navigator.serviceWorker.getRegistration() : null);
-      if (reg) {
+      const keep = typeof Gate !== 'undefined' && Gate && typeof Gate.offersOn === 'function' && Gate.offersOn();   // "Special offers and news" still uses this subscription
+      if (reg && !keep) {
         const sub = await reg.pushManager.getSubscription();
         if (sub) await sub.unsubscribe();
         tellWorker(true);
@@ -339,6 +340,14 @@ const Notify = (() => {
       if (typeof caches !== 'undefined' && caches && caches.delete) caches.delete('portsolace-push-config').catch(() => {});
     } catch (e) { /* the backend prunes dead subscriptions on its own */ }
     return true;
+  }
+  // gate.js ("Special offers and news"): this browser's subscription as JSON, without touching the timers' own switch.
+  // Null unless the browser has already said yes to notifications.
+  async function subscription() {
+    configure();
+    if (!supported() || !configured() || Notification.permission !== 'granted') return null;
+    const sub = await ensureSubscription();
+    return sub && typeof sub.toJSON === 'function' ? sub.toJSON() : null;
   }
   function setDaily(on) {
     setSetting('notifyDaily', !!on);
@@ -361,6 +370,6 @@ const Notify = (() => {
     };
   }
 
-  return { boot, enable, disable, setDaily, test, state, configure, timers: collect, sync: () => sync(true), flush,
+  return { boot, enable, disable, setDaily, test, state, configure, subscription, timers: collect, sync: () => sync(true), flush,
     constants: { DEBOUNCE_MS, NEAR_MS, MAX_TIMERS, DAILY_HOUR } };
 })();
