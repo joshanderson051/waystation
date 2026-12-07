@@ -205,6 +205,7 @@ const Sim = {
     if (!def || !this.inBounds(r, c) || s.grid[r][c]) return { ok: false, why: 'Occupied' };
     if (!this.inPlot(r, c, s)) return { ok: false, why: 'plot' };                 // A1.2: unclaimed space
     if (!this.tierUnlocked(def.tier)) return { ok: false, why: `Needs station level ${def.tier}` };
+    if (typeof Battle !== 'undefined' && Battle.on && Battle.blocks(r, c, s)) return { ok: false, why: 'A defence stands here' };   /*bt:place*/
     if (s.credits < this.costOf(id, s)) return { ok: false, why: 'Not enough credits' };
     const adj = this.neighbors(r, c).some(([nr, nc]) => this.occupied(nr, nc));
     if (!adj) return { ok: false, why: 'Must touch the station' };

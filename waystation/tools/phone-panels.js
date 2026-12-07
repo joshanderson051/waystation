@@ -98,6 +98,9 @@ function auditScreen(minTap, scope) {
         await sleep(450); await shot(name); await audit(name);
         await page.evaluate(() => { Overlays.closeSheet && Overlays.closeSheet(); }); await sleep(350);
       }
+      // the Battle panel opens from station level 3; a fresh station is opened to it here (as a player who has seen it) so its
+      // tabs are audited too
+      await page.evaluate(() => { if (typeof Battle !== 'undefined' && Battle.on && !Battle.unlocked() && Meta.profile.battle) Meta.profile.battle.seen = true; });
       const defs = await page.evaluate(() => PANEL_DEFS.map(p => p.id));
       for (const id of defs) {
         await page.evaluate(id => UI.openPanel(id), id); await sleep(450);

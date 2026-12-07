@@ -1370,11 +1370,14 @@ const EngineWorld = (() => {
     g.fillStyle = U.pal('space-0'); g.fillRect(0, 0, w, h);
     const grid = state && state.grid;
     if (!grid || !grid.length) return cv;
+    /*bt:thumb*/ if (typeof state.ground === 'function') { try { g.save(); state.ground(g, w, h); } catch (e) { /* the flat colour stays */ } g.restore(); }   // battles: a rival's station stands on its painted backdrop
     const cells = [];
     for (let r = 0; r < grid.length; r++) for (let c = 0; c < grid[r].length; c++) if (grid[r][c]) cells.push({ r, c, id: grid[r][c].id });
     if (!cells.length) return cv;
+    /*bt:thumb*/ // battles: the station's defence pieces stand among the modules (engine/battle-town.js); none without the feature
+    const pieces = typeof BattleTown !== 'undefined' ? BattleTown.thumbPieces(state).map(d => ({ r: d.r, c: d.c, piece: d })) : [];
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (const q of cells) { const p = ISO.centre(q.r, q.c); x0 = Math.min(x0, p.x - ISO.HW); x1 = Math.max(x1, p.x + ISO.HW); y0 = Math.min(y0, p.y - ISO.HH * 2.4); y1 = Math.max(y1, p.y + ISO.HH + DECK_T); }
+    for (const q of cells.concat(pieces)) { const p = ISO.centre(q.r, q.c); x0 = Math.min(x0, p.x - ISO.HW); x1 = Math.max(x1, p.x + ISO.HW); y0 = Math.min(y0, p.y - ISO.HH * 2.4); y1 = Math.max(y1, p.y + ISO.HH + DECK_T); }
     const sc = Math.min(w / ((x1 - x0) * 1.1), h / ((y1 - y0) * 1.12), 1.4);
     const ox = w / 2 - (x0 + x1) / 2 * sc, oy = h / 2 - (y0 + y1) / 2 * sc;
     const P = (gx, gy) => { const q = ISO.toWorld(gx, gy); return { x: ox + q.x * sc, y: oy + q.y * sc }; };
@@ -1398,9 +1401,10 @@ const EngineWorld = (() => {
     }
     // modules, back to front
     const lv = liveryById(wantedLiveryId());
-    cells.sort((a, b) => ((a.r + a.c) - (b.r + b.c)) || (a.c - b.c));
-    for (const q of cells) {
+    const standing = cells.concat(pieces).sort((a, b) => ((a.r + a.c) - (b.r + b.c)) || (a.c - b.c));
+    for (const q of standing) {
       const ctr = P(q.c + 0.5, q.r + 0.5);
+      if (q.piece) { try { BattleTown.thumbDraw(g, q.piece, ctr, sc); } catch (e) { /* a piece that cannot be drawn is left out */ } continue; }   /*bt:thumb*/
       let drawn = false;
       try {
         const tex = ST.assets.texture(ST.assets.url('modules', q.id, 512)), src = tex && tex.source && tex.source.resource, sg = tex ? standGeom(tex, q.id) : null;
@@ -1426,7 +1430,7 @@ const EngineWorld = (() => {
   }
 
   return {
-    init, update, rebuild, thumbnail, tube: tubeTexture,
+    init, update, rebuild, thumbnail, tube: tubeTexture, standGeom,   /*bt:geom*/ // standGeom: engine/battle-town.js stands a piece's picture as a module's
     cellAt, cellCentre, cellBounds, occupied, bankAt, readyBanksNear, isScaffold, pathToStorage, nearModule, inPlot, ringOf,
     onBuilt, onDemolished, onBuildDone, onUpgrade, onHopper, onPlot,
     setLivery, get livery() { return livery(); },                      // A5

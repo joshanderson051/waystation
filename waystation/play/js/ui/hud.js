@@ -266,6 +266,7 @@ const UI = {
     this.buildContextBar();
     this.buildNotices();
     this.buildTitleHub();
+    if (typeof BattlePanel !== 'undefined') BattlePanel.installHud(this);   /*bt:hud*/
     // A4 phone: the layout query drives the sheet peek, More and the menu (CSS reads the same query)
     try {
       this._phoneMq = matchMedia(PHONE_MQ);
@@ -1115,6 +1116,7 @@ const UI = {
   },
   onCellClick(d) {
     const s = S(); if (!s || !d) return;
+    if (typeof BattlePanel !== 'undefined' && BattlePanel.cellClick(d)) return;   /*bt:click*/ // placing or picking a defence piece
     const pl = EngineAdapter.placing();
     if (pl) {
       const chk = has(Sim, 'canPlace') ? Sim.canPlace(pl, d.r, d.c) : { ok: true };

@@ -1,0 +1,791 @@
+// ============================================================
+// PORT SOLACE v2 — battle.js (Port Solace's copy of Build the Ages platform/play/js/battle.js): the battle state and rules in the game (BATTLES.md section 7, "Client as built").
+// The army and its training queue, unit levels, heroes, the defence pieces of each town, the base a rival meets,
+// trophies, medals, leagues, the season, the daily star bonus, the log, finding a rival and finishing a battle.
+//
+// Two modes. Signed out, or when the account service cannot be reached: local. The rival is a generated town
+// (BattleCore.generateBase, named from BATTLE.rivals.towns), the result is worked out here and trophies live in the
+// save. Signed in: through the account Worker (Account.battle*), which runs the fight again and believes only its own
+// result; its loot arrives as a gift through /presence (gifts.js). Every server failure falls back: no match from the
+// server means a local rival, and a finished battle whose result cannot be sent is kept in the save and sent again.
+//
+// Loaded only in a world built with battles on (tools/build-game.mjs adds js/battle-core.js, js/battle-data.js, this
+// file and ui/battle-panel.js). Everything else asks `typeof Battle !== 'undefined'` first, so Port Solace and a world
+// built with battles off run exactly as before.
+//
+// Time: Meta.now() (the wall clock), as build timers use. A queue entry carries its own readyAt, so training goes on
+// while the game is closed; a clock that went back never makes an entry wait longer than its own length.
+//
+// Port Solace: index.html loads this file with js/battle-core.js and js/battle-data.js (no build step), so battles are
+// always on here. Changes from Build the Ages' copy, all marked /*ps*/: the game id for generated rivals, the wording
+// (a station, not a town), and the fight screen's world carries the space field (BATTLE.field, the sector's nebula).
+// Exports (global): Battle
+// ============================================================
+'use strict';
+
+const Battle = (() => {
+  const on = typeof BATTLE !== 'undefined' && !!BATTLE && typeof BattleCore !== 'undefined' && !!BattleCore;
+  if (!on) return { on: false, fixup() { }, tick() { }, blocks() { return false; }, addMedals() { return 0; }, pieceAt() { return null; }, pieces() { return []; } };
+
+  const BC = BattleCore, R = BC.rules;
+  const ROLE_IDS = ['line', 'ranged', 'shield', 'raider', 'breaker', 'cavalry', 'siege', 'healer'];
+  const HERO_IDS = ['hero1', 'hero2'], DEF_IDS = ['wall', 'tower', 'artillery', 'trap', 'guard'];
+  const LOG_MAX = 20, REPLAYS_KEPT = 6, PENDING_GIVE_UP_MS = 30 * 60e3, RETRY_MS = 20e3, BASE_PUSH_MS = 60e3;
+  const LEAGUE_AM = [0, 5, 10, 15, 20, 30, 40, 60];            // premium currency for reaching a league the first time
+  const PACK_LEAGUES = ['gold', 'master'];           // a theme pack too, when Packs.grant exists (recorded until then)
+  const STAR_BONUS = { stars: 5, am: 3 }, CHEST = { medals: 3 };
+  const RAID_MS = [6 * 3600e3, 12 * 3600e3];                   // signed out: a generated raid on the town now and then
+  const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+  const int = (v, lo, hi, d) => { const n = Math.floor(Number(v)); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
+  const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
+  const now = () => Meta.now();
+  let drawn = 0;
+  const rand32 = () => { try { const u = new Uint32Array(1); crypto.getRandomValues(u); return u[0] >>> 0; } catch (e) { return (Date.now() ^ Math.imul(++drawn, 0x9e3779b1) ^ 0x5bd1e995) >>> 0; } };   // never Math.random: the sim's seeded runs must not shift
+  const emit = (kind, data) => Sim.emit('battle', Object.assign({ kind }, data || {}));
+  const word = (k, d) => { const w = BATTLE.words && BATTLE.words[k]; return typeof w === 'string' && w ? w : d; };
+
+  const S = { waiters: {}, lastOut: null, skipped: [], match: null, fighting: false, ver: 0, cache: {}, sending: false, lastTry: 0, basePushed: '', basePushAt: 0, meAt: 0, board: null, boardAt: 0, serverRewards: [], serverLog: null, lastResult: null };
+  const P = () => (Meta.profile && Meta.profile.battle) || null;
+
+  // ---------------------------------------------------------------- the save (profile.battle), defaults only
+  const utcDay = t => new Date(t).toISOString().slice(0, 10);
+  const seasonKey = t => new Date(t).toISOString().slice(0, 7);
+  function seasonEnd(t) { const d = new Date(t); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1); }
+  function fresh(t) {
+    return { v: 1, trophies: 0, best: 0, medals: 0, wins: 0, losses: 0, defWins: 0, defLosses: 0, army: {}, levels: {}, queue: [], rest: {}, def: {}, log: [],
+      season: seasonKey(t), paid: {}, daily: { key: '', stars: 0, bonus: false, chest: false }, pending: [], rewards: [], shieldUntil: 0, raidAt: 0, nextId: 1, seen: false };
+  }
+  // Called from Meta._fixup on every load, import and cloud pull. A save without the field gets the defaults; what is
+  // there is cleaned so that nothing below has to doubt it. profile.v stays 2.
+  function fixup(p, t) {
+    const F = fresh(t || Date.now()), kind = v => (v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v);
+    const b = isObj(p.battle) ? p.battle : (p.battle = {});
+    for (const k in F) if (kind(b[k]) !== kind(F[k])) b[k] = F[k];
+    for (const k of ['trophies', 'best', 'medals', 'wins', 'losses', 'defWins', 'defLosses']) b[k] = int(b[k], 0, 1e9, 0);
+    b.best = Math.max(b.best, b.trophies);
+    for (const k of Object.keys(b.army)) { if (!ROLE_IDS.includes(k)) delete b.army[k]; else { b.army[k] = int(b.army[k], 0, 1000, 0); if (!b.army[k]) delete b.army[k]; } }
+    for (const k of Object.keys(b.levels)) { if (!own(BC.ROLES, k)) delete b.levels[k]; else b.levels[k] = int(b.levels[k], 1, R.maxUnitLevel, 1); }
+    b.queue = b.queue.filter(q => isObj(q) && ROLE_IDS.includes(q.role) && Number.isFinite(q.readyAt) && Number.isFinite(q.ms)).slice(0, 400);
+    for (const k of Object.keys(b.rest)) if (!HERO_IDS.includes(k) || !Number.isFinite(b.rest[k])) delete b.rest[k];
+    for (const sid of Object.keys(b.def)) {
+      const m = b.def[sid], st = p.sectors && p.sectors[sid];
+      if (!isObj(m)) { delete b.def[sid]; continue; }
+      for (const key of Object.keys(m)) {
+        const x = /^(\d{1,3}),(\d{1,3})$/.exec(key), d = m[key];
+        let ok = !!x && isObj(d) && DEF_IDS.includes(d.id);
+        if (ok && st && Array.isArray(st.grid)) { const row = st.grid[+x[1]]; ok = !!row && +x[2] < row.length && !row[+x[2]]; }   // never on a building, never off the grid
+        if (!ok) delete m[key]; else d.lvl = int(d.lvl, 1, R.maxDefLevel, 1);
+      }
+    }
+    b.log = b.log.filter(isObj).slice(0, LOG_MAX);
+    b.pending = b.pending.filter(q => isObj(q) && typeof q.id === 'string' && isObj(q.army) && Array.isArray(q.commands)).slice(0, 5);
+    b.rewards = b.rewards.filter(r => isObj(r) && typeof r.id === 'string').slice(0, 40);
+    if (!isObj(b.daily) || typeof b.daily.key !== 'string') b.daily = F.daily;
+    b.nextId = int(b.nextId, 1, 1e9, 1);
+    S.ver++;
+    return b;
+  }
+
+  // ---------------------------------------------------------------- the town a rival meets
+  const sectorState = id => (Meta.profile && Meta.profile.sectors[id]) || null;
+  const activeId = () => Meta.profile.activeSector;
+  // the base in the shape BattleCore.normalizeBase wants: the grid, every building with its level, the pieces
+  function baseOf(id) {
+    const st = sectorState(id || activeId()); if (!st || !Array.isArray(st.grid)) return null;
+    const buildings = [];
+    for (let r = 0; r < st.grid.length; r++) for (let c = 0; c < st.grid[r].length; c++) {
+      const m = st.grid[r][c]; if (!m) continue;
+      const cell = st.cells && st.cells[`${r},${c}`];
+      buildings.push({ id: m.id, r, c, lvl: int(cell && cell.lvl, 1, 3, 1) });
+    }
+    const def = {}, map = (P() && P().def[st.sector]) || {};
+    for (const k of Object.keys(map)) def[k] = { id: map[k].id, lvl: map[k].lvl };
+    return { rows: st.grid.length, cols: st.grid[0].length, level: int(st.level, 1, R.maxTownLevel, 1), buildings, def };
+  }
+  function cached(key, fn) { const c = S.cache[key]; if (c && c.ver === S.ver) return c.v; const v = fn(); S.cache[key] = { ver: S.ver, v }; return v; }
+  // the same base as the core will fight on (clamped and in its fixed order); null when the core refuses it
+  function normOf(id) {
+    id = id || activeId();
+    return cached('norm:' + id, () => { const b = baseOf(id); if (!b) return null; try { return BC.normalizeBase(b); } catch (e) { return null; } });
+  }
+  const levelOf = id => { const n = normOf(id); return n ? n.level : 1; };
+  // The town that fights: the one the player is in when it is big enough, else their biggest.
+  function baseSector() {
+    return cached('baseSector', () => {
+      const p = Meta.profile, a = p.activeSector;
+      if (levelOf(a) >= R.battleFrom) return a;
+      let best = a, lvl = levelOf(a);
+      for (const id of Object.keys(p.sectors)) { const l = levelOf(id); if (l > lvl) { lvl = l; best = id; } }
+      return best;
+    });
+  }
+  const townLevel = () => levelOf(baseSector());
+  function unlocked() { const b = P(); return !!b && (b.seen || townLevel() >= R.battleFrom); }
+
+  // ---------------------------------------------------------------- money
+  // The core's prices are thousandths of the world's price for one tier 1 building (its dock, the first thing every
+  // town builds), raised by region like every price in the sim.
+  function refPrice() {
+    return cached('ref', () => {
+      if (typeof MODULES === 'undefined') return 800;
+      if (MODULES.dock && MODULES.dock.cost > 0) return MODULES.dock.cost;
+      const t1 = Object.keys(MODULES).map(k => MODULES[k]).filter(d => d.tier === 1 && d.cost > 0).map(d => d.cost).sort((a, b) => a - b);
+      return t1.length ? t1[t1.length >> 1] : 800;
+    });
+  }
+  const tidy = v => (v >= 1000 ? Math.round(v / 50) * 50 : v >= 100 ? Math.round(v / 5) * 5 : Math.max(1, Math.round(v)));
+  const price = (pm, sectorId) => tidy(pm / 1000 * refPrice() * Sim.priceMul(sectorState(sectorId || baseSector()) || Sim.state));
+  const money = () => (Sim.state ? Sim.state.credits : 0);
+  function pay(n, why) { const s = Sim.state; if (!s || s.credits < n) return false; s.credits -= n; Sim.earn(-n, why || 'battle'); Meta._syncWallet(); return true; }
+  function addMedals(n) { const b = P(); if (!b) return 0; n = Math.round(Number(n) || 0); if (n) { b.medals = Math.max(0, b.medals + n); Meta._dirty(); emit('medals', { delta: n }); } return b.medals; }
+
+  // ---------------------------------------------------------------- the army
+  const spaceOf = units => { let n = 0; for (const k of Object.keys(units || {})) if (BC.ROLES[k]) n += (units[k] || 0) * BC.ROLES[k].space; return n; };
+  const armyCap = () => R.armySpace[townLevel() - 1];
+  const queued = () => { const q = {}; for (const x of P().queue) q[x.role] = (q[x.role] || 0) + 1; return q; };
+  const levelCap = () => R.unitLevelCap[townLevel() - 1];
+  // a unit fights at its level, or at what the town allows when that is lower (the core refuses an army above the cap)
+  const unitLevel = role => Math.min(levelCap(), int(P().levels[role], 1, R.maxUnitLevel, 1));
+  const unitCost = role => price(BC.ROLES[role].cost[unitLevel(role) - 1]);
+  const trainMs = role => BC.ROLES[role].trainSec * 1000;
+  function canTrain(role, n) {
+    n = n || 1;
+    if (!ROLE_IDS.includes(role)) return { ok: false, why: 'unknown' };
+    if (spaceOf(P().army) + spaceOf(queued()) + n * BC.ROLES[role].space > armyCap()) return { ok: false, why: 'space' };
+    if (money() < unitCost(role) * n) return { ok: false, why: 'money', need: unitCost(role) * n - money() };
+    return { ok: true };
+  }
+  function train(role, n) {
+    n = int(n, 1, 100, 1);
+    const chk = canTrain(role, n); if (!chk.ok) return chk;
+    const b = P(), t = now(), cost = unitCost(role), ms = trainMs(role);
+    if (!pay(cost * n, 'army')) return { ok: false, why: 'money' };
+    let at = b.queue.length ? Math.max(t, b.queue[b.queue.length - 1].readyAt) : t;
+    for (let i = 0; i < n; i++) { at += ms; b.queue.push({ role, ms, readyAt: at, cost }); }
+    Meta._dirty(); Sim.emit('change'); emit('queue');
+    return { ok: true, cost: cost * n, readyAt: at };
+  }
+  // the times of everything behind a change follow from the head: one unit trains at a time
+  function requeue(t) { const b = P(); if (!b.queue.length) return; let at = Math.min(Math.max(t, b.queue[0].readyAt - b.queue[0].ms), t); for (const q of b.queue) { at += q.ms; q.readyAt = at; } }
+  function cancelTraining(i) {
+    const b = P(), q = b.queue[i]; if (!q) return { ok: false };
+    const t = now(), head = b.queue[0], started = i === 0 ? null : head.readyAt - head.ms;
+    b.queue.splice(i, 1);
+    if (b.queue.length) { let at = i === 0 ? t : Math.min(t, started); for (const x of b.queue) { at += x.ms; x.readyAt = at; } }
+    Meta.addCredits(q.cost, 'army');
+    emit('queue');
+    return { ok: true, refund: q.cost };
+  }
+  function trainingLeft(t) { const b = P(); return b.queue.length ? Math.max(0, b.queue[b.queue.length - 1].readyAt - (t || now())) : 0; }
+  // premium currency may speed training (BATTLES.md section 4); it buys no unit, level or stat
+  function finishTraining() {
+    const b = P(), left = trainingLeft(); if (!b.queue.length) return { ok: false, cost: 0 };
+    const cost = Meta.skipCost(left);
+    if (!Meta.spendAM(cost, 'skip training')) return { ok: false, cost, why: 'am' };
+    for (const q of b.queue) q.readyAt = 0;
+    settleQueue(now());
+    return { ok: true, cost };
+  }
+  function settleQueue(t) {
+    const b = P(); if (!b || !b.queue.length) return 0;
+    const head = b.queue[0];
+    if (head.readyAt - t > head.ms + 1000) { let at = t; for (const q of b.queue) { at += q.ms; q.readyAt = at; } }   // the clock went back: no unit takes longer than its own time
+    let done = 0; const roles = {};
+    while (b.queue.length && b.queue[0].readyAt <= t) { const q = b.queue.shift(); b.army[q.role] = (b.army[q.role] || 0) + 1; roles[q.role] = (roles[q.role] || 0) + 1; done++; }
+    if (done) { Meta._dirty(); emit('trained', { roles, n: done }); }
+    return done;
+  }
+  function dismiss(role, n) { const b = P(); n = Math.min(int(n, 1, 1000, 1), b.army[role] || 0); if (!n) return { ok: false }; b.army[role] -= n; if (!b.army[role]) delete b.army[role]; Meta._dirty(); emit('army'); return { ok: true }; }
+
+  function upgradeInfo(role) {
+    const Rr = BC.ROLES[role], lvl = int(P().levels[role], 1, R.maxUnitLevel, 1), cap = levelCap();
+    if (lvl >= R.maxUnitLevel) return { lvl, max: true };
+    return { lvl, next: lvl + 1, money: price(Rr.upMoney[lvl]), medals: Rr.upMedals[lvl], locked: lvl >= cap ? R.unitLevelCap.findIndex(c => c > lvl) + 1 : 0 };
+  }
+  function upgradeUnit(role) {
+    if (!own(BC.ROLES, role)) return { ok: false, why: 'unknown' };
+    const b = P(), u = upgradeInfo(role);
+    if (u.max) return { ok: false, why: 'max' };
+    if (u.locked) return { ok: false, why: 'town', need: u.locked };
+    if (b.medals < u.medals) return { ok: false, why: 'medals', need: u.medals - b.medals };
+    if (money() < u.money) return { ok: false, why: 'money', need: u.money - money() };
+    pay(u.money, 'army'); b.medals -= u.medals; b.levels[role] = u.next;
+    Meta._dirty(); Sim.emit('change'); emit('level', { role, lvl: u.next });
+    return { ok: true, lvl: u.next };
+  }
+
+  // heroes: there from a town level, never bought, never used up; one that fought rests before it can fight again
+  function hero(h) {
+    const from = R.heroFrom[h], open = townLevel() >= from, t = now(), rest = P().rest[h] || 0;
+    return { id: h, open, from, lvl: unitLevel(h), ready: open && rest <= t, restUntil: rest > t ? rest : 0, ability: (BATTLE.heroes[h] || {}).ability || R.heroAbility[h] };
+  }
+  // the army as the core takes it, as it stands now
+  function armyNow() {
+    const b = P(), units = {}, levels = {}, heroes = [], abilities = {};
+    for (const r of ROLE_IDS) if (b.army[r] > 0) { units[r] = b.army[r]; levels[r] = unitLevel(r); }
+    for (const h of HERO_IDS) { const x = hero(h); if (x.ready) { heroes.push(h); levels[h] = x.lvl; abilities[h] = x.ability; } }
+    return { units, levels, heroes, abilities };
+  }
+
+  // ---------------------------------------------------------------- defence pieces
+  const key = (r, c) => `${r},${c}`;
+  const defMap = sid => { const b = P(); sid = sid || activeId(); return b.def[sid] || (b.def[sid] = {}); };
+  function pieceAt(r, c, sid) { const b = P(); if (!b) return null; const m = b.def[sid || activeId()]; return (m && m[key(r, c)]) || null; }
+  function pieces(sid) { const b = P(); if (!b) return []; const m = b.def[sid || activeId()] || {}; return Object.keys(m).map(k => { const i = k.indexOf(','); return { r: +k.slice(0, i), c: +k.slice(i + 1), id: m[k].id, lvl: m[k].lvl }; }); }
+  const blocks = (r, c, st) => !!pieceAt(r, c, (st && st.sector) || undefined);
+  function defCounts(sid) { const n = {}; for (const id of DEF_IDS) n[id] = 0; for (const d of pieces(sid)) n[d.id]++; return n; }
+  const defLimit = (id, sid) => R.defCount[id][levelOf(sid || activeId()) - 1];
+  const defLevelCap = sid => R.defLevelCap[levelOf(sid || activeId()) - 1];
+  const defCost = (id, lvl) => price(BC.DEFENCES[id].cost[(lvl || 1) - 1], activeId());
+  function cellFree(r, c) {
+    const s = Sim.state;
+    if (!s || !s.grid[r] || c < 0 || c >= s.grid[r].length) return 'off';
+    if (s.grid[r][c]) return 'building';
+    if (!Sim.inPlot(r, c, s)) return 'plot';
+    if (pieceAt(r, c)) return 'piece';
+    return '';
+  }
+  function canPlaceDef(id, r, c) {
+    if (!DEF_IDS.includes(id)) return { ok: false, why: 'unknown' };
+    const why = cellFree(r, c); if (why) return { ok: false, why };
+    if (defCounts()[id] >= defLimit(id)) return { ok: false, why: 'count' };
+    if (money() < defCost(id, 1)) return { ok: false, why: 'money', need: defCost(id, 1) - money() };
+    return { ok: true };
+  }
+  const defChanged = (what, d) => { S.ver++; Meta._dirty(); Sim.emit('change'); emit('def', Object.assign({ what }, d)); };
+  function placeDef(id, r, c) {
+    const chk = canPlaceDef(id, r, c); if (!chk.ok) return chk;
+    const cost = defCost(id, 1);
+    pay(cost, 'defences'); defMap()[key(r, c)] = { id, lvl: 1 };
+    defChanged('place', { id, r, c });
+    return { ok: true, cost };
+  }
+  function moveDef(r, c, r2, c2) {
+    const m = defMap(), d = m[key(r, c)]; if (!d) return { ok: false, why: 'none' };
+    if (r === r2 && c === c2) return { ok: true };
+    const why = cellFree(r2, c2); if (why) return { ok: false, why };
+    delete m[key(r, c)]; m[key(r2, c2)] = d;
+    defChanged('move', { id: d.id, r: r2, c: c2, from: { r, c } });
+    return { ok: true };
+  }
+  function defUpgradeInfo(r, c) {
+    const d = pieceAt(r, c); if (!d) return null;
+    if (d.lvl >= R.maxDefLevel) return { lvl: d.lvl, max: true };
+    const cap = defLevelCap();
+    return { lvl: d.lvl, next: d.lvl + 1, money: defCost(d.id, d.lvl + 1), locked: d.lvl >= cap ? R.defLevelCap.findIndex(x => x > d.lvl) + 1 : 0 };
+  }
+  function upgradeDef(r, c) {
+    const d = pieceAt(r, c), u = defUpgradeInfo(r, c); if (!d) return { ok: false, why: 'none' };
+    if (u.max) return { ok: false, why: 'max' };
+    if (u.locked) return { ok: false, why: 'town', need: u.locked };
+    if (money() < u.money) return { ok: false, why: 'money', need: u.money - money() };
+    pay(u.money, 'defences'); d.lvl = u.next;
+    defChanged('upgrade', { id: d.id, r, c, lvl: d.lvl });
+    return { ok: true, lvl: d.lvl };
+  }
+  // the refund rule: half of everything the piece cost, as a demolished building gives half its price
+  function defRefund(d) { let n = 0; for (let l = 1; l <= d.lvl; l++) n += defCost(d.id, l); return Math.round(n * 0.5); }
+  function removeDef(r, c) {
+    const m = defMap(), d = m[key(r, c)]; if (!d) return { ok: false, why: 'none' };
+    const refund = defRefund(d);
+    delete m[key(r, c)];
+    Sim.state.credits += refund; Sim.earn(refund, 'defences'); Meta._syncWallet();
+    defChanged('remove', { id: d.id, r, c });
+    return { ok: true, refund };
+  }
+
+  // ---------------------------------------------------------------- trophies, leagues, season, daily
+  const league = t => BC.league(t == null ? P().trophies : t);
+  const hourly = () => Math.round(Meta.totalRate() * 60);
+  const lootFor = (stars, lg) => BC.loot({ stars, leagueId: (lg || league()).id, hourlyIncome: hourly(), priceMul: Sim.priceMul() });
+  function hoursToMoney(hours) {
+    if (!(hours > 0)) return 0;
+    if (typeof Store !== 'undefined' && Store && typeof Store.hoursToMoney === 'function') return Store.hoursToMoney(hours);
+    return Math.round(Math.max(hours * 60 * Meta.totalRate(), hours * 5000 * Sim.priceMul()));
+  }
+  function addReward(r) { const b = P(); if (b.rewards.some(x => x.id === r.id)) return; b.rewards.push(Object.assign({ at: now(), claimed: false }, r)); }
+  // every league reached for the first time pays once (local battles; the server keeps its own list for an account)
+  function leagueRewards(t) {
+    const b = P(), reached = [];
+    R.leagues.forEach((L, i) => {
+      if (i === 0 || t < L.floor || b.paid[L.id]) return;
+      b.paid[L.id] = now();
+      addReward({ id: 'league:' + L.id, kind: 'league', league: L.id, am: LEAGUE_AM[i] || 0, pack: PACK_LEAGUES.includes(L.id) });
+      reached.push(L.id);
+    });
+    return reached;
+  }
+  function rollSeason(t) {
+    const b = P(), k = seasonKey(t); if (b.season === k) return false;
+    const was = b.season, lg = BC.league(b.trophies);
+    if (!signedIn() && (b.wins || b.losses || b.trophies)) {
+      if (lg.index > 0) addReward({ id: 'season:' + was, kind: 'season', league: lg.id, season: was, am: 5 * lg.index, medals: 5 * lg.index });
+      if (b.trophies > R.seasonFold) b.trophies = R.seasonFold + Math.floor((b.trophies - R.seasonFold) / 2);
+    }
+    b.season = k; Meta._dirty(); emit('season', { was });
+    return true;
+  }
+  // server: the account pays the five-star bonus itself (a gift); only the count is kept here
+  function dailyStars(stars, t, server) {
+    const b = P(), k = utcDay(t), out = {};
+    if (b.daily.key !== k) b.daily = { key: k, stars: 0, bonus: false, chest: false };
+    const D = b.daily; D.stars += stars;
+    if (!D.bonus && D.stars >= STAR_BONUS.stars) { D.bonus = true; if (!server) Meta.addAM(STAR_BONUS.am, 'star bonus'); out.starBonus = STAR_BONUS.am; }
+    if (!D.chest && stars >= 3) { D.chest = true; addMedals(CHEST.medals); out.chest = CHEST.medals; }
+    return out;
+  }
+  function daily() { const b = P(), k = utcDay(now()), D = b.daily.key === k ? b.daily : { stars: 0, bonus: false, chest: false }; return { stars: D.stars, goal: STAR_BONUS.stars, am: STAR_BONUS.am, bonus: !!D.bonus, chest: !!D.chest, chestMedals: CHEST.medals }; }
+
+  function rewards() {
+    // One list, and no reward twice: signed in, the account's own list comes first, less what this save has already been
+    // paid; rewards this save earned in local battles that the account does not know stay claimable here.
+    const b = P(), mine = b.rewards.filter(r => !r.claimed).map(r => ({ id: r.id, kind: r.kind, league: r.league, season: r.season, am: r.am || 0, medals: r.medals || 0, pack: !!r.pack }));
+    if (!signedIn()) return mine;
+    const server = S.serverRewards.filter(r => !b.rewards.some(x => x.id === r.id && x.claimed));
+    return server.concat(mine.filter(m => !server.some(r => r.id === m.id)));
+  }
+  async function claim(id) {
+    const b = P(), r = b.rewards.find(x => x.id === id && !x.claimed), sr = signedIn() ? S.serverRewards.find(x => x.id === id) : null;
+    if (sr) {
+      const a = await Net.claim(sr.id);
+      if (!a.ok) return { ok: false, why: a.code || 'offline' };
+      S.serverRewards = S.serverRewards.filter(x => x.id !== id);
+      if (r) r.claimed = true; else b.rewards.push({ id, kind: sr.kind, league: sr.league, am: sr.am, at: now(), claimed: true });   // remembered, so a local battle never pays it again
+      if (sr.kind === 'league') b.paid[sr.league] = b.paid[sr.league] || now();
+      Meta._dirty(); Meta.save();
+      if (typeof Gifts !== 'undefined' && Gifts && typeof Gifts.checkNow === 'function') Gifts.checkNow({ again: true });   // paid as a gift at /presence
+      emit('claim', { reward: sr });
+      return { ok: true, reward: { am: sr.am || 0, medals: sr.medals || 0 }, league: sr.league, viaGift: true };
+    }
+    if (r) {
+      r.claimed = true;
+      if (r.am) Meta.addAM(r.am, 'battle reward');
+      if (r.medals) addMedals(r.medals);
+      if (r.pack) { try { if (typeof Packs !== 'undefined' && Packs && typeof Packs.grant === 'function') { const pk = Packs.list().find(p => p.league === r.league); if (pk) { Packs.grant(pk.id, 'league'); r.packPaid = true; } } } catch (e) { /* owed: stays recorded */ } }
+      Meta._dirty(); Meta.save(); emit('claim', { reward: r });
+      return { ok: true, reward: { am: r.am || 0, medals: r.medals || 0 }, league: r.league };
+    }
+    return { ok: false };
+  }
+
+  // ---------------------------------------------------------------- the log
+  function addLog(e) {
+    const b = P();
+    e.id = e.id || 'l' + (b.nextId++); e.at = e.at || now();
+    b.log.unshift(e);
+    if (b.log.length > LOG_MAX) b.log.length = LOG_MAX;
+    let kept = 0; for (const x of b.log) if (x.replay && ++kept > REPLAYS_KEPT) delete x.replay;   // a replay is the heavy part: only the newest few are kept
+    return e;
+  }
+  function log() { const b = P(); return signedIn() && S.serverLog ? mergeLog(S.serverLog, b.log) : b.log.slice(); }
+  function mergeLog(server, local) { const seen = new Set(server.map(x => x.id)); return server.concat(local.filter(x => !seen.has(x.id) && !x.server)).sort((a, c) => (c.at || 0) - (a.at || 0)).slice(0, LOG_MAX); }
+  // The save keeps its own copy of each attack the server counted (sendPending), with the rival's name as it was shown
+  // then. The server is the one that knows what that battle is called now: it clears the town name of a deleted account
+  // from its records and lets a record go after about 30 days. So every answer of /battle/me is carried into the save:
+  // a saved server battle takes the name the server gives it now, and one the server does not list as an attack of
+  // this account is dropped (signed in, the panel shows the server's list and hides these copies anyway). `had` is
+  // the saved server battles from before the question was asked: one counted while the answer was on its way is not
+  // in that answer yet, and stays. A battle fought signed out (no `server`) is the save's own and is never touched.
+  function followServer(b, list, had) {
+    const names = new Map(list.filter(x => x.kind === 'attack').map(x => [x.id, x.name]));
+    b.log = b.log.filter(x => x.server == null || names.has(x.id) || !had.has(x.id));
+    for (const x of b.log) if (x.server != null && names.has(x.id)) x.name = names.get(x.id);
+  }
+
+  // ---------------------------------------------------------------- the account Worker (BATTLES.md section 6)
+  // Every word exchanged with the server is in this one object. Nothing here throws: { ok:false, code, status } instead.
+  const account = () => (typeof Account !== 'undefined' && Account ? Account : null);
+  function signedIn() { const a = account(); try { return !!(a && a.available && a.state && a.state.signedIn && typeof a.battleMatch === 'function'); } catch (e) { return false; } }
+  const gameId = () => (typeof GAME_INFO !== 'undefined' && GAME_INFO && GAME_INFO.id) || 'portsolace';   /*ps*/ // the account Worker's id for Port Solace
+  const Net = {
+    async go(fn, arg) { const a = account(); if (!a || typeof a[fn] !== 'function') return { ok: false, code: 'unavailable' }; try { const r = await a[fn](arg); return r && r.ok !== false ? Object.assign({ ok: true }, r) : Object.assign({ ok: false, code: 'refused' }, r); } catch (e) { return { ok: false, code: 'offline' }; } },
+    // a refusal the server will repeat however often it is asked (as against being out of reach)
+    final(r) { return !r.ok && r.status >= 400 && r.status < 500 && r.status !== 401 && r.status !== 408 && r.status !== 429; },
+    // a rival is a name (a generated town comes with a seed for one of this world's own names), trophies and a league
+    name(n, seed) { const towns = (BATTLE.rivals && BATTLE.rivals.towns) || []; return String(n || (towns.length && seed != null ? towns[(Number(seed) >>> 0) % towns.length] : '') || word('rival', 'Rival Station')).slice(0, 40); },   /*ps*/
+    // `real`: the name is one another player typed (the server sent it), not one the game made up. Only such a name
+    // can be reported; `seed` is kept so that a name taken away again turns into the same made-up one the server's seed gives.
+    real: n => typeof n === 'string' && !!n,
+    opponent(o) { o = isObj(o) ? o : {}; const t = int(o.trophies, 0, 1e6, 0); return Object.assign({ name: this.name(o.name, o.nameSeed), trophies: t, league: typeof o.league === 'string' ? o.league : isObj(o.league) && o.league.name ? o.league.name : BC.league(t).name }, this.real(o.name) ? { real: true } : {}, o.nameSeed != null ? { seed: o.nameSeed } : {}); },
+    // the server pays in hours of the town's income (the gift format's unit); this is what that comes to here
+    loot(l) { l = isObj(l) ? l : {}; return Object.assign({ money: l.money != null ? int(l.money, 0, 1e12, 0) : hoursToMoney(Number(l.hours) || 0), medals: int(l.medals, 0, 1e6, 0) }, Number.isFinite(l.trophies) ? { trophies: l.trophies } : {}); },
+    // trophies won signed out go along once, so the account can take them over on its first sign-in
+    carry(body) { const b = P(); if (b && !b.carried && b.trophies > 0) body.localTrophies = b.trophies; return body; },
+    carried(r) { const b = P(); if (r.ok && b && !b.carried) { b.carried = true; Meta._dirty(); } return r; },
+    // the player pressed Attack: the server marks the match as engaged (one with no result then counts as a loss)
+    async start(matchId) { const r = await this.go('battleStart', { playerId: Meta.profile.playerId, matchId }); return r.ok ? { ok: true } : { ok: false, code: r.code, status: r.status, open: r.code === 'battle-open' && typeof r.matchId === 'string' && r.matchId !== matchId ? r.matchId : null, missing: r.status === 404 && r.code !== 'unknown-match' }; },
+    async me() {
+      const r = await this.go('battleMe'); if (!r.ok) return r;
+      return { ok: true, trophies: int(r.trophies, 0, 1e6, 0), best: int(r.best, 0, 1e6, 0), wins: int(r.wins, 0, 1e9, 0), losses: int(r.losses, 0, 1e9, 0), shieldUntil: Number(r.shieldUntil) || 0,
+        seasonEndsAt: Number(r.seasonEndsAt) || 0,
+        rewards: (Array.isArray(r.rewards) ? r.rewards : []).filter(x => isObj(x) && typeof x.id === 'string').map(x => ({ id: x.id, kind: x.kind === 'season' ? 'season' : 'league', league: String(x.league || ''), season: x.kind === 'season' ? x.id.slice(7) : undefined, am: int(x.am, 0, 1e6, 0), medals: int(x.medals, 0, 1e6, 0), pack: !!x.pack, server: true })),
+        log: (Array.isArray(r.log) ? r.log : []).filter(x => isObj(x) && x.id != null).map(x => ({ id: String(x.id), server: x.id, at: Number(x.at) || 0, kind: x.role === 'defence' ? 'defence' : 'attack', name: this.name(x.opponent, x.nameSeed), real: this.real(x.opponent), seed: x.nameSeed, stars: int(x.stars, 0, 3, 0), pct: int(x.pct, 0, 100, 0), delta: int(x.delta, -99, 99, 0) })) };
+    },
+    async base(playerId, name, base) { return this.carried(await this.go('battleBase', this.carry({ playerId, name, base }))); },
+    async match(playerId, skip) {
+      const r = this.carried(await this.go('battleMatch', this.carry({ playerId, skip: skip || [] }))); if (!r.ok) return r;
+      if (r.core !== BC.VERSION) return { ok: false, code: 'core' };                    // the server runs other rules: its result could not be checked against ours
+      let base; try { base = BC.normalizeBase(r.base); } catch (e) { return { ok: false, code: 'base' }; }
+      const win = isObj(r.win) ? r.win : {}, lose = isObj(r.lose) ? r.lose : {};
+      return { ok: true, matchId: String(r.matchId), seed: r.seed, base, opponent: this.opponent(r.opponent), expiresAt: Number(r.expiresAt) || 0,
+        win: Number.isFinite(win.trophies) ? win.trophies : null, lose: Number.isFinite(lose.trophies) ? lose.trophies : null,
+        loot: Array.isArray(win.loot) && win.loot.length === 3 ? win.loot.map(l => this.loot(l)) : null };
+    },
+    async result(matchId, army, commands) {
+      const r = await this.go('battleResult', { matchId, army, commands, core: BC.VERSION }); if (!r.ok) return r;
+      return { ok: true, id: r.battleId, stars: int(r.stars, 0, 3, 0), pct: int(r.pct, 0, 100, 0), trophies: int(r.trophies, 0, 1e6, null), delta: int(r.delta, -99, 99, 0), loot: this.loot(r.loot), giftId: isObj(r.loot) ? r.loot.giftId : null, promoted: !!r.promoted, shieldUntil: Number(r.shieldUntil) || 0 };
+    },
+    replay(id) { return this.go('battleReplay', id); },
+    async leaderboard() { const r = await this.go('battleLeaderboard'); if (!r.ok) return r; return { ok: true, top: (Array.isArray(r.top) ? r.top : []).filter(isObj).map(x => this.opponent(x)), me: isObj(r.me) ? { place: int(r.me.place, 0, 1e9, 0), trophies: int(r.me.trophies, 0, 1e6, 0) } : null }; },
+    claim(reward) { return this.go('battleClaim', { playerId: Meta.profile.playerId, reward }); },
+    report(body) { return this.go('battleReport', body); },
+  };
+  async function refresh() {
+    if (!signedIn()) return { ok: false, code: 'signed-out' };
+    S.meAt = now();
+    const had = new Set(P().log.filter(x => x.server != null).map(x => x.id));
+    const r = await Net.me(); if (!r.ok) return r;
+    const b = P();
+    if (b.carried || r.trophies >= b.trophies) b.trophies = r.trophies;   // until the account has heard of trophies won signed out, the larger number stands
+    b.best = Math.max(b.best, r.best, r.trophies); b.wins = Math.max(b.wins, r.wins); b.losses = Math.max(b.losses, r.losses); b.shieldUntil = r.shieldUntil;
+    followServer(b, r.log, had);
+    S.serverRewards = r.rewards; S.serverLog = r.log; S.seasonEndsAt = r.seasonEndsAt;
+    Meta._dirty(); emit('me');
+    return { ok: true };
+  }
+  function pushBase(t) {
+    if (t >= (S.baseLookAt || 0) && t - (S.baseLookAt || 0) < 5000) return;                // looked at every few seconds, sent at most once a minute
+    S.baseLookAt = t;
+    if (!signedIn() || !unlocked() || t - S.basePushAt < BASE_PUSH_MS) return;
+    const n = normOf(baseSector()); if (!n) return;
+    const st = sectorState(baseSector()), name = String((st && st.name) || '').slice(0, 40), sig = JSON.stringify([name, n]);
+    if (sig === S.basePushed) return;
+    S.basePushAt = t;
+    Net.base(Meta.profile.playerId, name, n).then(r => { if (r.ok) S.basePushed = sig; });
+  }
+  async function leaderboard() {
+    if (!signedIn()) return null;
+    if (S.board && now() - S.boardAt < 60e3) return S.board;
+    const r = await Net.leaderboard(); if (!r.ok) return S.board;
+    S.board = r; S.boardAt = now(); return r;
+  }
+
+  // ---------------------------------------------------------------- reporting a town name (BATTLES.md section 13)
+  // A town's name is the one thing a player writes that another sees. A signed-in player can report one where it
+  // stands: what = { kind: 'rival' } (the rival on the card), { kind: 'log', id } (a battle in the log) or
+  // { kind: 'board', i } (a line of the leaderboard). Only a name marked `real` can be: a town the game named has
+  // nothing to report, and signed out (and in the App Store app, which has no sign-in) there are no real names at all.
+  // The server is told what the player was shown, never who: a match id, a battle id, or the name and its trophies.
+  // It stores the report and from then on sends that town without its name and no longer offers it as a rival. Here
+  // the name goes at once (the game names the town itself, as it does any town with no name), and the server's own
+  // lists are asked for again so that the same player's other lines follow.
+  function reportable(what) {
+    if (!signedIn() || !isObj(what)) return null;
+    if (what.kind === 'rival') { const m = S.match; return m && m.server && m.opponent && m.opponent.real ? { body: { matchId: m.matchId }, entry: m.opponent } : null; }
+    if (what.kind === 'log') { const e = (S.serverLog || []).find(x => x.id === what.id); return e && e.real ? { body: { battleId: e.server }, entry: e } : null; }
+    if (what.kind === 'board') { const e = S.board && S.board.top[what.i]; return e && e.real ? { body: { name: e.name, trophies: e.trophies }, entry: e } : null; }
+    return null;
+  }
+  async function report(what) {
+    const x = reportable(what); if (!x) return { ok: false, why: 'gone' };
+    const r = await Net.report(x.body);
+    const gone = !r.ok && r.code === 'nothing-to-report';        // nothing is there to report any more (the name was cleared, or its account is gone)
+    if (!r.ok && !gone) return { ok: false, why: r.status === 429 ? 'limit' : 'offline' };
+    const was = x.entry.name, card = S.match && S.match.server ? S.match.opponent : null;
+    x.entry.name = Net.name(null, x.entry.seed); delete x.entry.real;
+    if (card && card.real && card.name === was) { card.name = Net.name(null, card.seed); delete card.real; }   // the rival on the card under that same name: the match is not asked for again, so it goes here
+    if (what.kind === 'log') { const b = P(), own = b && b.log.find(e => e.server != null && e.id === what.id); if (own) { own.name = x.entry.name; Meta._dirty(); } }
+    S.boardAt = 0;
+    refresh();
+    emit('reported');
+    return gone ? { ok: false, why: 'gone' } : { ok: true };
+  }
+
+  // ---------------------------------------------------------------- finding a rival
+  const nextFee = () => price(200);
+  function previews(mine, theirs, lg) {
+    // what each number of stars pays (the core decides how the trophies grow with the stars)
+    return { win: BC.trophyChange(mine, theirs, 3).attacker, lose: BC.trophyChange(mine, theirs, 0).attacker, loot: [1, 2, 3].map(s => Object.assign({ trophies: BC.trophyChange(mine, theirs, s).attacker }, lootFor(s, lg))) };
+  }
+  function localMatch() {
+    const b = P(), seed = rand32(), towns = (BATTLE.rivals && BATTLE.rivals.towns) || [];
+    const theirs = Math.max(0, b.trophies + (seed % 121) - 60);
+    const base = BC.generateBase({ world: gameId(), trophies: theirs, seed, townIds: typeof MODULES !== 'undefined' ? Object.keys(MODULES) : undefined });
+    const name = towns.length ? towns[(seed >>> 7) % towns.length] : word('rival', 'Rival Station');   /*ps*/
+    return Object.assign({ id: 'm' + seed.toString(36), server: false, seed, base, opponent: { name, trophies: theirs, league: BC.league(theirs).name }, expiresAt: 0, townLevel: townLevel() }, previews(b.trophies, theirs));
+  }
+  // o.next: another rival, for a small fee. Never fails for want of a server: a generated town stands in.
+  async function find(o) {
+    o = o || {};
+    if (S.fighting) return { ok: false, why: 'fighting' };
+    if (o.next && S.match) { const fee = nextFee(); if (!pay(fee, 'scouting')) return { ok: false, why: 'money', need: fee - money() }; Sim.emit('change'); }
+    let m = null;
+    if (signedIn()) {
+      if (o.next && S.match && S.match.server) S.skipped.push(S.match.matchId);
+      const skip = S.skipped.slice(-20);
+      const r = await Net.match(Meta.profile.playerId, skip);
+      if (r.ok) {
+        const b = P(), pv = previews(b.trophies, r.opponent.trophies);
+        m = { id: r.matchId, matchId: r.matchId, server: true, seed: r.seed, base: r.base, opponent: r.opponent, expiresAt: r.expiresAt, townLevel: townLevel(),
+          win: r.win != null ? r.win : pv.win, lose: r.lose != null ? r.lose : pv.lose, loot: (r.loot || pv.loot).map((l, i) => (l.trophies != null ? l : Object.assign({ trophies: pv.loot[i].trophies }, l))) };
+      }
+    }
+    if (!m) m = localMatch();
+    S.match = m; emit('match');
+    return { ok: true, match: m };
+  }
+
+  // ---------------------------------------------------------------- the fight (ui/battle-view.js, loaded when first needed)
+  const VIEW_SRC = 'js/ui/battle-view.js';
+  let viewLoading = null;
+  function loadView() {
+    if (typeof window !== 'undefined' && window.BattleView && typeof window.BattleView.open === 'function') return Promise.resolve(window.BattleView);
+    if (!viewLoading) viewLoading = new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = VIEW_SRC; s.async = true;
+      s.onload = () => (window.BattleView && typeof window.BattleView.open === 'function' ? resolve(window.BattleView) : reject(new Error('no BattleView')));
+      s.onerror = () => { s.remove(); reject(new Error('could not load ' + VIEW_SRC)); };
+      document.head.appendChild(s);
+    }).catch(e => { viewLoading = null; throw e; });
+    return viewLoading;
+  }
+  // /*ps*/ What the fight screen is told about this world: the content, and for Port Solace the space field with the
+  // active sector's painted nebula behind the station (engine/space.js paints the same picture behind the real one).
+  function worldFor() {
+    if (!BATTLE.field) return BATTLE;
+    let backdrop = null;
+    try { const ST = typeof EngineStage !== 'undefined' ? EngineStage : null, id = Meta.profile && Meta.profile.activeSector; backdrop = ST && ST.assets && (ST.assets.url('nebula', id, 960) || ST.assets.url('nebula', 'home', 960)); } catch (e) { backdrop = null; }
+    return Object.assign({}, BATTLE, { field: Object.assign({}, BATTLE.field, backdrop ? { backdrop } : {}) });
+  }
+  function canAttack() {
+    const m = S.match; if (!m) return { ok: false, why: 'no-match' };
+    if (S.fighting) return { ok: false, why: 'fighting' };
+    if (m.expiresAt && now() > m.expiresAt - 5000) return { ok: false, why: 'expired' };
+    const v = BC.validArmy(armyNow(), townLevel());
+    return v === true ? { ok: true } : { ok: false, why: v === 'empty army' ? 'empty' : 'army', detail: v };
+  }
+  async function attack() {
+    const chk = canAttack(); if (!chk.ok) return chk;
+    const m = S.match, army = armyNow();
+    S.fighting = true; emit('fight');
+    if (m.server && !m.started) {
+      let r = await Net.start(m.matchId);
+      if (!r.ok && r.open) { await Net.result(r.open, army, [{ t: 0, kind: 'end' }]); r = await Net.start(m.matchId); }   // an earlier fight was left open: it is ended as it stands, then this one begins
+      if (r.ok || r.missing) m.started = r.ok;                                  // (a Worker without /battle/start: the match is fought as before)
+      else { S.fighting = false; S.match = Net.final(r) ? null : localMatch(); emit('match'); emit('fight'); return { ok: false, why: Net.final(r) ? 'expired' : 'offline' }; }
+    }
+    // The fight screen calls onEnd once with the result and the commands the core took; what comes back (or what the
+    // promise that comes back resolves to) is what the battle paid, for its result card. Closed without an end (the
+    // player left while scouting): the same as an end with no commands.
+    let done = false;
+    const onEnd = (result, commands) => { if (done) return undefined; done = true; S.fighting = false; finish(m, army, Array.isArray(commands) ? commands : []); return outcome(m); };
+    let opened = false;
+    try {
+      const V = await loadView();
+      opened = V.open({ base: m.base, army, seed: m.seed, world: worldFor(), opponent: m.opponent, mode: 'fight', commands: null, townLevel: m.townLevel, onEnd, onClose() { if (!done) onEnd(null, []); } }) !== false;
+    } catch (e) { opened = false; }
+    if (!opened) { S.fighting = false; emit('fight'); return { ok: false, why: 'view' }; }
+    return { ok: true };
+  }
+  // what the fight screen's result card shows: at once for a local battle, when the server has answered for one of its own
+  function shown(d) { return d.cancelled ? { note: '' } : { trophies: d.delta, trophiesNow: d.trophies, loot: d.loot, league: d.league && d.league.name, promoted: !!d.promoted }; }
+  function outcome(m) {
+    if (!m.server) return S.lastOut ? shown(S.lastOut) : undefined;
+    return new Promise((resolve, reject) => { S.waiters[m.matchId] = { resolve, reject }; if (!P().pending.some(q => q.id === m.matchId)) { delete S.waiters[m.matchId]; resolve(S.lastOut ? shown(S.lastOut) : {}); } });
+  }
+  function settle(id, d, fail) { S.lastOut = d; const w = S.waiters[id]; if (w) { delete S.waiters[id]; if (fail) w.reject(new Error('not sent')); else w.resolve(shown(d)); } }
+  async function watch(entry) {
+    let rp = entry && entry.replay;
+    if (!rp && entry && entry.server != null) { const r = await Net.replay(entry.server); if (r.ok && r.core === BC.VERSION) rp = { base: r.base, army: r.army, seed: r.seed, commands: r.commands }; }
+    if (!rp) return { ok: false, why: 'gone' };
+    try {
+      const V = await loadView();
+      V.open({ base: rp.base, army: rp.army, seed: rp.seed, world: worldFor(), opponent: { name: entry.name || '', trophies: entry.trophies || 0, league: BC.league(entry.trophies || 0).name }, mode: 'replay', commands: rp.commands, onEnd() { } });
+    } catch (e) { return { ok: false, why: 'view' }; }
+    return { ok: true };
+  }
+
+  // The fight is over. The commands are what counts: the result is worked out again from them here (and, signed in,
+  // once more on the server). Units that were sent in are gone, win or lose; the ones still in camp stay.
+  function finish(m, army, commands) {
+    const b = P(), t = now();
+    let res = null;
+    try { res = BC.replay({ base: m.base, army, seed: m.seed, commands, townLevel: m.townLevel }); } catch (e) { res = null; }
+    const used = {}; let sent = 0;
+    if (res) for (const k of Object.keys(res.used || {})) if (res.used[k] > 0) { used[k] = res.used[k]; sent += res.used[k]; }
+    if (!res || (!sent && !m.started)) { S.lastOut = { cancelled: true }; emit('fight'); emit('result', { cancelled: true }); return null; }   // nobody was sent in: the army is whole and nothing counts (a match the server holds as begun is answered all the same)
+    for (const k of Object.keys(used)) {
+      if (HERO_IDS.includes(k)) b.rest[k] = t + BC.ROLES[k].trainSec * 1000;
+      else { b.army[k] = Math.max(0, (b.army[k] || 0) - used[k]); if (!b.army[k]) delete b.army[k]; }
+    }
+    b.shieldUntil = 0;                                                                              // attacking drops the shield
+    S.match = null;
+    if (m.server) {
+      b.pending.push({ id: m.matchId, army, commands, at: t, used, opp: m.opponent, stars: res.stars, pct: res.pct, replay: { base: m.base, seed: m.seed } });
+      Meta._dirty(); Meta.save();
+      emit('fight');
+      sendPending(true);
+      return res;
+    }
+    const out = S.lastOut = settleLocal(m, army, commands, res, t);
+    Meta._dirty(); Meta.save(); emit('fight'); emit('result', out);
+    return res;
+  }
+  function settleLocal(m, army, commands, res, t) {
+    const b = P(), before = league(), d = BC.trophyChange(b.trophies, m.opponent.trophies, res.stars).attacker;
+    const loot = lootFor(res.stars, before);
+    b.trophies = Math.max(0, b.trophies + d); b.best = Math.max(b.best, b.trophies);
+    if (res.stars >= 1) b.wins++; else b.losses++;
+    if (loot.money) Meta.addCredits(loot.money, 'battle');
+    if (loot.medals) addMedals(loot.medals);
+    const extra = dailyStars(res.stars, t), reached = leagueRewards(b.trophies), after = league();
+    addLog({ kind: 'attack', name: m.opponent.name, trophies: m.opponent.trophies, stars: res.stars, pct: res.pct, delta: d, loot, replay: { base: m.base, army, seed: m.seed, commands } });
+    return S.lastResult = { stars: res.stars, pct: res.pct, delta: d, trophies: b.trophies, loot, name: m.opponent.name, league: after, promoted: after.index > before.index || (after.index === before.index && after.tier < before.tier), reached, starBonus: extra.starBonus || 0, chest: extra.chest || 0 };
+  }
+  // Results the server has not taken yet. Kept in the save; sent again while there is a chance; and when the server
+  // will never take one (the match ran out, or it refuses it), the units that fought come back and the player is told.
+  async function sendPending(first) {
+    const b = P(); if (!b || !b.pending.length || S.sending) return;
+    S.sending = true; S.lastTry = now();
+    try {
+      while (b.pending.length) {
+        const q = b.pending[0], t = now();
+        const r = signedIn() ? await Net.result(q.id, q.army, q.commands) : { ok: false, code: 'signed-out' };
+        if (P() !== b) return;                                                                      // the profile was replaced while we waited
+        if (r.ok) {
+          b.pending.shift();
+          const before = league(), stars = r.stars, loot = r.loot, delta = r.delta;
+          b.trophies = r.trophies != null ? r.trophies : Math.max(0, b.trophies + delta); b.best = Math.max(b.best, b.trophies);
+          b.shieldUntil = r.shieldUntil;
+          if (stars >= 1) b.wins++; else b.losses++;
+          const extra = dailyStars(stars, t, true), after = league();
+          addLog({ id: r.id ? String(r.id) : undefined, server: r.id || undefined, kind: 'attack', name: q.opp.name, trophies: q.opp.trophies, stars, pct: r.pct, delta, loot, replay: { base: q.replay.base, army: q.army, seed: q.replay.seed, commands: q.commands } });
+          Meta._dirty(); Meta.save();
+          if (typeof Gifts !== 'undefined' && Gifts && typeof Gifts.checkNow === 'function') Gifts.checkNow({ again: true });   // the loot is a gift waiting at /presence
+          const d = S.lastResult = { stars, pct: r.pct, delta, trophies: b.trophies, loot, name: q.opp.name, league: after, promoted: r.promoted || after.index > before.index, reached: [], starBonus: extra.starBonus || 0, chest: extra.chest || 0, viaGift: true };
+          settle(q.id, d); emit('result', d);
+          continue;
+        }
+        if (Net.final(r) || t - q.at > PENDING_GIVE_UP_MS) {
+          b.pending.shift();
+          for (const k of Object.keys(q.used || {})) { if (HERO_IDS.includes(k)) delete b.rest[k]; else b.army[k] = (b.army[k] || 0) + q.used[k]; }
+          Meta._dirty(); Meta.save();
+          settle(q.id, { cancelled: true }); emit('result', { refused: true, name: q.opp.name, code: r.code || '' });
+          continue;
+        }
+        settle(q.id, null, true); if (first) emit('result', { waiting: true, stars: q.stars, pct: q.pct, name: q.opp.name });  // out of reach: it stays in the save and goes again
+        break;
+      }
+    } finally { S.sending = false; }
+  }
+
+  // ---------------------------------------------------------------- a scripted attack (generated raids on the town, the stand-in fight, tests)
+  // Plays an army against a base the way a careful beginner would: everything at one side, the strong ones first, the
+  // heroes' abilities once the fight is on. Returns the commands the core took, in order.
+  function autoCommands(base, army, seed, lvl) {
+    const b = BC.create({ base, army, seed, townLevel: lvl }), W = b.W, H = b.H, C = R.CELL;
+    const hub = b.S.find(s => s.id === 'hub'); if (!hub) return [];
+    // the way in: from the town centre outward in eight directions to the first cell that takes a drop; the side with
+    // the fewest defences in reach, then the nearest (the plan of tools/battle-bot.mjs)
+    let best = null;
+    [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]].forEach(([dx, dy], i) => {
+      let x = hub.x, y = hub.y, at = null;
+      for (let n = 0; n < 40 && !at; n++) { x += dx * C; y += dy * C; if (x < 0 || y < 0 || x >= W * C || y >= H * C) break; if (BC.canDrop(b, x, y)) at = { x, y }; }
+      if (!at) return;
+      let guns = 0;
+      for (const s of b.S) if (s.alive && s.dmg && s.id !== 'trap') { const ex = s.x - at.x, ey = s.y - at.y; if (ex * ex + ey * ey <= (s.rng + 1500) * (s.rng + 1500)) guns++; }
+      const score = guns * 2500 + Math.abs(at.x - hub.x) + Math.abs(at.y - hub.y) + ((seed + i * 7919) % 1000);
+      if (!best || score < best.score) best = { score, at, dx, dy };
+    });
+    if (!best) return [];
+    const len = Math.abs(best.dx) + Math.abs(best.dy) === 2 ? 0.7 : 1;
+    const spot = (back, side) => {
+      const x = Math.max(100, Math.min(W * C - 100, Math.round(best.at.x + best.dx * back * C * len - best.dy * side * C * len)));
+      const y = Math.max(100, Math.min(H * C - 100, Math.round(best.at.y + best.dy * back * C * len + best.dx * side * C * len)));
+      return BC.canDrop(b, x, y) ? { x, y } : best.at;
+    };
+    // the strong ones first to draw the fire, the bows behind them, the raiders last
+    const plan = [];
+    for (const [role, at, back] of [['shield', 0, 0], ['hero1', 4, 0], ['breaker', 20, 0], ['line', 24, 0.3], ['cavalry', 30, 0], ['ranged', 34, 1], ['hero2', 36, 1], ['siege', 38, 1.6], ['healer', 40, 1.2], ['raider', 50, 0.3]]) {
+      const n = HERO_IDS.includes(role) ? ((army.heroes || []).includes(role) ? 1 : 0) : ((army.units || {})[role] || 0);
+      for (let i = 0; i < n; i++) plan.push({ t: at + Math.floor(i / 3), role, back: back + (i % 2) * 0.3, side: n === 1 ? 0 : ((i % 9) - 4) * 0.55 * Math.min(1, n / 5) });
+    }
+    plan.sort((a, c) => a.t - c.t);
+    const out = [], send = cmd => { if (BC.command(b, cmd)) out.push(cmd); };
+    let i = 0, guard = 0;
+    while (!b.over && guard++ < 6000) {
+      while (i < plan.length && plan[i].t <= b.t) { const q = plan[i++], p = spot(q.back, q.side); send({ t: b.t, kind: 'drop', role: q.role, x: p.x, y: p.y }); }
+      for (const h of HERO_IDS) { const X = b.heroes && b.heroes[h]; if (X && X.has && X.u >= 0 && !X.fired && b.U[X.u].alive && (b.t >= 120 || b.U[X.u].hp * 2 < b.U[X.u].max)) send({ t: b.t, kind: 'ability', hero: h }); }
+      if (i >= plan.length && HERO_IDS.every(h => { const X = b.heroes && b.heroes[h]; return !X || !X.has || X.fired || X.u < 0 || !b.U[X.u].alive; })) break;   // nothing left to say: the rest plays itself
+      BC.step(b);
+    }
+    return out;
+  }
+  // signed out there is nobody to raid the town, so now and then a generated army does (at most one a visit)
+  function rivalArmy(trophies, seed) {
+    const T = BC.tierFor(trophies), cap = R.armySpace[T.townLevel - 1], units = {}, levels = {};
+    const mix = [['shield', 2], ['line', 10], ['ranged', 10], ['breaker', 2], ['raider', 4], ['cavalry', 1], ['siege', 1], ['healer', 1]];
+    let left = cap, turn = seed >>> 5;
+    for (let pass = 0; pass < 6 && left > 0; pass++) for (const [role, n] of mix) { const sp = BC.ROLES[role].space, take = Math.min(pass ? 1 + (turn++ % 3) : n, Math.floor(left / sp)); if (take > 0) { units[role] = (units[role] || 0) + take; left -= take * sp; } }
+    for (const r of Object.keys(units)) levels[r] = T.unitLevel;
+    const heroes = HERO_IDS.filter(h => T.townLevel >= R.heroFrom[h]); for (const h of heroes) levels[h] = T.unitLevel;
+    return { army: { units, levels, heroes }, townLevel: T.townLevel };
+  }
+  function localRaid(t) {
+    const b = P(); if (signedIn() || !unlocked() || S.fighting) return null;
+    if (!b.raidAt) { b.raidAt = t + RAID_MS[0] + rand32() % (RAID_MS[1] - RAID_MS[0]); return null; }
+    if (t < b.raidAt || t < b.shieldUntil) return null;
+    b.raidAt = t + RAID_MS[0] + rand32() % (RAID_MS[1] - RAID_MS[0]);
+    const base = normOf(baseSector()); if (!base || base.level < R.battleFrom) return null;
+    const seed = rand32(), theirs = Math.max(0, b.trophies + (seed % 81) - 40), A = rivalArmy(theirs, seed), leaders = (BATTLE.rivals && BATTLE.rivals.leaders) || [];
+    let commands, res;
+    try { commands = autoCommands(base, A.army, seed, A.townLevel); res = BC.replay({ base, army: A.army, seed, commands, townLevel: A.townLevel }); } catch (e) { return null; }
+    const d = BC.trophyChange(theirs, b.trophies, res.stars).defender;
+    b.trophies = Math.max(0, b.trophies + d); b.best = Math.max(b.best, b.trophies);
+    if (res.stars >= 1) { b.defLosses++; b.shieldUntil = t + R.shieldHours[res.stars] * 3600e3; } else b.defWins++;
+    const e = addLog({ kind: 'defence', name: leaders.length ? leaders[(seed >>> 9) % leaders.length] : word('rival', 'Rival'), trophies: theirs, stars: res.stars, pct: res.pct, delta: d, replay: { base, army: A.army, seed, commands } });
+    Meta._dirty(); emit('raided', { entry: e });
+    return e;
+  }
+
+  // ---------------------------------------------------------------- the tick (Meta.tick calls it; cheap)
+  function tick(t) {
+    const b = P(); if (!b) return;
+    t = t || now();
+    settleQueue(t);
+    rollSeason(t);
+    if (!b.seen && townLevel() >= R.battleFrom) { b.seen = true; Meta._dirty(); emit('unlocked'); }
+    if (b.pending.length && !S.sending && t - S.lastTry > RETRY_MS) sendPending(false);
+    pushBase(t);
+    if (signedIn() && unlocked() && t - S.meAt > 10 * 60e3) refresh();
+    localRaid(t);
+  }
+  // anything that changes a town changes its base and what it may field
+  if (typeof Sim !== 'undefined' && Sim && typeof Sim.on === 'function') for (const evt of ['built', 'demolished', 'upgrade', 'build-done', 'sector', 'levelup']) Sim.on(evt, () => { S.ver++; });
+
+  return {
+    on: true, ROLE_IDS, HERO_IDS, DEF_IDS, word,
+    fixup, tick,
+    // the town and its level
+    base: baseOf, normBase: normOf, baseSector, townLevel, levelOf, unlocked,
+    // money and medals
+    refPrice, addMedals, get medals() { return P() ? P().medals : 0; },
+    // the army
+    armyCap, armySpace: () => spaceOf(P().army), queuedSpace: () => spaceOf(queued()), unitLevel, unitCost, trainMs, canTrain, train, cancelTraining, finishTraining, trainingLeft, dismiss,
+    upgradeInfo, upgradeUnit, hero, army: armyNow, get queue() { return P() ? P().queue : []; }, get units() { return P() ? P().army : {}; },
+    // defence pieces
+    pieceAt, pieces, blocks, defCounts, defLimit, defLevelCap, defCost, defRefund, canPlaceDef, canStandDef: (r, c) => !cellFree(r, c), placeDef, moveDef, upgradeDef, defUpgradeInfo, removeDef,
+    // trophies and rewards
+    get trophies() { return P() ? P().trophies : 0; }, get state() { return P(); }, league, daily, rewards, claim, seasonEnd: () => (signedIn() && S.seasonEndsAt > now() ? S.seasonEndsAt : seasonEnd(now())), log, leaderboard, lootFor,
+    get shieldUntil() { const b = P(); return b && b.shieldUntil > now() ? b.shieldUntil : 0; },
+    // a rival and the fight
+    get match() { return S.match; }, get fighting() { return S.fighting; }, get lastResult() { return S.lastResult; }, get pending() { return P() ? P().pending.length : 0; },
+    nextFee, find, canAttack, attack, watch, finish, autoCommands, sendPending,
+    signedIn, refresh, net: Net,
+    // a town name another player typed: whether it can be reported, the name as shown, and the report itself
+    canReport: what => !!reportable(what), reportName: what => { const x = reportable(what); return x ? x.entry.name : null; }, report,
+    // gifts.js: a battle's spoils have been added to the town (money and medals); the HUD says so
+    giftArrived(g) { emit('spoils', { credits: g.credits || 0, medals: g.medals || 0 }); return true; },
+    _S: S, _localRaid: localRaid, _rivalArmy: rivalArmy,
+  };
+})();

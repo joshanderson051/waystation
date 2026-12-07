@@ -24,6 +24,9 @@
 //   rest, and everything without the hook, keep the modal.
 // The player sees one Overlays modal for all new gifts; notes are untrusted and only ever set through textContent.
 //
+// Battles (BATTLES.md section 6): the check-in also accepts 'medals'. A battle's spoils are a gift of hours and medals
+//   noted "Battle spoils"; a league or season reward is a gift made by the same Worker. The medals go to
+//   Battle.addMedals. Battle spoils are announced by the battle itself (Battle.giftArrived), not by the modal.
 // Integration: main.js calls Gifts.init() after Meta.init, Store.flush, Account.boot and UI.init.
 // ============================================================
 'use strict';
@@ -39,6 +42,9 @@ const Gifts = (() => {
   const MAX_HOURS = 10000, MAX_ITEMS = 10;       // a Treasury gift's hours of income and keepsakes (store.js MAX_HOURS, MAX_ITEMS)
   const ITEM_RE = /^[a-z][a-z0-9_]{0,39}$/;
   const TREASURY_NOTE = 'From your Treasury';    // the account worker's note on a withdrawal
+  const MAX_MEDALS = 10000;                      // a battle's medals
+  const SPOILS_NOTE = 'Battle spoils';           // the account worker's note on a battle's loot (buildtheages workers/account/src/battle.js)
+  const battle = () => (typeof Battle !== 'undefined' && Battle && Battle.on && typeof Battle.addMedals === 'function' ? Battle : null);   /*bt:gifts*/
   // keepsakes without store.js (a harness): what each sku grants besides its Antimatter
   const KEEPSAKES = { sector_pass: { unlockAll: true }, founder: { livery: 'founder', title: 'Founder' }, liveries: { liveries: ['sable', 'kessler', 'thessaly', 'marrow', 'oros', 'keth'] } };
   const ACK_BATCH = 50;                          // the worker's ACK_IDS_MAX
@@ -178,7 +184,7 @@ const Gifts = (() => {
       note: typeof g.note === 'string' ? g.note.slice(0, 140) : '',
       createdAt: Number.isFinite(Number(g.createdAt)) ? Number(g.createdAt) : null,
       tokens: int(g.tokens, MAX_TOKENS), title: typeof g.title === 'string' ? g.title.trim().slice(0, TITLE_MAX) : '',
-      hours: hoursOf(g), items: itemsOf(g.items),
+      hours: hoursOf(g), items: itemsOf(g.items), medals: int(g.medals, MAX_MEDALS),
     };
   }
   // hours with one decimal (TREASURY.md: `hours`; hours_tenths is read too); items as an array (or the stored comma list)
@@ -229,12 +235,13 @@ const Gifts = (() => {
       let money = g.credits;
       if (g.hours > 0) { const n = Math.min(MAX_CREDITS * 100, hoursToMoney(m, g.hours)); if (n > 0) { m.addCredits(n, 'gift'); money += n; } }   // hours of this city's income
       if (g.am > 0) m.addAM(g.am, 'gift');
+      if (g.medals > 0 && battle()) battle().addMedals(g.medals, 'gift');   /*bt:gifts*/ // only ever offered to a page that said it accepts them
       if (g.tokens > 0) {                                    // livery tokens, spent in the Liveries panel (Meta.redeemLiveryToken)
         const E = m.profile.entitlements, T = E.tokens && typeof E.tokens === 'object' ? E.tokens : (E.tokens = { livery: 0 });
         T.livery = Math.max(0, (T.livery | 0)) + g.tokens;
       }
       const items = g.items.length ? grantItems(m, g.items, g.id) : [];   // keepsakes, each under its own sku
-      const granted = { credits: money, am: g.am, ...(g.tokens ? { tokens: g.tokens } : {}), ...(g.hours ? { hours: g.hours } : {}), ...(items.length ? { items } : {}) };
+      const granted = { credits: money, am: g.am, ...(g.tokens ? { tokens: g.tokens } : {}), ...(g.hours ? { hours: g.hours } : {}), ...(items.length ? { items } : {}), ...(g.medals ? { medals: g.medals } : {}) };
       // a title rides on the history entry: Meta.grantEntitlement adds it to entitlements.titles
       m.grantEntitlement('gift', { grantId: g.id, mode: 'gift', at: Date.now(), granted, note: g.note, acked: false, ...(g.title ? { title: g.title } : {}) });
       applied.push({ ...g, money, newItems: items });
@@ -299,6 +306,7 @@ const Gifts = (() => {
       if (g.title) box.appendChild(el('span', 'rchip ivory', String(g.title)));
       for (const n of names) box.appendChild(el('span', 'rchip rose', n));
     }
+    if (g.medals > 0 && battle()) box.appendChild(el('span', 'rchip ice', fmtN(g.medals) + ' ' + battle().word('medals', 'Medals')));   /*bt:gifts*/
     return box;
   }
   // A Treasury withdrawal or a keepsake goes to the HUD's hook (a reward card when the player asked for it, a notice when it
@@ -306,6 +314,8 @@ const Gifts = (() => {
   function arrivals(gifts) {
     const hook = api.ui && typeof api.ui.arrived === 'function' ? api.ui.arrived : null, rest = [];
     for (const g of gifts) {
+      // a battle's spoils: the result screen has already said what was won; the battle says they are in
+      if (g.note === SPOILS_NOTE && battle() && typeof battle().giftArrived === 'function') { let told = false; try { told = battle().giftArrived({ id: g.id, credits: moneyOf(g), medals: g.medals }) !== false; } catch (e) { told = false; } if (told) continue; }   /*bt:gifts*/
       const own = expected.has(g.id) || g.note === TREASURY_NOTE;
       const keepsake = !own && g.items.length > 0 && !moneyOf(g) && !g.am && !g.tokens && !g.title;
       if (keepsake && !(g.newItems || []).length) continue;
@@ -352,7 +362,7 @@ const Gifts = (() => {
     const pid = playerId();
     if (!pid) return { ok: false, why: 'no-player' };
     state.lastAt = Date.now(); state.sends++;
-    const body = { playerId: pid, summary: summary(), platform: platform(), version: version(), accepts: ['tokens', 'title', 'hours', 'items'] };
+    const body = { playerId: pid, summary: summary(), platform: platform(), version: version(), accepts: ['tokens', 'title', 'hours', 'items'].concat(battle() ? ['medals'] : []) };   /*bt:gifts*/
     // an App Store app that sells nothing itself takes nothing bought on the web (Apple 3.1.3(b)): the Worker then holds back
     // Treasury gifts and keepsakes. One that sells every item through Apple (store.js mode 'native') may use them.
     try { if (typeof Store !== 'undefined' && Store && Store.shell === 'ios' && Store.mode !== 'native') body.shell = 'ios'; } catch (e) { /* no store.js: a harness */ }
