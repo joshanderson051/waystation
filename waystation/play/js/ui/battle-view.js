@@ -1483,7 +1483,7 @@ const BattleView = (() => {
       if (typeof o.trophies === 'number') out.push(`<div class="bv-res-row" data-k="trophies" data-up="${o.trophies >= 0 ? 1 : 0}">${SVG.trophy}<span>${esc(W.trophies || 'Trophies')}</span><b class="num">${sign(o.trophies)}</b>${typeof o.trophiesNow === 'number' ? `<small class="num">now ${number(o.trophiesNow)}</small>` : ''}</div>`);
       const L = o.loot || {};
       if (o.moneyText || L.money > 0) out.push(`<div class="bv-res-row" data-k="money" data-up="1">${SVG.coin}<span>${esc(W.loot || 'Loot')}</span><b class="num">${esc(o.moneyText || '+' + number(L.money))}</b></div>`);
-      if (L.medals > 0) out.push(`<div class="bv-res-row" data-k="medals" data-up="1">${SVG.medal}<span>${esc(W.medals || 'Medals')}</span><b class="num">+${number(L.medals)}</b></div>`);
+      if (L.medals > 0) out.push(`<div class="bv-res-row" data-k="medals" data-up="1">${SVG.medal}<span>${esc(W.medals || 'Medals')}</span><b class="num">+${number(L.medals)}</b>${o.streak >= 2 ? `<small class="num">${number(o.streak)} in a row</small>` : ''}</div>`);
       if (o.league) out.push(`<div class="bv-res-row" data-k="league" data-up="1">${SVG.flag}<span>${esc(W.league || 'League')}</span><b>${esc(o.league)}</b>${o.promoted ? '<small>Promoted</small>' : ''}</div>`);
       rows.innerHTML = out.join('');
       if (note) note.textContent = o.note || '';

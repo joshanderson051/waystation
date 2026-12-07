@@ -2290,6 +2290,34 @@ body:not([data-battle]) .rail-btn[data-panel="battle"] { display: none; }
 .bt-log-sub { color: var(--ink-2); text-transform: none; letter-spacing: .02em; }
 .bt-log-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-top: 2px; }
 .bt-log > .btn { flex: none; min-height: 38px; }
+/* BATTLES.md section 15: wins in a row, the first battle's steps, the scouts' report, new raids and revenge */
+.bt-streak { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 13px; line-height: 1.3; color: var(--ink-2); }
+.bt-streak .ic { flex: none; color: var(--amber); }
+.bt-streak b { color: var(--amber); font-size: 15px; }
+.bt-steps { list-style: none; margin: 10px 0; padding: 10px 12px; display: grid; gap: 8px; border: 1px solid color-mix(in srgb, var(--amber) 45%, transparent); border-radius: 6px; background: rgba(0,0,0,.28); }
+.bt-steps li { display: flex; align-items: center; gap: 10px; font-size: 14px; line-height: 1.3; color: var(--ink-2); }
+.bt-steps li > i { display: grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 50%; border: 1px solid var(--edge); font: 700 13px/1 var(--font-ui, inherit); font-style: normal; color: var(--ink-2); }
+.bt-steps li.now { color: var(--ink); }
+.bt-steps li.now > i { border-color: var(--amber); color: var(--amber); }
+.bt-steps li.done > i { border-color: var(--good); background: color-mix(in srgb, var(--good) 22%, transparent); color: var(--good); }
+.bt-scout { margin: 10px 12px 0; padding: 8px 10px; border: 1px solid var(--edge); border-radius: 6px; background: rgba(0,0,0,.24); }
+.bt-scout.wait { display: flex; align-items: center; gap: 8px; min-height: 40px; color: var(--ink-2); }
+.bt-scout-top { display: flex; align-items: center; gap: 8px; min-height: 26px; }
+.bt-scout-top .tile-lbl { flex: 1 1 auto; }
+.bt-scout-top .ic { flex: none; color: var(--ink-2); }
+.bt-scout-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 28px; border-top: 1px solid rgba(255,255,255,.05); }
+.bt-scout-row > .micro { color: var(--ink-2); text-transform: none; letter-spacing: .02em; }
+.bt-scout-defs { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 12px; }
+.bt-scout-def { display: inline-flex; align-items: center; gap: 4px; color: var(--ink); font-size: 14px; }
+.bt-scout-def .ic { color: var(--ink-2); }
+.bt-scout-est { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; }
+.bt-scout .chip.good { color: var(--good); border-color: color-mix(in srgb, var(--good) 55%, transparent); }
+.bt-scout .chip.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 55%, transparent); }
+.bt-scout .chip.bad { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 55%, transparent); }
+.bt-rev-mark { display: inline-flex; align-items: center; gap: 4px; margin-top: 3px; padding: 1px 7px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--bad) 60%, transparent); color: var(--ivory); background: color-mix(in srgb, var(--bad) 28%, transparent); font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+.bt-new { display: inline-block; margin-left: 4px; padding: 1px 6px; border-radius: 9px; background: var(--amber); color: #1a1208; font: 700 12px/1.3 var(--font-ui, inherit); letter-spacing: .04em; text-transform: uppercase; vertical-align: 2px; }
+.bt-log-acts { display: flex; flex-direction: column; gap: 6px; flex: none; }
+.bt-log-acts > .btn, .bt-log > .btn.bt-rev { flex: none; min-height: 38px; }
 
 /* a unit's, a hero's or a piece's own sheet */
 .bt-info-top { display: flex; gap: 16px; align-items: flex-start; margin: 12px 0; }
@@ -2332,6 +2360,11 @@ body:not([data-battle]) .rail-btn[data-panel="battle"] { display: none; }
   .bt-log.flagged { min-height: 104px; }
   .bt-log.flagged > .bt-flag { position: absolute; top: 2px; right: 2px; }
   .bt-log.flagged > .btn { align-self: flex-end; }
+  .bt-log-acts > .btn, .bt-log > .btn.bt-rev { min-height: 44px; }
+  .bt-log.flagged.two { min-height: 152px; }
+  .bt-log.flagged > .bt-log-acts { align-self: flex-end; }
+  .bt-steps .linkish { min-height: 44px; }
+  .bt-scout { margin: 10px 10px 0; }
   .bt-rival-head > .bt-flag { margin: 0 -8px; }
   .bt-info-top { gap: 12px; }
   .bt-info-top .bt-portrait { --s: 88px !important; }
