@@ -102,13 +102,12 @@ function fullArmy() {
   Sim.emit('battle', { kind: 'army' });
   return { army: b.army, cap, space: Battle.armySpace(), of: Battle.armyCap(), heroes: Battle.army().heroes };
 }
+// the outpost's pieces (BATTLES.md section 21 in Build the Ages): the core in the middle and a few of each round it
 function placePieces() {
-  const s = Sim.state, out = {};
-  const free = []; for (let r = s.plot.r0; r <= s.plot.r1; r++) for (let c = s.plot.c0; c <= s.plot.c1; c++) if (Battle.canPlaceDef('wall', r, c).ok) free.push([r, c]);
-  const h = s.hub; free.sort((a, b) => (Math.abs(a[0] - h.r) + Math.abs(a[1] - h.c)) - (Math.abs(b[0] - h.r) + Math.abs(b[1] - h.c)));
-  let i = 0;
-  for (const [id, n] of [['tower', 2], ['artillery', 1], ['guard', 1], ['trap', 1], ['wall', 3]]) { out[id] = 0; for (let k = 0; k < n && i < free.length; k++, i++) if (Battle.placeDef(id, free[i][0], free[i][1]).ok) out[id]++; }
-  const p = Battle.pieces().find(d => d.id === 'tower'); if (p) Battle.upgradeDef(p.r, p.c);
+  const n = Fort.side(), m = n >> 1, out = {};
+  const spots = { keep: [[m, m]], tower: [[m - 2, m], [m + 2, m]], artillery: [[m, m - 2]], guard: [[m, m + 2]], trap: [[m - 3, m - 3]], wall: [[0, m - 1], [0, m], [0, m + 1]] };
+  for (const id in spots) { out[id] = 0; for (const [r, c] of spots[id]) if (Fort.place(id, r, c).ok) out[id]++; }
+  const t = Fort.items().find(d => d.id === 'tower'); if (t) Fort.upgrade(t.r, t.c);
   return out;
 }
 // the view's own clock stops `ms` of battle time after the next event of this kind (so its effect is on the screen)
@@ -141,7 +140,7 @@ for (const view of views) {
     await settle(page, 2600); await clearOverlays(page);
     await ev(() => { for (const b of document.querySelectorAll('#toasts .toast-close')) b.click(); Engine.camera.focusCell(Sim.state.hub.r, Sim.state.hub.c, { zoom: 1.1, ms: 0 }); });
     const army = await ev(fullArmy), pieces = await ev(placePieces);
-    check('defence pieces go down on the town', pieces.tower >= 1 && pieces.wall >= 1, pieces);
+    check('outpost pieces go down on the outpost, none on the station', pieces.keep === 1 && pieces.tower >= 1 && pieces.wall >= 1 && (await ev(() => Battle.pieces().length)) === 0, pieces);
     await settle(page, 1800);
     await ev(() => { const p = Battle.pieces()[0]; if (p) Engine.camera.focusCell(p.r, p.c, { zoom: 1.5, ms: 0 }); });
     await settle(page, 4200); await clearOverlays(page); await settle(page, 300); await snap('town-pieces');
@@ -156,24 +155,10 @@ for (const view of views) {
     const cards = await ev(() => ({ units: document.querySelectorAll('#panel .bt-unit .bt-portrait').length, art: document.querySelectorAll('#panel .bt-unit .bt-portrait.art img, #panel .bt-hero .bt-portrait.art img').length, loaded: [...document.querySelectorAll('#panel .bt-portrait.art img')].filter(i => { const r = i.getBoundingClientRect(), b = (i.closest('.panel-body') || document.documentElement).getBoundingClientRect(); return r.bottom > Math.max(0, b.top) && r.top < Math.min(innerHeight, b.bottom) - 8; }).every(i => i.complete && i.naturalWidth > 0) }));
     if (art.group) check('Army tab: every unit and hero card shows the world\'s own picture', cards.art >= 10 && cards.loaded, cards); else check('Army tab: drawn marks stand in (no battle pictures in this world)', cards.art === 0 && cards.units === 8, cards);
     await ev(() => { const h = document.querySelector('#panel .bt-hero'); if (h) h.scrollIntoView({ block: 'center' }); }); await settle(page, 300); await snap('panel-heroes');
+    // the outpost (BATTLES.md section 21 in Build the Ages): the tab shows the outpost at a glance and every kind of piece; the town has none
     await tab('defences'); await snap('panel-defences');
-    const defs = await ev(() => ({ n: document.querySelectorAll('#panel .bt-def .bt-portrait').length, art: document.querySelectorAll('#panel .bt-def .bt-portrait.art img').length, wraps: [...document.querySelectorAll('#panel .bt-def-count')].filter(e => e.getClientRects().length > 1 || e.offsetHeight > 26).length }));
-    check('Defences tab: five cards' + (art.group ? ', each with its picture' : ''), defs.n === 5 && (!art.group || defs.art === 5), defs);
-    check('Defences tab: no count wraps onto a second line', defs.wraps === 0, defs);
-    if (!phone) {
-      // a mouse over the town while a piece is being placed: its ghost stands on the cell under the pointer
-      await click('#panel [data-place="wall"]'); await settle(page, 500);
-      await ev(() => { const s = Sim.state; for (let r = s.plot.r0; r <= s.plot.r1; r++) for (let c = s.plot.c0; c <= s.plot.c1; c++) if (Battle.canPlaceDef('wall', r, c).ok) { Engine.camera.focusCell(r, c, { zoom: 1.3, ms: 0 }); return; } }); await settle(page, 600);
-      const spot = await ev(() => { const s = Sim.state, hr = document.getElementById('world').getBoundingClientRect(); for (let r = s.plot.r0; r <= s.plot.r1; r++) for (let c = s.plot.c0; c <= s.plot.c1; c++) { if (!Battle.canPlaceDef('wall', r, c).ok) continue; const p = Engine.cellToScreen(r, c), x = hr.left + p.x, y = hr.top + p.y; if (x < 560 || y < 80 || x > innerWidth - 40 || y > innerHeight - 80) continue; const e = document.elementFromPoint(x, y); if (e && e.tagName === 'CANVAS') return { x, y, r, c }; } return null; });
-      if (check('a free cell of the town is on the screen for the ghost', !!spot)) {
-        await page.mouse.move(spot.x - 20, spot.y - 10); await page.mouse.move(spot.x, spot.y, { steps: 4 }); await settle(page, 400);
-        const ghost = await ev(() => BattleTown.hover);
-        check('placing on a desktop: the ghost of the piece follows the pointer onto the cell', typeof ghost === 'string' && ghost.startsWith(`${spot.r},${spot.c},wall`) && ghost.endsWith(',1'), ghost);
-        await snap('placing-ghost');
-      }
-      await ev(() => { const d = document.querySelector('#panel [data-act="done"]'); if (d) d.click(); }); await settle(page, 300);
-      check('the ghost goes when placing ends', await ev(() => BattleTown.hover === ''));
-    }
+    const defs = await ev(() => ({ label: (document.querySelector('#panel .ptab[data-tab="defences"]') || {}).textContent || '', card: !!document.querySelector('#panel .btf-card'), kinds: document.querySelectorAll('#panel .btf-kinds .btd-kind').length, open: !!document.querySelector('#panel .btf-acts [data-act="fort-open"]'), town: Battle.pieces().length }));
+    check('Outpost tab: the outpost at a glance, its ten kinds of piece, a way into its editor; the station shows no piece', /Outpost/i.test(defs.label) && defs.card && defs.kinds === 10 && defs.open && defs.town === 0, defs);
     await tab('league'); await snap('panel-league');
     const badges = await ev(() => ({ n: document.querySelectorAll('#panel .bt-badge').length, art: document.querySelectorAll('#panel .bt-badge .bt-badge-art').length }));
     check('League tab: badges' + (art.group ? ' are the world\'s pictures' : ' are drawn'), badges.n >= 9 && (art.group ? badges.art === badges.n : badges.art === 0), badges);
@@ -245,6 +230,7 @@ for (const view of views) {
           await click(`.bv-unit[data-role="${h}"]`);
           const ok = await waitFor(page, () => BattleView.view.paused, { timeout: 8000 }).then(() => true, () => false);
           if (ok) { await snap('fight-ability'); const seen = await ev(() => ({ banner: document.querySelector('.bv-banner').textContent, on: document.querySelector('.bv-banner').classList.contains('on'), parts: BattleView.view.parts.length, used: document.querySelector('.bv-unit.bv-hero').dataset.state })); check('a hero\'s ability is fired from his card and is seen (banner, rings, sparks)', seen.on && seen.parts > 10, seen); }
+          else if (await ev(() => BattleView.view.battle.over)) notes.push('(the fight was won before the ability: a small practice outpost)');
           else check('a hero\'s ability fires from his card', false);
           await resume();
         }

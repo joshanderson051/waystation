@@ -2499,7 +2499,7 @@ body:not([data-battle]) .rail-btn[data-panel="battle"] { display: none; }
 .fort-fab-dot { width: 9px; height: 9px; margin-left: 2px; border-radius: 50%; background: #E8553C; }
 @media (max-width: 760px) { #fort-fab { left: calc(8px + env(safe-area-inset-left, 0px)); bottom: calc(var(--dock-h, 60px) + 10px + env(safe-area-inset-bottom, 0px)); padding: 0 12px 0 9px; } }
 body[data-sheet] #fort-fab, body[data-bt-edit] #fort-fab { display: none; }
-@media (max-width: 760px) { body[data-panel] #fort-fab { display: none; } }   /* a phone's open panel has the way in itself (its Fort tab) */
+body[data-panel] #fort-fab { display: none; }   /* an open panel has the way in itself (its Fort tab), and the button would sit over it */
 /*]btf*/
 /*]bt*/
 
