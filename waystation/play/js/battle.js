@@ -244,11 +244,13 @@ const Battle = (() => {
   const defLimit = (id, sid) => R.defCount[id][levelOf(sid || activeId()) - 1];
   const defLevelCap = sid => R.defLevelCap[levelOf(sid || activeId()) - 1];
   const defCost = (id, lvl) => price(BC.DEFENCES[id].cost[(lvl || 1) - 1], activeId());
+  // a row beyond the coast is water (engine/sea.js; Port Solace has none): nothing of the defence stands there
+  const dryRow = (r, s) => { try { return typeof EngineSpace === 'undefined' || typeof EngineSpace.isDry !== 'function' || EngineSpace.isDry(r, s); } catch (e) { return true; } };
   function cellFree(r, c) {
     const s = Sim.state;
     if (!s || !s.grid[r] || c < 0 || c >= s.grid[r].length) return 'off';
     if (s.grid[r][c]) return 'building';
-    if (!Sim.inPlot(r, c, s)) return 'plot';
+    if (!Sim.inPlot(r, c, s) || !dryRow(r, s)) return 'plot';
     if (pieceAt(r, c)) return 'piece';
     return '';
   }
@@ -320,7 +322,7 @@ const Battle = (() => {
     for (let r = 0; r < s.grid.length; r++) for (let c = 0; c < s.grid[r].length; c++) { if (!s.grid[r][c]) continue; n++; sr += r; sc += c; if (r < r0) r0 = r; if (r > r1) r1 = r; if (c < c0) c0 = c; if (c > c1) c1 = c; }
     if (!n) return null;
     const free = [];
-    for (let r = Math.max(0, pl.r0); r <= pl.r1 && r < s.grid.length; r++) for (let c = Math.max(0, pl.c0); c <= pl.c1 && c < s.grid[r].length; c++) if (!s.grid[r][c] && Sim.inPlot(r, c, s)) free.push({ r, c });
+    for (let r = Math.max(0, pl.r0); r <= pl.r1 && r < s.grid.length; r++) for (let c = Math.max(0, pl.c0); c <= pl.c1 && c < s.grid[r].length; c++) if (!s.grid[r][c] && Sim.inPlot(r, c, s) && dryRow(r, s)) free.push({ r, c });
     return { box: { r0, c0, r1, c1 }, centre: { x: sc / n + 0.5, y: sr / n + 0.5 }, free, n };
   }
   // the middles of the cells that lie just outside the buildings' box on one side: where an attacker first stands
@@ -405,7 +407,23 @@ const Battle = (() => {
     // walls one step outside the towers, from the middle of the side least in reach; traps where the wall ends
     const shots = slots.tower.map(q => ({ id: 'tower', r: q.r, c: q.c })).concat(slots.artillery.map(q => ({ id: 'artillery', r: q.r, c: q.c })));
     const weak = weakestOf(sideCover(box, shots)).id, pts = sidePoints(box, weak), mid = pts[Math.floor(pts.length / 2)];
-    const from = list => { let b = 0, bd = 1e9; list.forEach((q, i) => { const d = Math.hypot(q.c + 0.5 - mid.x, q.r + 0.5 - mid.y); if (d < bd - 1e-9) { bd = d; b = i; } }); return outward(list, b); };
+    // One unbroken line: from the cell nearest the weak side's middle, a cell at a time to each hand in turn, always to
+    // a cell that shares an edge with the line's end (cells that only touch at a corner do not join into a wall). What
+    // the line cannot reach that way comes after, in the old order, so a count is still met where the land is broken.
+    const from = list => {
+      let b = -1, bd = 1e9; list.forEach((q, i) => { if (!open(q)) return; const d = Math.hypot(q.c + 0.5 - mid.x, q.r + 0.5 - mid.y); if (d < bd - 1e-9) { bd = d; b = i; } });
+      if (b < 0) return [];
+      const used = new Set([b]), out = [list[b]], ends = [list[b], list[b]];
+      for (let grew = true; grew;) {
+        grew = false;
+        for (const side of [0, 1]) {
+          const e = ends[side]; let pick = -1;
+          list.forEach((q, i) => { if (pick < 0 && !used.has(i) && open(q) && Math.abs(q.r - e.r) + Math.abs(q.c - e.c) === 1) pick = i; });
+          if (pick >= 0) { used.add(pick); out.push(list[pick]); ends[side] = list[pick]; grew = true; }
+        }
+      }
+      return out.concat(outward(list, b).filter(q => !out.includes(q)));
+    };
     const line = from(band[2]).concat(from(band[3]), from(band[1]), from(band[4]));
     let at = 0;
     const next = () => { for (; at < line.length; at++) if (open(line[at])) return line[at++]; return null; };
@@ -430,7 +448,7 @@ const Battle = (() => {
   function applyArrange(p) {
     if (!p || !Array.isArray(p.layout)) return { ok: false, why: 'none' };
     const s = Sim.state, m = defMap(), movers = p.layout.filter(d => d.state === 'moved'), from = new Set(movers.map(d => key(d.from.r, d.from.c)));
-    const ground = (r, c) => !!s && !!s.grid[r] && c >= 0 && c < s.grid[r].length && !s.grid[r][c] && Sim.inPlot(r, c, s);
+    const ground = (r, c) => !!s && !!s.grid[r] && c >= 0 && c < s.grid[r].length && !s.grid[r][c] && Sim.inPlot(r, c, s) && dryRow(r, s);
     for (const d of movers) { const o = m[key(d.from.r, d.from.c)]; if (!o || o.id !== d.id || !ground(d.r, d.c) || (m[key(d.r, d.c)] && !from.has(key(d.r, d.c)))) return { ok: false, why: 'stale' }; }
     for (const d of p.layout) if (d.state === 'new' && (!ground(d.r, d.c) || (m[key(d.r, d.c)] && !from.has(key(d.r, d.c))))) return { ok: false, why: 'stale' };
     const held = movers.map(d => { const o = m[key(d.from.r, d.from.c)]; delete m[key(d.from.r, d.from.c)]; return o; });

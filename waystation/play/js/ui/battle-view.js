@@ -735,9 +735,11 @@ const BattleView = (() => {
     buildStructures() {
       const b = this.battle, L = this.L, fx = this.tex.fx;
       for (const v of this.S) this.dropStructure(v);
-      this.S = [];
+      for (const q of this.gates || []) this.dropGate(q);
+      this.S = []; this.gates = [];
       this.wallAt = new Map();
       for (const s of b.S) if (s.kind === 1) this.wallAt.set(s.r * 100 + s.c, s.i);
+      this.findGates();
       for (const s of b.S) {
         const p = this.toWorld(s.x, s.y), v = { i: s.i, id: s.id, kind: s.kind, lvl: s.lvl, x: p.x, y: p.y, hp: s.hp, max: s.max, alive: s.alive, top: 40, k: 1, sx: 1, shake: 0, flash: 0, fire: 0, bar: null, barAt: -1e9, crack: null, smokeAt: 0, fall: -1, sp: null, shade: null, big: s.id === 'hub' };
         v.sp = new PIXI.Sprite(); v.sp.zIndex = Math.round(p.y * 10); v.sp.position.set(p.x, p.y);
@@ -755,22 +757,68 @@ const BattleView = (() => {
         if (!s.alive) { v.alive = false; v.sp.visible = false; if (v.shade) v.shade.visible = false; if (s.kind !== 4 && s.max > 1) this.rubble(v, true); else if (s.kind === 4) this.trapDecal(v); }
         else if (s.kind === 4) v.sp.visible = false;         // a trap is not seen until it springs
       }
+      this.buildGates();
     }
+    // A gate (BATTLES.md 20): an open cell with wall on both sides of it in one line and none across. Nothing of the
+    // battle changes: the cell is open ground in the core, as it was; the view stands a gateway in it (the post
+    // behind and the post in front with the lintel are two pictures, so a unit walking through is sorted between them).
+    findGates() {
+      const b = this.battle, occ = new Set(); this.gateAt = new Map(); this.gateList = [];
+      for (const s of b.S) if (s.r != null) occ.add(s.r * 100 + s.c);
+      const W = (r, c) => { const i = this.wallAt.get(r * 100 + c); return i == null ? null : b.S[i]; };
+      for (const s of b.S) {
+        if (s.kind !== 1) continue;
+        for (const [dr, dc, axis] of [[0, 1, 'x'], [1, 0, 'y']]) {
+          const r = s.r + dr, c = s.c + dc, o = W(s.r + 2 * dr, s.c + 2 * dc); if (!o || occ.has(r * 100 + c) || this.gateAt.has(r * 100 + c)) continue;
+          if (axis === 'x' ? (W(r - 1, c) || W(r + 1, c)) : (W(r, c - 1) || W(r, c + 1))) continue;
+          const q = { r, c, axis, a: s.i, b: o.i, lvl: Math.min(s.lvl, o.lvl), far: null, near: null, gone: false }; this.gateAt.set(r * 100 + c, q); this.gateList.push(q);
+        }
+      }
+    }
+    buildGates() {
+      for (const q of this.gateList || []) {
+        const A = this.S[q.a], B = this.S[q.b]; if (!A || !B) continue;
+        q.x = (A.x + B.x) / 2; q.y = (A.y + B.y) / 2; q.gone = !(A.alive && B.alive);
+        for (const part of ['far', 'near']) { const sp = new PIXI.Sprite(); sp.visible = !q.gone; this.L.sorted.addChild(sp); q[part] = sp; }
+        this.dressGate(q); this.gates.push(q);
+      }
+    }
+    dressGate(q) {
+      for (const part of ['far', 'near']) {
+        const sp = q[part]; if (!sp) continue;
+        const key = 'g' + q.lvl + ':' + q.axis + ':' + part + ':' + (this.wallVer | 0); let p = this.tex.piece.get(key);
+        if (!p) { const d = BattlePieces.gate(Object.assign(this.wallArgs(q.lvl), { axis: q.axis, part })); p = { tex: this.own(d.cv), ax: d.ax, ay: d.ay, k: 1 / BAKE, dy: d.dy }; this.tex.piece.set(key, p); }
+        sp.texture = p.tex; sp.anchor.set(p.ax, p.ay); sp.scale.set(p.k); sp.position.set(q.x, q.y); sp.zIndex = Math.round((q.y + p.dy) * 10);
+      }
+    }
+    dropGate(q) { for (const k of ['far', 'near']) if (q[k]) { q[k].destroy(); q[k] = null; } }
+    // what BattlePieces.wall and .gate are given for a level: the wall textures that have loaded, the world's wall picture
+    wallArgs(lvl) {
+      const img = this.wallImg && this.wallImg[lvl], T = this.wallTex && this.wallTex[lvl], tex = {};
+      let src = null, box = null; try { if (img) { src = img.source.resource; box = this.box(img); } } catch (e) { src = null; }
+      if (T) for (const k of Object.keys(T)) { try { if (T[k]) tex[k] = T[k].source.resource; } catch (e) { /* built instead */ } }
+      return { tex, img: src, box, lvl, colour: this.rival, scale: BAKE, base: this.world.field ? (this.world.field.pad || '#10151D') : this.groundCss ? darken(this.groundCss, 0.25) : null };
+    }
+    wallGate(v) { const s = this.battle.S[v.i], G = this.gateAt, at = (r, c) => !!G && G.has(r * 100 + c) && !(G.get(r * 100 + c).axis === 'x' ? r !== s.r : c !== s.c); return (at(s.r - 1, s.c) ? 1 : 0) | (at(s.r, s.c + 1) ? 2 : 0) | (at(s.r + 1, s.c) ? 4 : 0) | (at(s.r, s.c - 1) ? 8 : 0); }
     dropStructure(v) { for (const k of ['sp', 'shade', 'crack', 'rub', 'scorch', 'mark', 'badge', 'aim']) if (v[k]) { v[k].destroy(); v[k] = null; } if (v.bar) this.freeBar(v); }
     markTex(kind) { const m = this.tex.mark || (this.tex.mark = {}); if (!m[kind]) m[kind] = this.own(drawMark(kind, kind === 'hub' ? '#F2B01E' : '#E0322B', kind === 'hub' ? '#4A2C00' : '#FFFFFF')); return m[kind]; }
     wallMask(v) { const s = this.battle.S[v.i], at = (r, c) => this.wallAt.get(r * 100 + c) != null; return (at(s.r - 1, s.c) ? 1 : 0) | (at(s.r, s.c + 1) ? 2 : 0) | (at(s.r + 1, s.c) ? 4 : 0) | (at(s.r, s.c - 1) ? 8 : 0); }
-    // a wall cell's picture: BattlePieces.wall, clothed in the world's own wall picture when that has loaded
+    // a wall cell's picture: BattlePieces.wall, textured geometry from the world's wall textures (BATTLES.md 20), from
+    // its wall picture until they are in. state: ok | crack | half | ruin.
     wallPiece(v, state) {
-      const s = this.battle.S[v.i], img = this.wallImg && this.wallImg[s.lvl], mask = this.wallMask(v), key = 'w' + s.lvl + ':' + mask + ':' + state + ':' + (img ? 1 : 0);
+      const s = this.battle.S[v.i], mask = this.wallMask(v), gate = this.wallGate(v), key = 'w' + s.lvl + ':' + mask + ':' + gate + ':' + state + ':' + (this.wallVer | 0);
       let p = this.tex.piece.get(key);
-      const tile = this.wallTile && this.wallTile['x_wall' + s.lvl + '_m' + mask + (state === 'ruin' ? '_ruin' : '')];   // a photographed tile, when the pack has one for this level and these neighbours
-      if (tile && state !== 'hurt') return tile;
       if (!p) {
-        let src = null, box = null; try { if (img) { src = img.source.resource; box = this.box(img); } } catch (e) { src = null; }
-        const d = BattlePieces.wall({ img: src, box, lvl: s.lvl, mask, colour: this.rival, scale: BAKE, state, base: this.world.field ? (this.world.field.pad || '#10151D') : this.groundCss ? darken(this.groundCss, 0.25) : null }), t = this.own(d.cv);
+        const d = BattlePieces.wall(Object.assign(this.wallArgs(s.lvl), { mask, gate, state })), t = this.own(d.cv);
         p = { tex: t, ax: d.ax, ay: d.ay, k: 1 / BAKE, top: d.h }; this.tex.piece.set(key, p);
       }
       return p;
+    }
+    // the wall pictures of a level have changed: every wall, fallen wall and gate of that level is drawn again
+    wallsAgain(lv) {
+      this.wallVer = (this.wallVer | 0) + 1;
+      for (const q of this.S) { if (q.kind !== 1 || q.lvl !== lv) continue; if (q.sp && q.alive) this.dress(q); else if (q.rub) { q.rub.destroy(); q.rub = null; this.rubble(q, true); } }
+      for (const q of this.gates || []) if (q.lvl === lv && !q.gone) this.dressGate(q);
     }
     piece(id, lvl, mask) {
       const key = id + '@' + lvl + ':' + mask; let p = this.tex.piece.get(key);
@@ -802,10 +850,17 @@ const BattleView = (() => {
         }
         if (!url) continue;
         if (s.kind === 1) {
-          const m = this.wallMask(v), T = this.wallTile || (this.wallTile = {});
-          for (const id of ['x_wall' + s.lvl + '_m' + m, 'x_wall' + s.lvl + '_m' + m + '_ruin']) if (!(id in T) && this.hasBattleArt(id)) { T[id] = null; jobs.push(this.load(this.packUrl('battle', id, 256)).then(t => { if (!t || this.dead) return; const g = this.stand(this.soften(t, id), 2 * HW * 1.04); T[id] = { tex: g.tex, ax: g.ax, ay: g.ay, k: g.k, top: g.top }; for (const q of this.S) if (q.kind === 1 && q.sp && q.alive) this.dress(q); })); }
+          const W = this.wallImg || (this.wallImg = {}), X = this.wallTex || (this.wallTex = {}), lv = s.lvl;
+          if (!(lv in W)) { W[lv] = null; jobs.push(this.load(url).then(t => { if (!t || this.dead) return; W[lv] = t; this.wallsAgain(lv); })); }
+          if (!(lv in X)) {                                  // the wall textures: wt_<level>_<kind>; fallen stone may be a lower level's
+            X[lv] = {};
+            for (const kind of ['face', 'top', 'crown', 'post', 'rubble']) {
+              let id = null; for (let n = lv; n >= (kind === 'rubble' ? 1 : lv) && !id; n--) if (this.hasBattleArt('wt_' + n + '_' + kind)) id = 'wt_' + n + '_' + kind;
+              if (id) jobs.push(this.load(this.packUrl('battle', id, 256)).then(t => { if (!t || this.dead) return; X[lv][kind] = t; this.wallsAgain(lv); }));
+            }
+          }
+          v.real = true; continue;
         }
-        if (s.kind === 1) { const W = this.wallImg || (this.wallImg = {}), lv = s.lvl; if (!(lv in W)) { W[lv] = null; jobs.push(this.load(url).then(t => { if (!t || this.dead) return; W[lv] = t; for (const q of this.S) if (q.kind === 1 && q.lvl === lv && q.sp && q.alive) this.dress(q); else if (q.kind === 1 && q.lvl === lv && q.rub) { q.rub.destroy(); q.rub = null; this.rubble(q, true); } })); } v.real = true; continue; }
         jobs.push(this.load(url).then(t => { if (!t || this.dead || !v.sp) return; v.art = this.stand(s.kind ? this.soften(t, url) : t, width); v.real = true; if (v.alive || v.fall >= 0) this.dress(v); }));
       }
       // optional pictures of what is left when something falls (ART-REQUESTS.md): x_ruin_<piece>, x_rubble_small, x_rubble_large
@@ -1124,6 +1179,7 @@ const BattleView = (() => {
       cue('crumble', v.big ? 1 : wall ? 0 : 0.4);
       this.rubble(v, false);
       if (wall) for (const [dr, dc] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) { const j = this.wallAt.get((s.r + dr) * 100 + s.c + dc), n = j != null && this.S[j]; if (n && n.alive && !n.real) this.dress(n); }   // the rampart's ends close up
+      if (wall) for (const q of this.gates || []) if (!q.gone && (q.a === v.i || q.b === v.i)) { q.gone = true; for (const k of ['far', 'near']) if (q[k]) q[k].visible = false; this.dust(q.x, q.y, 5, 0.6, 0xD8CDB8, 1.4); }   // a gate does not stand without its wall
     }
     rubble(v, now) {
       if (v.rub) return;
@@ -1203,7 +1259,7 @@ const BattleView = (() => {
           if (v.downAt && v.kind !== 1 && vt - v.downAt < 7000 && vt - (v.smokeAt || 0) > 340 && this.budget()) { v.smokeAt = vt; const k = 1 - (vt - v.downAt) / 7000; this.part('puff', v.x + rand(-10, 10), v.y, 4, rand(-4, 4), 0, rand(16, 30), 1600, { tint: 0x5A544C, s0: 0.2, s1: 0.7 * (0.5 + k), a0: 0.45 * k + 0.1, drag: 0.4 }); if (Math.random() < 0.4 * k) this.part('ember', v.x + rand(-10, 10), v.y, 6, rand(-10, 10), rand(-4, 4), rand(30, 60), 800, { tint: 0xFFA040, add: true, s0: 0.8, s1: 0.2 }); }
           continue;
         }
-        if (v.kind === 1) { const st = v.hp < v.max * 0.5 ? 'hurt' : 'ok'; if (st !== (v.wst || 'ok')) { v.wst = st; this.dress(v); } }
+        if (v.kind === 1) { const st = v.hp <= v.max * 0.3 ? 'half' : v.hp <= v.max * 0.6 ? 'crack' : 'ok'; if (st !== (v.wst || 'ok')) { v.wst = st; this.dress(v); } }
         const sh = vt - v.shake, fi = vt - v.fire;
         let x = v.x, sx = 1, sy = 1;
         if (sh >= 0 && sh < 240) { const k = 1 - sh / 240; x += Math.sin(sh / 14) * (v.heavy ? 2.4 : 1.3) * k; sy -= 0.035 * k * (v.heavy ? 1.6 : 1); sx += 0.02 * k; }
@@ -1344,7 +1400,7 @@ const BattleView = (() => {
       try { if (this.app) this.app.destroy({ removeView: false }, { children: true, texture: false, textureSource: false, context: true }); } catch (e) { /* already gone */ }
       this.app = null;
       for (const t of this.tex.own.slice().reverse()) { try { t.destroy(t.source && t.frame && t.frame.width === t.source.width && t.frame.height === t.source.height); } catch (e) { /* shared source already freed */ } }
-      this.tex = { fx: {}, piece: new Map(), unit: {}, geom: new Map(), own: [] }; this.houseTex = null; this.rubTex = null; this.wallImg = null; this.wallTile = null; this.softTex = null; this.extra = null;
+      this.tex = { fx: {}, piece: new Map(), unit: {}, geom: new Map(), own: [] }; this.houseTex = null; this.rubTex = null; this.wallImg = null; this.wallTex = null; this.gates = []; this.wallVer = 0; this.softTex = null; this.extra = null;
     }
     async prepareScene() {
       await this.initPixi();
