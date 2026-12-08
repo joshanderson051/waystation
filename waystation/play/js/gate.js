@@ -37,7 +37,7 @@ const Gate = (() => {
   const CSS = `
 .bta-gate,.bta-ask{position:fixed;inset:0;box-sizing:border-box;display:flex;justify-content:center;overflow:auto;-webkit-overflow-scrolling:touch;
   padding:calc(16px + env(safe-area-inset-top,0px)) calc(16px + env(safe-area-inset-right,0px)) calc(16px + env(safe-area-inset-bottom,0px)) calc(16px + env(safe-area-inset-left,0px));
-  color:#F3E9D6;font:400 16px/1.45 Spectral,Georgia,'Times New Roman',serif;-webkit-text-size-adjust:100%;text-align:center}
+  color:#F3E9D6;font:400 16px/1.45 var(--font-body,Spectral),Georgia,'Times New Roman',serif;-webkit-text-size-adjust:100%;text-align:center}
 .bta-gate{z-index:44;align-items:center;background:linear-gradient(180deg,rgba(28,25,20,.42),rgba(28,25,20,.86) 42%,rgba(28,25,20,.97) 70%,${INK});-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px)}
 .bta-gate[data-solid]{background:${INK} var(--bta-gate-art,none) center / cover no-repeat}
 .bta-gate[data-solid]::before{content:'';position:fixed;inset:0;background:linear-gradient(180deg,rgba(28,25,20,.42),rgba(28,25,20,.86) 42%,rgba(28,25,20,.97) 70%,${INK})}
@@ -48,13 +48,13 @@ const Gate = (() => {
 .bta-box{position:relative;width:100%;max-width:400px;margin:auto 0}
 .bta-ask .bta-box{margin:0;padding:22px 18px 16px;border:1px solid rgba(239,201,111,.38);border-radius:16px;background:${INK};box-shadow:0 18px 60px rgba(0,0,0,.6)}
 .bta-mark{color:${GOLD};line-height:0;margin-bottom:10px}
-.bta-eyebrow{margin:0 0 4px;font:600 12px/1.3 Cinzel,Georgia,serif;letter-spacing:.16em;text-transform:uppercase;color:${GOLD}}
-.bta-title{margin:0 0 10px;font:600 26px/1.18 Cinzel,Georgia,serif;color:#FFF6E2;overflow-wrap:anywhere;text-shadow:0 2px 14px rgba(0,0,0,.7)}
+.bta-eyebrow{margin:0 0 4px;font:600 12px/1.3 var(--font-cond,Cinzel),Georgia,serif;letter-spacing:.16em;text-transform:uppercase;color:${GOLD}}
+.bta-title{margin:0 0 10px;font:600 26px/1.18 var(--font-display,Cinzel),Georgia,serif;letter-spacing:.04em;color:#FFF6E2;overflow-wrap:anywhere;text-shadow:0 2px 14px rgba(0,0,0,.7)}
 .bta-ask .bta-title{font-size:21px}
 .bta-lede{margin:0 auto 18px;max-width:34ch;font-size:16px;color:#E9DEC8}
 .bta-kept{margin:0 auto 18px;padding:10px 12px;max-width:36ch;border:1px solid rgba(239,201,111,.45);border-radius:10px;background:rgba(239,201,111,.10);font-size:15px;color:#FFF1CF}
 .bta-btn{display:flex;align-items:center;justify-content:center;gap:9px;width:100%;min-height:52px;margin:0 0 10px;padding:12px 16px;border:1px solid transparent;border-radius:12px;
-  font:600 17px/1.2 Spectral,Georgia,serif;letter-spacing:.01em;cursor:pointer;-webkit-appearance:none;appearance:none;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+  font:600 17px/1.2 var(--font-body,Spectral),Georgia,serif;letter-spacing:.01em;cursor:pointer;transition:transform .09s ease-out,filter .12s ease-out,background-color .12s ease-out;-webkit-appearance:none;appearance:none;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 .bta-btn.gold{background:${GOLD};color:${INK};box-shadow:0 2px 0 #9C7B2E,0 10px 24px rgba(0,0,0,.35)}
 .bta-btn.line{background:rgba(255,255,255,.04);color:#FFF6E2;border-color:rgba(239,201,111,.6)}
 .bta-btn.apple{background:#fff;color:#000;font-family:-apple-system,BlinkMacSystemFont,'Helvetica Neue',sans-serif;font-weight:600}
@@ -62,7 +62,9 @@ const Gate = (() => {
 .bta-btn.quiet{min-height:48px;background:none;color:#E9DEC8;border-color:transparent;font-weight:500}
 .bta-btn:focus-visible{outline:3px solid #FFF6E2;outline-offset:2px}
 .bta-btn:disabled{opacity:.6;cursor:progress}
-.bta-btn:active{transform:translateY(1px)}
+.bta-btn:active{transform:translateY(1px) scale(.985);filter:brightness(1.08)}
+.bta-btn.line:active{background:rgba(239,201,111,.14)}
+@media (prefers-reduced-motion:reduce){.bta-btn{transition:none}}
 .bta-why{margin:8px auto 4px;padding:0;list-style:none;max-width:36ch;font-size:14px;color:#CFC3AB}
 .bta-why li{margin:2px 0}
 .bta-msg{min-height:20px;margin:2px 0 6px;font-size:14px;color:#FFD9A0}
@@ -332,12 +334,20 @@ const Gate = (() => {
     if (u && typeof u.openPortal === 'function') u.openPortal(tab);
     else say('Sign-in could not open. Reload the page and try again.');
   }
+  // the world's key art (the title's own picture), for the gate to stand on
+  function gateArt() {
+    try {
+      const a = typeof Art !== 'undefined' && Art && typeof Art.keyart === 'function' ? Art.keyart(typeof innerWidth === 'number' && innerWidth < 1100) : null;
+      return a ? new URL(a, document.baseURI).href : '';
+    } catch (e) { return ''; }
+  }
   function showGameGate() {
     if (gateEl) return;
     const a = acct(), m = typeof Meta !== 'undefined' && Meta && Meta.profile ? Meta.profile : null;
     const bonus = ui() && ui().ACCOUNT_BONUS ? ui().ACCOUNT_BONUS : 0;
     show({
       brand: game() ? game().title || 'Port Solace' : 'Port Solace',
+      solid: !!gateArt(), art: gateArt(),
       mark: !!game(),
       hasSave: !!(m && !isFresh(m)),
       kept: `Your station is kept. Sign in and it is attached to your account${bonus ? `, with ${bonus} Antimatter as a thank-you` : ''}.`,
