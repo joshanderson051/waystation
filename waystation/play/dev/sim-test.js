@@ -1689,6 +1689,22 @@ async function testFort() {
     // an exported save carries the fort
     const json = W.Meta.export(), imp = makeWorld({ extra: FORT_SRC }); imp.Meta.init();
     check('an exported save brings the fort', imp.Meta.import(json).ok && JSON.stringify(imp.Meta.profile.battle.fort.at) === JSON.stringify(f.at) && imp.G('Fort').norm() && JSON.stringify(imp.G('Fort').norm()) === JSON.stringify(F.norm()));
+    // BATTLES.md section 22: signed out every rival is a practice fort built for the rank, never the player's own
+    const own = JSON.stringify(F.norm()), K = W.G('BattleCore'); let ownSeen = 0, forts = 0, valid = 0;
+    for (let i = 0; i < 100; i++) { T._S.match = null; await T.find(); const M = T.match; if (JSON.stringify(M.base) === own) ownSeen++; if (M.practice && M.base.fort === 1 && M.opponent.practice) forts++; try { const nb = K.normalizeBase(M.base); if (nb.buildings.some(x => x.id === 'hub')) valid++; } catch (e) { /* counted as not valid */ } }
+    check('100 rivals found signed out: never the player\'s own fort, every one a valid practice fort with a keep', ownSeen === 0 && forts === 100 && valid === 100, { ownSeen, forts, valid });
+    check('a server match that offers the player\'s own fort is refused (and a practice fort stands in)', T.isOwn(F.norm()) && !T.isOwn(T.match.base));
+    const seedFort = K.generateFort({ world: 'x', trophies: 500, seed: 9 });
+    check('the same seed builds the same practice fort', JSON.stringify(seedFort) === JSON.stringify(K.generateFort({ world: 'x', trophies: 500, seed: 9 })));
+    // practice spoils taper: full for 10 wins a day, half to 20, then none
+    const B0 = W.Meta.profile.battle; B0.daily = { key: '', stars: 0, bonus: false, chest: false, practice: 0 };
+    const shares = [];
+    for (let i = 0; i < 60 && shares.length < 22; i++) {
+      B0.army = { shield: 4, ranged: 20 }; B0.levels = { shield: 4, ranged: 4, hero1: 4 }; B0.rest = {}; B0.trophies = 0; T._S.match = null;
+      await T.find(); const M = T.match, army = T.army(), res = T.finish(M, army, T.autoCommands(M.base, army, M.seed, T.townLevel(), T.fortSpace()));
+      if (res && res.stars >= 1) shares.push(T.lastResult.loot.practiceShare);
+    }
+    check('practice spoils: full for the day\'s first 10 wins, half to 20, then nothing but trophies', shares.length >= 22 && shares.slice(0, 10).every(x => x === 1) && shares.slice(10, 20).every(x => x === 0.5) && shares.slice(20).every(x => x === 0) && T.practiceLeft().full === 0, { n: shares.length, shares });
   }
 }
 

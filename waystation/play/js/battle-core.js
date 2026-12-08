@@ -1124,6 +1124,83 @@
     return base;
   }
 
+  // A generated FORT (BATTLES.md section 21): the practice rival when no real player stands within the trophy window,
+  // laid out the way a player's fort is (js/fort.js template): the keep in the middle, guard houses on its corners and
+  // the artillery on its sides, the barracks and storehouses round them, towers and watch posts on the ring inside the
+  // wall, a square ring of wall (towers and storehouses close it where wall runs short; a beginner's is unfinished),
+  // gates at the middles of sides with traps behind them. Its size and how much of it is built follow the trophies
+  // (tierFor), exactly as a generated town's do. The same world, trophies and seed always give the same fort. No floats
+  // decide anything: angles round the keep are the integer diamond angle.
+  const FORT_SIDE = [9, 11, 12, 13, 15];
+  const FORT_GEN = { tower: 100, wall: 90, trap: 90, artillery: 60, guard: 100, security: 100, outside: 50 };   // tools/battle-bot.mjs --fort: sensible armies win 57 to 70 percent at every band
+  function generateFort(opts) {
+    opts = opts || {};
+    let st = seedOf('fort:' + String(opts.world || '') + ':' + String(opts.seed));
+    const r = () => { st = xs(st) || 1; return st >>> 0; };
+    for (let i = 0; i < 4; i++) r();
+    const trophies = clampInt(opts.trophies, 0, 6000, 0), T = tierFor(trophies), L = T.townLevel, FL = Math.min(5, L);
+    const n = FORT_SIDE[FL - 1], m = n >> 1, dcap = rules.defLevelCap[L - 1];
+    const dl10 = L === 3 ? 10 : Math.max(10, Math.min(dcap * 10, T.defLevel10));
+    const pickLevel = (lvl10, cap) => Math.min(cap, Math.floor(lvl10 / 10) + (r() % 10 < lvl10 % 10 ? 1 : 0));
+    const fillOf = () => T.fill - T.spread + (r() % (2 * T.spread + 1));
+    const allow = (id, pct) => Math.floor((rules.defCount[id][L - 1] * Math.min(100, pct) * T.built + 5000) / 10000);
+    // A practice fort is a fair fight for the army of its trophies (tools/battle-bot.mjs --fort): part of what the level
+    // allows (FORT_GEN percent), its storehouses and barracks outside the wall where raiders can reach them.
+    const G = FORT_GEN, want = {
+      tower: allow('tower', fillOf() * G.tower / 100), wall: allow('wall', (fillOf() + 10) * G.wall / 100), trap: allow('trap', fillOf() * G.trap / 100),
+      artillery: allow('artillery', G.artillery), guard: trophies < 200 ? 0 : allow('guard', G.guard),
+      hub: 1, habitat: 1, warehouse: Math.max(1, Math.floor(rules.fort.buildings.warehouse[L - 1] * T.built / 100)),
+      security: Math.floor(rules.fort.buildings.security[L - 1] * T.built * G.security / 10000),
+    };
+    const turn = r() % 4, gates = want.wall >= 8 ? r() % 3 : 0;
+    const left = Object.assign({}, want), used = new Uint8Array(n * n), out = [];
+    const put = (id, rr, cc) => { if (rr < 0 || cc < 0 || rr >= n || cc >= n || used[rr * n + cc] || !(left[id] > 0)) return false; used[rr * n + cc] = 1; out.push({ id, r: rr, c: cc }); left[id]--; return true; };
+    const cheb = (rr, cc) => Math.max(Math.abs(rr - m), Math.abs(cc - m));
+    // the cells at distance d from the keep, in order round it (starting where `turn` says)
+    const ring = d => { const cells = []; for (let rr = m - d; rr <= m + d; rr++) for (let cc = m - d; cc <= m + d; cc++) if (rr >= 0 && cc >= 0 && rr < n && cc < n && cheb(rr, cc) === d) cells.push({ r: rr, c: cc, a: (dangle(cc - m, rr - m) * 1000 + turn * 1000) % 4000 }); return cells.sort((p, q) => p.a - q.a || p.r - q.r || p.c - q.c); };
+    const spread = (cells, k) => { const o = []; for (let i = 0; i < k && cells.length; i++) o.push(cells[Math.floor(i * cells.length / k) % cells.length]); return o; };
+    // the ring's radius: room inside for what stands inside, wall enough to close it, the field beyond
+    const inside = want.guard + want.artillery + want.security + Math.min(want.tower, 8);
+    let k = 1; while (k < m - 1 && (2 * k - 1) * (2 * k - 1) - 1 < inside) k++;
+    const kmax = Math.max(k, Math.min(m - 1, Math.floor((want.wall + want.tower + want.warehouse) / 8)));
+    k = Math.min(m - 1, k + (kmax > k ? r() % (kmax - k + 1) : 0));
+    put('hub', m, m);
+    const mid = s => [[m - k, m], [m, m + k], [m + k, m], [m, m - k]][(s + turn) % 4], away = s => [[-1, 0], [0, 1], [1, 0], [0, -1]][(s + turn) % 4];
+    const gateCells = new Uint8Array(n * n), gs = gates === 2 ? [0, 2] : gates === 1 ? [0] : [];
+    for (const s of gs) { const [gr, gc] = mid(s); gateCells[gr * n + gc] = 1; used[gr * n + gc] = 1; }
+    for (const q of ring(1)) if (q.r !== m && q.c !== m) put('guard', q.r, q.c);
+    for (const q of ring(1)) if (q.r === m || q.c === m) put('artillery', q.r, q.c);
+    const inner = []; for (let d = 1; d < k; d++) for (const q of ring(d)) inner.push(q);
+    for (const id of ['artillery', 'guard']) for (const q of inner) if (left[id] > 0) put(id, q.r, q.c);
+    let inW = want.warehouse - Math.floor(want.warehouse * G.outside / 100);
+    for (const q of inner) if (inW > 0 && put('warehouse', q.r, q.c)) inW--;
+    if (k >= 2) {
+      const ri = ring(k - 1).filter(q => !used[q.r * n + q.c]);
+      for (const q of spread(ri, Math.min(left.tower, ri.length))) put('tower', q.r, q.c);
+      for (const q of spread(ring(k - 1).filter(q => !used[q.r * n + q.c]), left.security)) put('security', q.r, q.c);
+    }
+    for (const q of inner) if (left.security > 0) put('security', q.r, q.c);
+    // the wall from a point the seed picks, a cell at a time round the ring: an unfinished fort has a gap
+    const wr = ring(k).filter(q => !used[q.r * n + q.c]), from = wr.length ? r() % wr.length : 0;
+    for (let i = 0; i < wr.length; i++) { const q = wr[(from + i) % wr.length]; put('wall', q.r, q.c); }
+    for (const s of gs) { const [gr, gc] = mid(s), [dr, dc] = away(s); put('trap', gr + dr, gc + dc); put('trap', gr + 2 * dr, gc + 2 * dc); }
+    for (const q of spread(ring(k + 1).filter(q => !used[q.r * n + q.c]), left.trap)) put('trap', q.r, q.c);
+    const rest = []; for (let d = k + 1; d <= m; d++) for (const q of ring(d)) rest.push(q);
+    // the barracks and storehouses outside the wall, spread round it (a raid that cannot breach still takes something)
+    const outside = ring(Math.min(m, k + 2)).filter(q => !used[q.r * n + q.c]);
+    for (const q of spread(outside, left.habitat + left.warehouse)) put(left.habitat > 0 ? 'habitat' : 'warehouse', q.r, q.c);
+    for (const id of ['tower', 'security', 'warehouse', 'habitat', 'artillery', 'guard', 'wall', 'trap']) for (const q of rest) if (left[id] > 0) put(id, q.r, q.c);
+    const buildings = [], def = [];
+    for (const d of out) {
+      if (own(BUILDINGS, d.id)) buildings.push({ id: d.id, r: d.r, c: d.c, lvl: d.id === 'hub' ? Math.min(3, 2 + Math.floor(trophies / 1600)) : pickLevel(T.buildingLevel10, Math.min(3, FL)) });
+      else def.push({ id: d.id, r: d.r, c: d.c, lvl: trophies < 280 ? 1 : pickLevel(dl10, dcap) });
+    }
+    const base = normalizeFort({ fort: 1, rows: n, cols: n, level: L, buildings, def });
+    base.name = null;
+    base.trophies = trophies;
+    return base;
+  }
+
   // ---------------------------------------------------------------- trophies, leagues, loot
   const divRound = (a, d) => Math.floor((a + d / 2) / d);
   const STAR_GAIN = [0, 60, 80, 100];
@@ -1165,7 +1242,7 @@
 
   root.BattleCore = {
     VERSION, REPLAYS, ROLES, DEFENCES, ABILITIES, BUILDINGS, rules,
-    buildingHp, normalizeBase, fortSpace, fortShape, validArmy, create, command, step, result, replay, generateBase,
+    buildingHp, normalizeBase, fortSpace, fortShape, validArmy, create, command, step, result, replay, generateBase, generateFort,
     trophyChange, league, loot, tierFor, canDrop, cellToPos,
   };
 })(typeof globalThis !== 'undefined' ? globalThis : self);

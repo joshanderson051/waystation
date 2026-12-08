@@ -178,6 +178,17 @@ const BattlePanel = (() => {
     };
 
     // ---------------------------------------------------------- Attack
+    // Whose base it is, said plainly (BATTLES.md section 22): a practice fort the game built for this rank, or another
+    // player's. And, until the first battle has been fought, one plain line on what to do.
+    const place = () => (typeof Fort !== 'undefined' && Fort.on ? Fort.word().toLowerCase() : N.town);
+    const rivalKind = m => (m.practice ? `Practice ${esc(place())}` : m.base && m.base.fort ? `Another player\u2019s ${esc(place())}` : `Another player\u2019s ${N.town}`);
+    const rivalWhy = m => {
+      const lg = BC.league(m.opponent.trophies), P = Battle.PRACTICE, left = m.practice ? Battle.practiceLeft() : null;
+      const who = m.practice ? `<b>Practice</b> ${esc(place())}, built by the game for your rank (${esc(lg.name)}, ${Fmt.n(m.opponent.trophies)} ${esc(W('trophies', 'Trophies').toLowerCase())}) because no other player of your rank is free to attack just now.${left && left.full ? ` Full spoils for ${left.full} more win${left.full === 1 ? '' : 's'} today.` : left && left.half ? ` Half spoils for ${left.half} more win${left.half === 1 ? '' : 's'} today.` : left ? ' Trophies only for the rest of today.' : ''}`
+        : `<b>Another player\u2019s</b> ${m.base && m.base.fort ? esc(place()) : N.town}: they built it themselves (${esc(lg.name)}, ${Fmt.n(m.opponent.trophies)} ${esc(W('trophies', 'Trophies').toLowerCase())}). Nothing they have is taken: you win ${esc(W('trophies', 'Trophies').toLowerCase())} and spoils from the game.`;
+      const first = Battle.firstSteps() ? `<p class="bt-note bt-coach1">${icon('info', 14)}<span>Your first battle: look it over, then press ${esc(W('attack', 'Attack'))}. Tap the glowing ground at its edge to send your soldiers in; they fight on their own. Destroy half of it, or its ${esc(m.base && m.base.fort && typeof Fort !== 'undefined' ? Fort.nameOf('keep').toLowerCase() : 'centre')}, for a star.</span></p>` : '';
+      return `<p class="bt-note bt-who${m.practice ? ' practice' : ''}">${glyph(m.practice ? 'scout' : 'battle', 14)}<span>${who}</span></p>` + first;
+    };
     const campLine = () => {
       const used = Battle.armySpace(), cap = Battle.armyCap(), q = Battle.queuedSpace();
       return `<div class="bt-camp"><div class="bt-camp-top"><span class="tile-lbl">${esc(W('camp', 'Camp'))}</span><span class="num">${used}${q ? ` <small>+${q}</small>` : ''} / ${cap}</span></div>` +
@@ -196,7 +207,8 @@ const BattlePanel = (() => {
       } else {
         const o = m.opponent, lg = BC.league(o.trophies);
         h += `<div class="bt-rival"><div class="bt-thumb" data-thumb="${esc(m.id)}"></div>` +
-          `<div class="bt-rival-head">${badge(lg, 40)}<div class="bt-rival-main"><span class="bt-rival-kind micro">${o.real ? 'Another player\u2019s station' : 'Rival station'}</span><div class="bt-rival-name">${emb(o.name, 22)}${esc(o.name)}</div>${m.revenge ? `<span class="bt-rev-mark">${glyph('revenge', 12)}Revenge</span>` : ''}<div class="bt-rival-sub micro">${esc(o.league || lg.name)} ${MIDDOT} ${esc(W('townCentre', 'Station'))} level ${m.base.level}</div></div>${Battle.canReport({ kind: 'rival' }) ? flag('rival') : ''}${troph(o.trophies)}</div>` +
+          `<div class="bt-rival-head">${badge(lg, 40)}<div class="bt-rival-main"><span class="bt-rival-kind micro">${rivalKind(m)}</span><div class="bt-rival-name">${emb(o.name, 22)}${esc(o.name)}</div>${m.revenge ? `<span class="bt-rev-mark">${glyph('revenge', 12)}Revenge</span>` : ''}<div class="bt-rival-sub micro">${esc(o.league || lg.name)} ${MIDDOT} ${esc(W('townCentre', 'Station'))} level ${m.base.level}</div></div>${Battle.canReport({ kind: 'rival' }) ? flag('rival') : ''}${troph(o.trophies)}</div>` +
+          rivalWhy(m) +
           `<div class="bt-pays"><div class="bt-pays-row head"><span class="tile-lbl">${esc(W('victory', 'Victory'))} pays</span></div>` +
           m.loot.map((l, i) => `<div class="bt-pays-row">${stars(i + 1, 14)}<span class="bt-pays-loot">${troph(l.trophies != null ? l.trophies : m.win, true)}${coin(l.money)}${medal(l.medals)}</span></div>`).join('') +
           `<div class="bt-pays-row foot"><span class="tile-lbl">${esc(W('defeat', 'Defeat'))}</span>${troph(m.lose, true)}</div></div>` + scoutCard(m) +

@@ -38,6 +38,9 @@ const Battle = (() => {
   // Attacks won in a row: from this many on, each win pays this many medals more (the account Worker's PAY.streakMedals:
   // change both together). A raid that beat the town can be answered once, for REVENGE_MS.
   const STREAK = [[3, 1], [5, 2], [10, 3]], REVENGE_MS = 7 * 86400e3;
+  // Practice forts (BATTLES.md section 22): full spoils for the day's first 10 wins against them, half up to 20, then
+  // trophies only (the account Worker's PAY.practiceFull and practiceMax: change both together).
+  const PRACTICE = { full: 10, max: 20 };
   const streakMedals = n => { let m = 0; for (const [at, md] of STREAK) if (n >= at) m = md; return m; };
   const streakNext = n => { for (const [at, md] of STREAK) if (n < at) return { at, medals: md }; return null; };
   const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -502,7 +505,7 @@ const Battle = (() => {
   // server: the account pays the five-star bonus itself (a gift); only the count is kept here
   function dailyStars(stars, t, server) {
     const b = P(), k = utcDay(t), out = {};
-    if (b.daily.key !== k) b.daily = { key: k, stars: 0, bonus: false, chest: false };
+    if (b.daily.key !== k) b.daily = { key: k, stars: 0, bonus: false, chest: false, practice: 0 };
     const D = b.daily; D.stars += stars;
     if (!D.bonus && D.stars >= STAR_BONUS.stars) { D.bonus = true; if (!server) Meta.addAM(STAR_BONUS.am, 'star bonus'); out.starBonus = STAR_BONUS.am; }
     if (!D.chest && stars >= 3) { D.chest = true; addMedals(CHEST.medals); out.chest = CHEST.medals; }
@@ -651,10 +654,11 @@ const Battle = (() => {
       const r = this.carried(await this.go('battleMatch', this.carry(Object.assign({ playerId, skip: skip || [] }, revenge ? { revenge } : {})))); if (!r.ok) return r;
       if (r.core !== BC.VERSION) return { ok: false, code: 'core' };                    // the server runs other rules: its result could not be checked against ours
       let base; try { base = BC.normalizeBase(r.base); } catch (e) { return { ok: false, code: 'base' }; }
+      if (!r.practice && !revenge && isOwn(base)) return { ok: false, code: 'own' };      // never the player's own fort (section 22): a practice fort instead
       const win = isObj(r.win) ? r.win : {}, lose = isObj(r.lose) ? r.lose : {};
       return { ok: true, matchId: String(r.matchId), seed: r.seed, base, opponent: this.opponent(r.opponent), expiresAt: Number(r.expiresAt) || 0,
         win: Number.isFinite(win.trophies) ? win.trophies : null, lose: Number.isFinite(lose.trophies) ? lose.trophies : null,
-        loot: Array.isArray(win.loot) && win.loot.length === 3 ? win.loot.map(l => this.loot(l)) : null };
+        loot: Array.isArray(win.loot) && win.loot.length === 3 ? win.loot.map(l => this.loot(l)) : null, practice: r.practice === true };
     },
     async result(matchId, army, commands) {
       const r = await this.go('battleResult', { matchId, army, commands, core: BC.VERSION }); if (!r.ok) return r;
@@ -764,14 +768,15 @@ const Battle = (() => {
   function localMatch(o) {
     const b = P(), seed = o ? o.seed >>> 0 : rand32(), towns = (BATTLE.rivals && BATTLE.rivals.towns) || [];
     const theirs = o ? o.trophies : Math.max(0, b.trophies + (seed % 121) - 60);
-    const base = BC.generateBase({ world: gameId(), trophies: theirs, seed, townIds: typeof MODULES !== 'undefined' ? Object.keys(MODULES) : undefined });
+    const base = BC.generateFort ? BC.normalizeBase(BC.generateFort({ world: gameId(), trophies: theirs, seed })) : BC.generateBase({ world: gameId(), trophies: theirs, seed, townIds: typeof MODULES !== 'undefined' ? Object.keys(MODULES) : undefined });   // a practice fort (section 22)
     const name = o && o.name ? o.name : towns.length ? towns[(seed >>> 7) % towns.length] : word('rival', 'Rival Station');   /*ps*/
-    return Object.assign({ id: 'm' + seed.toString(36), server: false, seed, base, opponent: { name, trophies: theirs, league: BC.league(theirs).name }, expiresAt: 0, townLevel: townLevel(), extraSpace: fortSpace() }, previews(b.trophies, theirs));
+    return Object.assign({ id: 'm' + seed.toString(36), server: false, practice: true, seed, base, opponent: { name, trophies: theirs, league: BC.league(theirs).name, practice: true }, expiresAt: 0, townLevel: townLevel(), extraSpace: fortSpace() }, previews(b.trophies, theirs));
   }
   // a match as the server offered it (Net.match), in the shape the panel and the fight take
   function fromServer(r) {
     const b = P(), pv = previews(b.trophies, r.opponent.trophies);
-    return { id: r.matchId, matchId: r.matchId, server: true, seed: r.seed, base: r.base, opponent: r.opponent, expiresAt: r.expiresAt, townLevel: townLevel(), extraSpace: fortSpace(),
+    if (r.practice) r.opponent.practice = true;
+    return { id: r.matchId, matchId: r.matchId, server: true, practice: !!r.practice, seed: r.seed, base: r.base, opponent: r.opponent, expiresAt: r.expiresAt, townLevel: townLevel(), extraSpace: fortSpace(),
       win: r.win != null ? r.win : pv.win, lose: r.lose != null ? r.lose : pv.lose, loot: (r.loot || pv.loot).map((l, i) => (l.trophies != null ? l : Object.assign({ trophies: pv.loot[i].trophies }, l))) };
   }
   // ---------------------------------------------------------------- the scout's report on the rival on the card
@@ -911,7 +916,7 @@ const Battle = (() => {
     revengeTaken(m);
     S.match = null;
     if (m.server) {
-      b.pending.push({ id: m.matchId, army, commands, at: t, used, opp: m.opponent, stars: res.stars, pct: res.pct, replay: { base: m.base, seed: m.seed } });
+      b.pending.push({ id: m.matchId, army, commands, at: t, used, opp: m.opponent, stars: res.stars, pct: res.pct, practice: !!m.practice, replay: { base: m.base, seed: m.seed } });
       Meta._dirty(); Meta.save();
       emit('fight');
       sendPending(true);
@@ -924,7 +929,12 @@ const Battle = (() => {
   function settleLocal(m, army, commands, res, t) {
     const b = P(), before = league(), d = BC.trophyChange(b.trophies, m.opponent.trophies, res.stars).attacker;
     const loot = lootFor(res.stars, before);
-    const streak = res.stars >= 1 ? (b.streak || 0) + 1 : 0, bonus = res.stars >= 1 ? streakMedals(streak) : 0;   // attacks won in a row, this one counted
+    if (m.practice && res.stars >= 1) {                       // a practice fort's spoils taper off within the day (section 22)
+      const k = utcDay(t); if (b.daily.key !== k) b.daily = { key: k, stars: 0, bonus: false, chest: false, practice: 0 };
+      const n = b.daily.practice || 0, share = n >= PRACTICE.max ? 0 : n >= PRACTICE.full ? 0.5 : 1;
+      b.daily.practice = n + 1; loot.money = Math.floor((loot.money || 0) * share); loot.medals = Math.floor((loot.medals || 0) * share); loot.practiceShare = share;
+    }
+    const streak = res.stars >= 1 ? (b.streak || 0) + 1 : 0, bonus = res.stars >= 1 && loot.practiceShare !== 0 ? streakMedals(streak) : 0;   // attacks won in a row, this one counted
     if (bonus) loot.medals = (loot.medals || 0) + bonus;
     b.streak = streak; b.bestStreak = Math.max(b.bestStreak || 0, streak);
     b.trophies = Math.max(0, b.trophies + d); b.best = Math.max(b.best, b.trophies);
@@ -954,6 +964,7 @@ const Battle = (() => {
           const sk = r.streak || { n: stars >= 1 ? (b.streak || 0) + 1 : 0, best: 0, medals: 0 };   // the server's count; an older Worker has none and the save keeps its own
           b.streak = sk.n; b.bestStreak = Math.max(b.bestStreak || 0, sk.best, sk.n);
           const extra = dailyStars(stars, t, true), after = league();
+          if (q.practice && stars >= 1) b.daily.practice = (b.daily.practice || 0) + 1;
           addLog({ id: r.id ? String(r.id) : undefined, server: r.id || undefined, kind: 'attack', name: q.opp.name, trophies: q.opp.trophies, stars, pct: r.pct, delta, loot, replay: { base: q.replay.base, army: q.army, seed: q.replay.seed, commands: q.commands } });
           Meta._dirty(); Meta.save();
           if (typeof Gifts !== 'undefined' && Gifts && typeof Gifts.checkNow === 'function') Gifts.checkNow({ again: true });   // the loot is a gift waiting at /presence
@@ -1057,6 +1068,10 @@ const Battle = (() => {
     if (signedIn() && unlocked() && t - S.meAt > 10 * 60e3) refresh();
     localRaid(t);
   }
+  // the player's own fort (or town), as raiders meet it: a match that offers it back is refused (BATTLES.md section 22)
+  function isOwn(base) { try { const mine = defNorm(); return !!mine && JSON.stringify(BC.normalizeBase(base)) === JSON.stringify(mine) && !!base.fort === !!mine.fort; } catch (e) { return false; } }
+  // practice wins left today at full and at half spoils
+  function practiceLeft() { const b = P(), k = utcDay(now()), n = b && b.daily && b.daily.key === k ? b.daily.practice || 0 : 0; return { full: Math.max(0, PRACTICE.full - n), half: Math.max(0, PRACTICE.max - Math.max(n, PRACTICE.full)), wins: n }; }
   // anything that changes a town changes its base and what it may field
   if (typeof Sim !== 'undefined' && Sim && typeof Sim.on === 'function') for (const evt of ['built', 'demolished', 'upgrade', 'build-done', 'sector', 'levelup']) Sim.on(evt, () => { S.ver++; });
 
@@ -1086,6 +1101,8 @@ const Battle = (() => {
     scout, firstSteps, streak: () => { const b = P(), n = b ? b.streak || 0 : 0; return { n, best: b ? Math.max(b.bestStreak || 0, n) : 0, medals: streakMedals(n + 1), next: streakNext(n) }; },
     unseen, isNew, seenLog, get away() { return S.away; }, canRevenge, revenge, REVENGE_MS,
     signedIn, refresh, pushBaseNow, net: Net,
+    // practice forts and the player's own fort (BATTLES.md section 22)
+    PRACTICE, practiceLeft, isOwn,
     // a town name another player typed: whether it can be reported, the name as shown, and the report itself
     canReport: what => !!reportable(what), reportName: what => { const x = reportable(what); return x ? x.entry.name : null; }, report,
     // gifts.js: a battle's spoils have been added to the town (money and medals); the HUD says so
