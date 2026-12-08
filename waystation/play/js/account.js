@@ -205,10 +205,12 @@ const Account = (() => {
     session = s && typeof s === 'object' && typeof s.token === 'string' && s.token ? { token: s.token, email: String(s.email || '') } : null;
     return session;
   }
+  // noPhrase: the account has no recovery phrase yet (made on the accounts page under SIGNUP_PHRASE=later); Settings offers one
+  const userOf = u => ({ id: u.id, email: u.email, ...(u.noPhrase ? { noPhrase: true } : {}) });
   function setSignedIn(user, token) {
     /*qa:L2user*/ if (!user || typeof user !== 'object' || !user.id) { const e = new Error('The account service gave an answer the game could not read. Please try again.'); e.code = 'bad-answer'; throw e; }
     if (token) { session = { token, email: user.email }; writeJson(KEYS.session, session); if (hubHandoff()) writeJson(KEYS.signedOut, null); }
-    setState({ signedIn: true, user: { id: user.id, email: user.email }, conflict: false, lastError: null });
+    setState({ signedIn: true, user: userOf(user), conflict: false, lastError: null });
     startInterval();
     emit('signed-in', { user: { ...state.user } });
   }
@@ -402,7 +404,7 @@ const Account = (() => {
       return { status: 'offline', why: 'The cloud save service gave an answer the game could not read.' };
     }
     if (!state.signedIn) setSignedIn(me.user);
-    else setState({ user: { id: me.user.id, email: me.user.email } });
+    else setState({ user: userOf(me.user) });
     const cloud = me.save ? { version: me.save.version, updatedAt: me.save.updatedAt, summary: me.save.summary, size: me.save.size } : null;
     setState({ cloud, offline: false, lastError: null });
     const m = meta();
@@ -713,6 +715,19 @@ const Account = (() => {
     return { ok: true };
   }
 
+  // A new recovery phrase from Settings, after the password (POST /recovery/new). It replaces the old one; nothing else changes.
+  async function newPhrase(password) {
+    if (!state.available) return unavailable();
+    if (!state.signedIn) return fail('Not signed in', { code: 'signed-out' });
+    if (typeof password !== 'string' || !password) return fail('Enter your password', { code: 'bad-password' });
+    let data;
+    try { data = await call('/recovery/new', { method: 'POST', body: { password } }); }
+    catch (err) { if (err.status === 401 && err.code === 'unauthorised') setSignedOut('expired'); return netFail(err); }
+    if (!data || typeof data.recovery !== 'string') return fail('The account service gave an answer the game could not read. Please try again.', { code: 'bad-answer' });
+    setState({ user: userOf({ ...state.user, ...(data.user || {}), noPhrase: false }) });
+    return { ok: true, recovery: data.recovery };
+  }
+
   // Sign in with Apple (the App Store app). An email that already has an account answers {linkNeeded, email, pending}: the
   // HUD asks that account's password once and calls again with it and the same pending proof.
   async function signInWithApple(password, pending) {
@@ -786,7 +801,7 @@ const Account = (() => {
     configure,
     boot,
     takeHandoffError() { /*qa:L9api*/ const e = handoffError; handoffError = null; return e; },
-    signup, login, logout, recover, deleteAccount,
+    signup, login, logout, recover, deleteAccount, newPhrase,
     signInWithApple, deleteAccountWithApple,                // the App Store app only (BTANative)
     get appleAvailable() { return state.available && appleAvailable(); },
     forgot, reset,
