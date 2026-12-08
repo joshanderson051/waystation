@@ -765,7 +765,9 @@ const UI = {
   CAUSE_ICON: { power: 'power', food: 'cantina', fun: 'rec', health: 'clinic', beds: 'quarters' },
   recruitLabels() {
     const k = typeof KIT !== 'undefined' && KIT && KIT.labels && KIT.labels.recruit;
-    return Object.assign({ verb: 'Recruit crew', noun: 'crew', one: 'crew member', call: 'A call for new crew goes out on the commercial channels.' }, k || {});
+    const R = Object.assign({ verb: 'Recruit crew', noun: 'crew', one: 'crew member', call: 'A call for new crew goes out on the commercial channels.' }, k || {});
+    R.short = R.short || R.verb;   // buttons and the phone menu: a long verb has a short form
+    return R;
   },
   causeTitle(c) {
     if (c.cause === 'health') return `No ${MODULES.clinic ? MODULES.clinic.name : 'clinic'}`;
@@ -794,7 +796,7 @@ const UI = {
       const R = this.recruitLabels(), r = c.recruit;
       h = `<i class="spine"></i><span class="cr-ic">${icon('people', 20)}</span>` +
         `<button type="button" class="cr-main" data-crisis="why"><span class="cr-title">Recovering</span><span class="cr-line">${esc(`${Fmt.n(c.away)} who left are coming home ${MID2} ${Fmt.n(c.residents)} of ${Fmt.n(c.homes)} homes filled`)}</span></button>` +
-        (r && r.why !== 'nobody' && r.why !== 'full' ? `<button type="button" class="btn${r.ok ? ' primary' : ''}" data-crisis="recruit">${icon('people', 14)}<span>${esc(R.verb)}</span></button>` : '') +
+        (r && r.why !== 'nobody' && r.why !== 'full' ? `<button type="button" class="btn${r.ok ? ' primary' : ''}" data-crisis="recruit">${icon('people', 14)}<span>${esc(R.short)}</span></button>` : '') +
         `<button type="button" class="cr-x" data-crisis="hide" aria-label="Hide until it changes" title="Hide until it changes">${icon('close', 14)}</button>`;
       key = 'recovering';
     }
@@ -850,7 +852,7 @@ const UI = {
     const actions = [];
     if (fix && c.relief && c.relief.ok) actions.push({ label: `Relief +${Fmt.n(c.relief.amount)}`, primary: true, fn: () => this.askRelief() });
     if (fix) actions.push({ label: `Build ${Fmt.aOrAn(fix.name)}`, primary: !actions.length, fn: () => this.buildFix(fix.id) });
-    if (c.recruit && c.recruit.why !== 'nobody' && !c.cause) actions.push({ label: R.verb, primary: !actions.length, fn: () => setTimeout(() => this.recruitSheet(), 60) });
+    if (c.recruit && c.recruit.why !== 'nobody' && !c.cause) actions.push({ label: R.short, primary: !actions.length, fn: () => setTimeout(() => this.recruitSheet(), 60) });
     actions.push({ label: 'Close', ghost: true });
     Overlays.modal({ kind: 'confirm', icon: c.cause ? (this.CAUSE_ICON[c.cause] || 'people') : 'people', tag: c.cause ? 'Shortage' : 'Recovering', title: c.cause ? `${this.causeTitle(c)}${c.leaving ? ': people are leaving' : ''}` : 'Recovering: people are coming home', html, actions });
   },
@@ -867,7 +869,7 @@ const UI = {
     if (r.why) html += `<p class="fine">${esc(WHY[r.why] || '')}</p>`;
     html += '</div>';
     const actions = [];
-    if (r.ok) actions.push({ label: `${R.verb} ${MID2} ${Fmt.n(r.cost)}`, primary: true, fn: () => this.doRecruit() });
+    if (r.ok) actions.push({ label: `${R.short} ${MID2} ${Fmt.n(r.cost)}`, primary: true, fn: () => this.doRecruit() });
     if (c && c.cause && c.fix) actions.push({ label: `Build ${Fmt.aOrAn(c.fix.name)}`, primary: !actions.length, fn: () => this.buildFix(c.fix.id) });
     if (r.why === 'full') { const hid = Object.keys(MODULES).find(id => MODULES[id].homes > 0 && id !== 'hub' && Sim.tierUnlocked(MODULES[id].tier)); if (hid) actions.push({ label: `Build ${Fmt.aOrAn(MODULES[hid].name)}`, fn: () => this.buildFix(hid) }); }
     actions.push({ label: 'Close', ghost: true });
@@ -1015,7 +1017,7 @@ const UI = {
       else if (up && up.next) h += `<button type="button" class="btn" data-act="upgrade"${s.credits < up.next.cost || up.next.locked ? ' disabled' : ''} title="${up.next.locked ? esc(up.next.locked) : `Upgrade for ${Fmt.n(up.next.cost)}`}">`/*core:bar*/ + `${icon('upgrade', 14)}<span>Upgrade</span></button>`;
       h += `<button type="button" class="btn ghost" data-act="focus" title="Focus the camera">${icon('focus', 14)}<span>Focus</span></button>`;
       if (m.id !== 'hub') h += `<button type="button" class="btn ghost danger" data-act="scrap" title="Scrap">${icon('scrap', 14)}<span>Scrap</span></button>`;
-      else if (has(Sim, 'recruitInfo')) { const r = Sim.recruitInfo(); if (r && r.why !== 'nobody') h += `<button type="button" class="btn${r.ok ? ' primary' : ''}" data-act="recruit" title="${esc(this.recruitLabels().verb)}">${icon('people', 14)}<span>${esc(this.recruitLabels().verb)}</span></button>`; }
+      else if (has(Sim, 'recruitInfo')) { const r = Sim.recruitInfo(); if (r && r.why !== 'nobody') h += `<button type="button" class="btn${r.ok ? ' primary' : ''}" data-act="recruit" title="${esc(this.recruitLabels().verb)}">${icon('people', 14)}<span>${esc(this.recruitLabels().short)}</span></button>`; }
     } else if (EngineAdapter.placing()) {
       h += `<button type="button" class="btn ghost" data-act="cancel">${icon('close', 14)}<span>Stop placing</span></button>`;
     }
@@ -1262,7 +1264,7 @@ const UI = {
     h += row('daily', 'calendar', 'Daily reward', daily ? (daily.claimable ? '<span class="chip amber" data-shape="up">Ready</span>' : 'Claimed today') : '');
     h += row('pause', s.speed ? 'pause' : 'play', s.speed ? 'Pause the station' : 'Resume the station', s.speed ? '' : '<span class="chip warn" data-shape="sq">Paused</span>');
     if (cloud && !cloud.hidden) { const CLOUD_WORD = { 'signed-out': `Sign up +${this.ACCOUNT_BONUS}`, synced: 'Synced', dirty: 'Pending', syncing: 'Syncing', offline: 'Offline', error: 'Error' }; h += row('cloud', 'cloud', 'Cloud save', esc(CLOUD_WORD[cloud.dataset.state] || '')); }
-    if (has(Sim, 'recruitInfo')) { const r = Sim.recruitInfo(); if (r && r.why !== 'nobody') h += row('recruit', 'people', esc(this.recruitLabels().verb), r.ok ? `<span class="chip good" data-shape="up">Ready</span>` : r.why === 'cooldown' ? `${Fmt.n(Math.ceil(r.wait))} d` : r.why === 'full' ? 'Homes full' : ''); }
+    if (has(Sim, 'recruitInfo')) { const r = Sim.recruitInfo(); if (r && r.why !== 'nobody') h += row('recruit', 'people', esc(this.recruitLabels().short), r.ok ? `<span class="chip good" data-shape="up">Ready</span>` : r.why === 'cooldown' ? `${Fmt.n(Math.ceil(r.wait))} d` : r.why === 'full' ? 'Homes full' : ''); }
     h += row('rep', 'rep', 'Reputation', `${(Number(s.rep) || 0).toFixed(1)} / 5`);
     h += row('panel:map', 'map', 'Galaxy map', esc(sectorName));
     // The manual describes signing in and the Store, and the App Store app has neither yet (store.js shell 'ios'): no way to it there.

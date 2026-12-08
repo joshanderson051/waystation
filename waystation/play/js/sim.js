@@ -466,12 +466,14 @@ const Sim = {
     const best = alone || list.sort((a, b) => b.each - a.each)[0];
     return Object.assign({ gap }, best, { total: best.cost * best.n });
   },
-  // the Port Authority's relief: once in RECOVER.reliefEvery game days, when a shortage costs people and the treasury
+  // the Port Authority's relief: once in RECOVER.reliefEvery game days, when a shortage costs people and the treasury (with
+  // what its banks hold)
   // cannot pay for one of the buildings that fix it. Money never blocks the way out.
   reliefInfo(s = this.state, fix, cause) {
     if (!s || !fix) return null;
     const wait = s.reliefDay == null ? 0 : Math.max(0, s.reliefDay + RECOVER.reliefEvery - s.day);
-    const need = Math.max(0, Math.ceil((fix.cost - Math.max(0, s.credits)) / 10) * 10);
+    const M = this.meta(), banked = M && typeof M.bankedTotal === 'function' ? Math.floor(M.bankedTotal(s) || 0) : 0;   // money waiting in the banks counts
+    const need = Math.max(0, Math.ceil((fix.cost - Math.max(0, s.credits) - banked) / 10) * 10);
     return { ok: need > 0 && !wait && (cause === 'power' || (s.exodus || []).some(n => n > 0)), amount: need, wait, id: fix.id, every: RECOVER.reliefEvery };
   },
   relief() {
