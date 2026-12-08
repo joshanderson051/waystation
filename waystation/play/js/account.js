@@ -37,10 +37,11 @@ const Account = (() => {
   };
   const HANDOFF_GAME = 'portsolace';         // this game's id in the Build the Ages registry (workers/shared/games.js)
   const SILENT_WAIT_MS = 2500;               // how long the title may wait on the /health check before the quiet visit
+  const SILENT_WAIT_HINTED_MS = 6000;        // the same wait when the hub said the player is signed in (?sso=1)
   const SILENT_GIVE_UP_MS = 4000;            // if the browser has not left by then, the game carries on
   // Query parameters a quiet visit may carry there and back. Anything else (a reset link, a checkout's return, a hand-off
   // answer) is something this page has to deal with first, so the visit waits for the next load.
-  const QUIET_OK = /^(app|sso|ref|gclid|fbclid|msclkid|utm_[a-z]+)$/;
+  const QUIET_OK = /^(app|sso|em|ref|gclid|fbclid|msclkid|utm_[a-z]+)$/;   // em: the player's emblem, handed over by the hub (emblem.js)
   const DEFAULTS = {
     apiBase: '',
     authBase: '',          // the Build the Ages accounts host, for the hub hand-off (header); empty: no hand-off
@@ -547,11 +548,15 @@ const Account = (() => {
     if (!hubHandoff() || !ss || !hasWin() || !window.location || resetToken || returned) return false;
     for (const k of query().keys()) if (!QUIET_OK.test(k)) return false;
     if (window.top && window.top !== window) return false;                 // /authorize never renders in a frame
+    // boot.js has already looked, before the game's scripts loaded (a player the hub sent here signed in): leaving, or nothing found
+    if (window.__ssoEarly && typeof window.__ssoEarly.then === 'function') { const early = window.__ssoEarly; window.__ssoEarly = null; let went = false; try { went = await early; } catch (e) { went = false; } return !!went; }
     if (typeof navigator !== 'undefined' && navigator && (navigator.webdriver || navigator.onLine === false)) return false;   // automated journeys keep their one page load
     if (!hinted && readJson(KEYS.signedOut, null)) return false;
     try { if (!hinted && !expired && ss.getItem(SESSION_KEYS.tried)) return false; } catch (e) { return false; }
     const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
-    const timer = ctrl ? unref(setTimeout(() => ctrl.abort(), SILENT_WAIT_MS)) : null;
+    // a player the hub has just sent here signed in is worth a longer wait: on a slow phone the first answer from the
+    // accounts host can take more than the usual 2.5 s, and giving up puts the sign-in gate in front of a signed-in player
+    const timer = ctrl ? unref(setTimeout(() => ctrl.abort(), hinted ? SILENT_WAIT_HINTED_MS : SILENT_WAIT_MS)) : null;
     try {
       const res = await fetch(`${config.authBase}/health`, { mode: 'cors', credentials: 'omit', signal: ctrl ? ctrl.signal : undefined });
       const h = res.ok ? await res.json() : null;
