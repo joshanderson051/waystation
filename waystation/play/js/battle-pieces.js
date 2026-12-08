@@ -353,15 +353,16 @@ const BattlePieces = (() => {
     if (!c) return null;
     let m = mats.get(c); if (m) return m;
     const z = sizeOf(c); m = { c, w: z.w, h: z.h, avg: avgOf(c) };
+    { const q = rgb(m.avg); m.lum = q[0] * 0.3 + q[1] * 0.59 + q[2] * 0.11; m.lift = clamp((120 - m.lum) / 120 * 0.3, 0, 0.26); }   // a dark material (tarred oak, armour plate) is lifted a little, or its detail is lost at a phone's size
     if (kind === 'crown') {
-      // the outline: from the first row with anything in it down to the first row that is solid from edge to edge
+      // the outline: from the first row with anything in it down to the first row that is solid from edge to edge (and a little more: a coping is more than its tips)
       try {
         const n = 128, k = document.createElement('canvas'); k.width = k.height = n; const x = k.getContext('2d', { willReadFrequently: true }); x.drawImage(c, 0, 0, n, n);
         const d = x.getImageData(0, 0, n, n).data; let top = -1, base = -1;
         for (let y = 0; y < n; y++) { let a = 0; for (let px = 0; px < n; px++) if (d[(y * n + px) * 4 + 3] > 128) a++; if (top < 0 && a > n * 0.04) top = y; if (top >= 0 && a >= n * 0.97) { base = y; break; } }
-        if (top < 0 || base < 0 || base - top < 3) m = null;
+        if (top < 2 || base < 0) m = null;                // (a flat top is an outline too)
         else {
-          m.y0 = Math.max(0, (top - 1) / n) * z.h; m.y1 = Math.min(1, (base + 3) / n) * z.h;
+          m.y0 = Math.max(0, (top - 1) / n) * z.h; m.y1 = Math.min(1, Math.max((base + 3) / n, top / n + 0.14)) * z.h;   // the outline and a hand of what carries it
           const dk = document.createElement('canvas'); dk.width = z.w; dk.height = z.h; const q = dk.getContext('2d'); q.drawImage(c, 0, 0); q.globalCompositeOperation = 'source-atop'; q.fillStyle = 'rgba(14,8,2,.36)'; q.fillRect(0, 0, z.w, z.h); m.dark = dk;
         }
       } catch (e) { m = null; }
@@ -424,14 +425,15 @@ const BattlePieces = (() => {
           strip(m, m.c, at, a0, a1, L ? uX : uY, b.z0, b.z1, v0, v1);
         }
         if (mode === 'core') { g.fillStyle = 'rgba(30,20,10,.34)'; g.fillRect(0, 0, w, h); }
-        if (!L) { g.fillStyle = 'rgba(16,10,4,.4)'; g.fillRect(0, 0, w, h); } else { g.fillStyle = 'rgba(255,238,200,.07)'; g.fillRect(0, 0, w, h); }
+        if (m.lift) { g.fillStyle = 'rgba(255,236,200,' + m.lift.toFixed(3) + ')'; g.fillRect(0, 0, w, h); }
+        if (!L) { g.fillStyle = 'rgba(16,10,4,' + (0.34 - m.lift * 0.4).toFixed(3) + ')'; g.fillRect(0, 0, w, h); } else { g.fillStyle = 'rgba(255,238,200,.07)'; g.fillRect(0, 0, w, h); }
         if (b.band) {                                        // the owner's colour, a band under the battlements
           g.fillStyle = L ? colour : darken(colour, 0.32); poly(g, [at(a0, b.z1 - 4.6), at(a1, b.z1 - 4.6), at(a1, b.z1 - 7.6), at(a0, b.z1 - 7.6)]); g.fill();
           g.strokeStyle = 'rgba(20,12,4,.35)'; g.lineWidth = Math.max(1, 0.3 * s); g.stroke();
         }
         if (b.z0 === 0) {                                    // the dark where it meets the ground
           const y1 = Math.max(pts[2][1], pts[3][1]), y0 = Math.min(pts[2][1], pts[3][1]) - 6.5 * s, gr = g.createLinearGradient(0, y0, 0, y1);
-          gr.addColorStop(0, 'rgba(10,6,0,0)'); gr.addColorStop(1, 'rgba(10,6,0,.5)'); g.fillStyle = gr; g.fillRect(0, 0, w, h);
+          gr.addColorStop(0, 'rgba(10,6,0,0)'); gr.addColorStop(1, 'rgba(10,6,0,.42)'); g.fillStyle = gr; g.fillRect(0, 0, w, h);
         }
         if (b.cracks && mode !== 'post' ? Math.abs(a1 - a0) > 0.2 : b.cracks) {   // cracks from the top down
           const n = Math.abs(a1 - a0) > 0.6 ? 2 : 1; g.lineJoin = 'round'; g.lineCap = 'round';
@@ -453,7 +455,7 @@ const BattlePieces = (() => {
         if (b.axis === 'y') { const th = (b.x1 - b.x0) / per, v0 = Math.max(0, 0.5 - th / 2), v1 = Math.min(1, 0.5 + th / 2); strip(m, m.c, (a, z) => P(z, a, b.z1), b.y0, b.y1, uY, b.x0, b.x1, v0, v1); }
         else if (b.axis === 'x') { const th = (b.y1 - b.y0) / per, v0 = Math.max(0, 0.5 - th / 2), v1 = Math.min(1, 0.5 + th / 2); strip(m, m.c, (a, z) => P(a, z, b.z1), b.x0, b.x1, uX, b.y1, b.y0, v0, v1); }
         else { const k = Math.min(1, (b.x1 - b.x0) / per), q = (1 - k) / 2; quad(m.c, q * m.w, q * m.h, k * m.w, k * m.h, tp[0], tp[1], tp[3]); }
-        if (mode === 'core') { g.fillStyle = 'rgba(26,16,8,.42)'; g.fillRect(0, 0, w, h); } else { g.fillStyle = 'rgba(255,246,222,.1)'; g.fillRect(0, 0, w, h); }
+        if (mode === 'core') { g.fillStyle = 'rgba(26,16,8,.42)'; g.fillRect(0, 0, w, h); } else { g.fillStyle = 'rgba(255,246,222,' + (0.1 + (m.lift || 0)).toFixed(3) + ')'; g.fillRect(0, 0, w, h); }
         g.restore();
         if (mode !== 'core') {
           poly(g, tp); g.lineWidth = Math.max(1, 0.35 * s); g.strokeStyle = 'rgba(20,12,4,.3)'; g.stroke();
@@ -472,7 +474,7 @@ const BattlePieces = (() => {
     return api;
   }
   // the crown's height on the screen, from the picture's own proportions
-  const crownH = (m, lvl) => clamp((m.y1 - m.y0) / m.w * WALL_PER[lvl - 1] * TRUE * UP, 3.5, 9.5);
+  const crownH = (m, lvl) => clamp((m.y1 - m.y0) / m.w * WALL_PER[lvl - 1] * TRUE * UP * 1.8, 4, 9.5);   // a little taller than life: it has to read at a phone's size
 
   // shadow and the dark at the foot, for a set of boxes; `open` = the sides (mask bits) the wall runs out through
   function wallGround(pt, boxes, open, base, lvl) {

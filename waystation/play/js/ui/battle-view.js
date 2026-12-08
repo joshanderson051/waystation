@@ -814,11 +814,14 @@ const BattleView = (() => {
       }
       return p;
     }
-    // the wall pictures of a level have changed: every wall, fallen wall and gate of that level is drawn again
-    wallsAgain(lv) {
+    // A wall picture has arrived: every wall, fallen wall and gate is drawn again, and the pictures made before it are
+    // let go (they are a quarter of a megabyte each on the graphics card).
+    wallsAgain() {
       this.wallVer = (this.wallVer | 0) + 1;
-      for (const q of this.S) { if (q.kind !== 1 || q.lvl !== lv) continue; if (q.sp && q.alive) this.dress(q); else if (q.rub) { q.rub.destroy(); q.rub = null; this.rubble(q, true); } }
-      for (const q of this.gates || []) if (q.lvl === lv && !q.gone) this.dressGate(q);
+      for (const q of this.S) { if (q.kind !== 1) continue; if (q.sp && (q.alive || q.fall >= 0)) this.dress(q); if (!q.alive && q.rub) { q.rub.destroy(); q.rub = null; this.rubble(q, true); } }
+      for (const q of this.gates || []) if (!q.gone) this.dressGate(q);
+      const tail = ':' + this.wallVer;
+      for (const [key, p] of this.tex.piece) { if (!/^[wg][123]:/.test(key) || key.endsWith(tail)) continue; this.tex.piece.delete(key); const i = this.tex.own.indexOf(p.tex); if (i >= 0) this.tex.own.splice(i, 1); try { p.tex.destroy(true); } catch (e) { /* already gone */ } }
     }
     piece(id, lvl, mask) {
       const key = id + '@' + lvl + ':' + mask; let p = this.tex.piece.get(key);
