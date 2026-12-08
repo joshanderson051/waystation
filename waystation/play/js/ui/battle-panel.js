@@ -19,6 +19,14 @@
 const BattlePanel = (() => {
   if (typeof Battle === 'undefined' || !Battle.on) return { installHud() { }, cellClick() { return false; }, open() { }, badge() { return { n: 0, cls: '' }; }, buildShelf() { return ''; }, buildJump() { return ''; }, buildClick() { return false; }, place() { } };
   const BC = BattleCore, R = BC.rules, W = Battle.word, MIDDOT = GLYPH.mid;
+  // A player's emblem (emblem.js) beside a name in the league and on the rival card. The service sends no account ids
+  // to other players, so a rival's emblem is Emblem.forPlayer worked out from the station name it shows (the same on every
+  // device); the player's own rows show their own choice. Nothing when emblem.js is not loaded.
+  const emb = (key, size, own) => {
+    if (typeof Emblem === 'undefined') return '';
+    const e = own && M.ui && typeof M.ui.emblem === 'function' ? M.ui.emblem() : Emblem.forPlayer(String(key || ''));
+    return e ? `<span class="bt-emb">${Emblem.svg(e, size)}</span>` : '';
+  };
   const M = { tab: 'attack', placing: null, sel: null, moving: false, busy: false, board: null, boardAsked: 0, thumbs: new Map(), ui: null, proposal: null, pick: false, last: null, whyNot: null, shown: null };
 
   // ---------------------------------------------------------------- pictures: the pack's when it has them, a drawn mark until then
@@ -188,7 +196,7 @@ const BattlePanel = (() => {
       } else {
         const o = m.opponent, lg = BC.league(o.trophies);
         h += `<div class="bt-rival"><div class="bt-thumb" data-thumb="${esc(m.id)}"></div>` +
-          `<div class="bt-rival-head">${badge(lg, 40)}<div class="bt-rival-main"><span class="bt-rival-kind micro">${o.real ? 'Another player\u2019s station' : 'Rival station'}</span><div class="bt-rival-name">${esc(o.name)}</div>${m.revenge ? `<span class="bt-rev-mark">${glyph('revenge', 12)}Revenge</span>` : ''}<div class="bt-rival-sub micro">${esc(o.league || lg.name)} ${MIDDOT} ${esc(W('townCentre', 'Station'))} level ${m.base.level}</div></div>${Battle.canReport({ kind: 'rival' }) ? flag('rival') : ''}${troph(o.trophies)}</div>` +
+          `<div class="bt-rival-head">${badge(lg, 40)}<div class="bt-rival-main"><span class="bt-rival-kind micro">${o.real ? 'Another player\u2019s station' : 'Rival station'}</span><div class="bt-rival-name">${emb(o.name, 22)}${esc(o.name)}</div>${m.revenge ? `<span class="bt-rev-mark">${glyph('revenge', 12)}Revenge</span>` : ''}<div class="bt-rival-sub micro">${esc(o.league || lg.name)} ${MIDDOT} ${esc(W('townCentre', 'Station'))} level ${m.base.level}</div></div>${Battle.canReport({ kind: 'rival' }) ? flag('rival') : ''}${troph(o.trophies)}</div>` +
           `<div class="bt-pays"><div class="bt-pays-row head"><span class="tile-lbl">${esc(W('victory', 'Victory'))} pays</span></div>` +
           m.loot.map((l, i) => `<div class="bt-pays-row">${stars(i + 1, 14)}<span class="bt-pays-loot">${troph(l.trophies != null ? l.trophies : m.win, true)}${coin(l.money)}${medal(l.medals)}</span></div>`).join('') +
           `<div class="bt-pays-row foot"><span class="tile-lbl">${esc(W('defeat', 'Defeat'))}</span>${troph(m.lose, true)}</div></div>` + scoutCard(m) +
@@ -380,8 +388,8 @@ const BattlePanel = (() => {
       } else if (!M.board) h += `<p class="idle">Reading the ${esc(W('leaderboard', 'Leaderboard').toLowerCase())}</p>`;
       else {
         const B = M.board, mine = i => !!B.me && B.me.place === i + 1, flags = B.top.some((x, i) => x.real && !mine(i));
-        h += `<ol class="bt-board">${B.top.slice(0, 100).map((x, i) => `<li class="${mine(i) ? 'me' : ''}"><span class="bt-rank num">${i + 1}</span><span class="bt-board-name">${esc(x.name)}</span><span class="micro">${esc(x.league)}</span>${troph(x.trophies)}${!flags ? '' : x.real && !mine(i) ? flag('board', i) : flagGap}</li>`).join('')}</ol>` +
-          (B.me && B.me.place > B.top.length ? `<div class="bt-board-me"><span class="bt-rank num">${Fmt.n(B.me.place)}</span><span class="bt-board-name">Your station</span>${troph(B.me.trophies)}</div>` : '') +
+        h += `<ol class="bt-board">${B.top.slice(0, 100).map((x, i) => `<li class="${mine(i) ? 'me' : ''}"><span class="bt-rank num">${i + 1}</span>${emb(x.name, 24, mine(i))}<span class="bt-board-name">${esc(x.name)}</span><span class="micro">${esc(x.league)}</span>${troph(x.trophies)}${!flags ? '' : x.real && !mine(i) ? flag('board', i) : flagGap}</li>`).join('')}</ol>` +
+          (B.me && B.me.place > B.top.length ? `<div class="bt-board-me"><span class="bt-rank num">${Fmt.n(B.me.place)}</span>${emb('', 24, true)}<span class="bt-board-name">Your station</span>${troph(B.me.trophies)}</div>` : '') +
           (B.top.length ? '' : `<p class="idle">Nobody is on the list yet. Win a battle and be the first.</p>`);
       }
       paint(F.body, h, sig, 'league');

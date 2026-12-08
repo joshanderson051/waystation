@@ -2275,6 +2275,9 @@ body:not([data-battle]) .rail-btn[data-panel="battle"] { display: none; }
 .bt-board li:nth-child(-n+3) .bt-rank { color: var(--amber-hi); }
 .bt-board-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 15px/1.1 var(--font-cond); }
 .bt-board .micro { color: var(--ink-2); }
+/* a player's emblem (emblem.js) beside a name: the leaderboard rows and the rival card */
+.bt-emb { flex: none; display: inline-flex; vertical-align: -4px; margin-right: 6px; line-height: 0; }
+.bt-emb svg { display: block; }
 /* "Report this name": a quiet flag beside a town name another player typed (rival card, log, leaderboard) */
 .bt-flag { flex: none; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--ink-2); opacity: .75; cursor: pointer; }
 .bt-flag:hover, .bt-flag:focus-visible { color: var(--bad); background: rgba(255,255,255,.07); opacity: 1; }

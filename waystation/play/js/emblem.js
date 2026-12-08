@@ -149,7 +149,7 @@ const Emblem = (() => {
     style();
     let cur = clean(current) || forPlayer('');
     const draw = () => {
-      host.innerHTML = `<div class="em-pick"><div class="em-now">${svg(cur, 56)}<div><b>${nameOf(cur)}</b><span>${COLOURS[cur.bg][0]}. Other players see it beside your name.</span></div></div>
+      host.innerHTML = `<div class="em-pick"><div class="em-now">${svg(cur, 56)}<div><b>${nameOf(cur)}</b><span>${COLOURS[cur.bg][0]}. Shown on your account and beside your name in the league.</span></div></div>
 <p class="em-label" id="em-l1">Emblem</p><div class="em-grid" role="group" aria-labelledby="em-l1">${EMBLEMS.map(e => `<button type="button" data-em="${e.id}" aria-pressed="${e.id === cur.id}" aria-label="${e.name}" title="${e.name}">${svg({ id: e.id, bg: cur.bg }, 48)}</button>`).join('')}</div>
 <p class="em-label" id="em-l2">Colour</p><div class="em-cols" role="group" aria-labelledby="em-l2">${COLOURS.map((c, i) => `<button type="button" data-bg="${i}" aria-pressed="${i === cur.bg}" aria-label="${c[0]}" title="${c[0]}"><i style="background:radial-gradient(circle at 50% 30%,${c[1]},${c[2]} 75%)"></i></button>`).join('')}</div></div>`;
     };
