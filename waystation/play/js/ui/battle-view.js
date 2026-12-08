@@ -1444,7 +1444,8 @@ const BattleView = (() => {
       c.min = Math.min(aw / mw, ah / mh, Math.min(byW, byH) * 0.6) * 0.97;
       const keep = this.vh > this.vw ? aw * 0.7 / tw : 0;      // upright: the town never under seven tenths of the width
       // upright, the town never starts under about seven tenths of the width, even where a short screen's bars leave little height (it then runs a little under the see-through bars)
-      c.start = clamp(Math.max(Math.min(byW, byH), this.vh > this.vw ? aw * 0.72 / tw : 0), Math.max(c.min, 0.34), 2.2);
+      // (under 640 px of height, two thirds: a long walled town at seven tenths ran 16 px under the army bar at 360x560)
+      c.start = clamp(Math.max(Math.min(byW, byH), this.vh > this.vw ? aw * (this.vh < 640 ? 0.66 : 0.72) / tw : 0), Math.max(c.min, 0.34), 2.2);
       if (keep) c.min = Math.max(c.min, Math.min(keep, c.start));
       c.max = clamp(Math.max(3.2, c.start * 3), 3.2, 5);
       if (first) { c.z = c.start; c.x = (x0 + x1) / 2; c.y = (y0 + y1) / 2 - TALL / 2; }
