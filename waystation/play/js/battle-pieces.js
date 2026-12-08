@@ -362,7 +362,7 @@ const BattlePieces = (() => {
         for (let y = 0; y < n; y++) { let a = 0; for (let px = 0; px < n; px++) if (d[(y * n + px) * 4 + 3] > 128) a++; if (top < 0 && a > n * 0.04) top = y; if (top >= 0 && a >= n * 0.97) { base = y; break; } }
         if (top < 2 || base < 0) m = null;                // (a flat top is an outline too)
         else {
-          m.y0 = Math.max(0, (top - 1) / n) * z.h; m.y1 = Math.min(1, Math.max((base + 3) / n, top / n + 0.14)) * z.h;   // the outline and a hand of what carries it
+          m.y0 = Math.max(0, (top - 1) / n) * z.h; m.y1 = Math.min(1, Math.max((base + 3) / n, top / n + 0.24)) * z.h;   // the outline and a hand of what carries it
           const dk = document.createElement('canvas'); dk.width = z.w; dk.height = z.h; const q = dk.getContext('2d'); q.drawImage(c, 0, 0); q.globalCompositeOperation = 'source-atop'; q.fillStyle = 'rgba(14,8,2,.36)'; q.fillRect(0, 0, z.w, z.h); m.dark = dk;
         }
       } catch (e) { m = null; }
