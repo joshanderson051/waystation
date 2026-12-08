@@ -17,7 +17,7 @@
 const BattleTown = (() => {
   const ST = EngineStage, ISO = ST.ISO, CELL = ST.CELL;
   const K = { wall: 1.02, tower: 0.95, artillery: 0.94, trap: 0.9, guard: 0.95 };   // how much of the cell's width each piece takes
-  const S = { recs: new Map(), sig: null, timer: 0, mode: null, overlay: null, tex: new Map(), canv: new Map(), ring: null, ringKey: '', prop: null, propSprites: [] };
+  const S = { recs: new Map(), walls: new Map(), sig: null, timer: 0, mode: null, overlay: null, tex: new Map(), canv: new Map(), ring: null, ringKey: '', prop: null, propSprites: [] };
   const team = () => (typeof BATTLE !== 'undefined' && BATTLE && /^#[0-9a-f]{6}$/i.test(BATTLE.teamColour || '') ? BATTLE.teamColour : '#C8102E');
   const depthZ = (r, c) => Math.round((r + c + 1) * 100);
 
@@ -84,7 +84,15 @@ const BattleTown = (() => {
     for (const rec of S.recs.values()) {                         // a picture that has arrived takes the stand-in's place
       if (rec.art || !rec.url) continue;
       const tex = ST.assets.texture(rec.url); if (!tex) continue;
-      rec.art = true; rec.sp.texture = tex; rec.geom = artGeom(tex, rec.id); place(rec);
+      rec.art = true;
+      if (rec.id === 'wall' && typeof BattlePieces.wall === 'function') {   // a wall is built from its picture's material, joined to its neighbours (BATTLES.md 18)
+        try {
+          const key = 'wall:' + rec.url + ':' + rec.lvl + ':' + rec.mask; let w = S.walls.get(key);
+          if (!w) { const d = BattlePieces.wall({ img: tex.source.resource, lvl: rec.lvl, mask: rec.mask, colour: team(), scale: BAKE }); w = { tex: PIXI.Texture.from(d.cv), geom: { k: ISO.HW / (BattlePieces.HW * BAKE), ax: d.ax, ay: d.ay } }; S.walls.set(key, w); }
+          rec.sp.texture = w.tex; rec.geom = w.geom; place(rec); continue;
+        } catch (e) { /* the picture itself, as before */ }
+      }
+      rec.sp.texture = tex; rec.geom = artGeom(tex, rec.id); place(rec);
     }
   }
 

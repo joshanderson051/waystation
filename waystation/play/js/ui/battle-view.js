@@ -29,9 +29,10 @@ const BattleView = (() => {
   const HW = 33, RATIO = 0.76, HH = HW * RATIO;             // engine/stage.js: ISO_HW, ISO_RATIO (a cell is a diamond 2 HW by 2 HH)
   const TICK = 100, FX = 1000;                               // ms a tick; fixed-point units a cell (BattleCore.rules.CELL)
   const MAX_STEPS = 24;                                      // ticks drawn with their events in one frame; more than that is caught up silently
+  const SHADE_A = 0.4;                                       // every contact shadow in the scene
   const HOLD_MS = 230, HOLD_EVERY = 115, TAP_SLOP = 9;       // a held finger starts dropping after this long, then this often; a tap may wander this far
   const BAKE = 3;                                            // stand-in pictures are drawn at this many texture px per world px
-  const PX_M = 31;                                           // world px a metre, for units photographed from models (a man of 1.75 m: 54 px)
+  const PX_M = 26, UNIT_K = 0.84;                                           // world px a metre, for units photographed from models (a man of 1.75 m: 54 px)
   const ATK_MS = 560, FALL_MS = 900;                         // how long a modelled unit's attack and fall play
 
   const clamp = (v, a, b) => v < a ? a : v > b ? b : v, lerp = (a, b, t) => a + (b - a) * t;
@@ -443,7 +444,7 @@ const BattleView = (() => {
       this.outcome = null; this.resultShown = false; this.endCalled = false;
       // the look (BATTLES.md 16): defenders stand on red, the army on its own colour (on blue where that colour is itself red)
       { const h = hueOf(this.team), red = h < 28 || h > 332; this.mineInt = red ? 0x3DA5FF : this.teamInt; this.theirsInt = 0xFF3B30; this.mineCss = red ? '#3DA5FF' : this.team; }
-      this.chip = null; this.follow = false; this.nums = []; this.coachStep = 0;
+      this.chip = null; this.follow = false; this.nums = []; this.coachStep = 0; this.gradeInt = 0xFFFFFF; this.groundCss = null;
       this.place = this.word('place', 'town'); this.groundW = this.word('ground', 'ground');
       let cs = ((o.seed >>> 0) ^ 0x9E3779B9) >>> 0 || 5; this.crand = () => { cs ^= cs << 13; cs >>>= 0; cs ^= cs >>> 17; cs ^= cs << 5; cs >>>= 0; return cs / 4294967296; };   // decoration's own random numbers
       this.newBattle();
@@ -598,7 +599,7 @@ const BattleView = (() => {
       // until the painted ground is in (or if it never comes): the theme's own green, in one flat field
       // world.field (Port Solace): station deck plates under the map only, open space beyond (BATTLE.field in its battle-data.js)
       const F = this.world.field || null;
-      const flat = F ? new PIXI.Graphics().rect(0, 0, W * U, H * U).fill({ color: toInt(F.glass || '#0A1320'), alpha: 0.6 }) : new PIXI.Graphics().rect(-M * U, -M * U, (W + 2 * M) * U, (H + 2 * M) * U).fill({ color: toInt(lighten(th.fertile || '#7DAA46', 0.12)) });
+      const flat = F ? new PIXI.Graphics().rect(0, 0, W * U, H * U).fill({ color: toInt(F.glass || '#0A1320'), alpha: 0.42 }) : new PIXI.Graphics().rect(-M * U, -M * U, (W + 2 * M) * U, (H + 2 * M) * U).fill({ color: toInt(lighten(th.fertile || '#7DAA46', 0.12)) });
       iso.addChild(flat);
       if (F && F.plates && F.bright) {                     // (a bright plated deck, when a world asks for one) a station's deck: bright panels, one to a cell, with seams, bolts and guide lights
         const n = 256, tex = this.own(paintGround({ plates: true, base: F.deck, light: F.deckLight || lighten(F.deck, 0.12), dark: F.seam }, n)); tex.source.addressMode = 'repeat';
@@ -638,7 +639,7 @@ const BattleView = (() => {
         quad(band, x, y, x + 1, y + 1).fill({ color: 0xFFFFFF, alpha: near(x, y, 1) ? 1 : 0.5 });
         for (const [a, c, d, e, f] of [[no(x, y - 1), x, y, x + 1, y], [no(x, y + 1), x, y + 1, x + 1, y + 1], [no(x - 1, y), x, y, x, y + 1], [no(x + 1, y), x + 1, y, x + 1, y + 1]]) if (a) edge.moveTo(...P(c, d)).lineTo(...P(e, f));
       }
-      band.tint = this.mineInt; edge.stroke({ width: 3, color: 0xFFFFFF, alpha: 1, cap: 'round' }); edge.tint = toInt(lighten(this.mineCss, 0.45));
+      band.tint = toInt(lighten(this.mineCss, 0.62)); edge.stroke({ width: 3, color: 0xFFFFFF, alpha: 1, cap: 'round' }); edge.tint = toInt(lighten(this.mineCss, 0.45));
       band.alpha = 0; edge.alpha = 0;
       fill.alpha = 0; line.alpha = this.mode === 'fight' ? 0.85 : 0;
       L.zone.addChild(band, edge, fill, line); this.zone = { fill, line, band, edge };
@@ -670,11 +671,39 @@ const BattleView = (() => {
       // the painted ground, lifted: a fight is played in full daylight whatever the hour in the town
       const n = Math.min(1024, t.width), c = canvas(n, n), g = c.getContext('2d');
       let tex = t;
-      try { const h = canvas(n / 2, n / 2); h.getContext('2d').drawImage(t.source.resource, 0, 0, n / 2, n / 2); g.imageSmoothingQuality = 'high'; g.drawImage(t.source.resource, 0, 0, n, n); brighten(c, 1.1, 1.05, 1.03); tex = this.own(c); } catch (e) { tex = t; }
+      try { const h = canvas(n / 2, n / 2); h.getContext('2d').drawImage(t.source.resource, 0, 0, n / 2, n / 2); g.imageSmoothingQuality = 'high'; g.drawImage(t.source.resource, 0, 0, n, n); brighten(c, 1.1, 1.05, 1.03); tex = this.own(c); this.readGround(c); } catch (e) { tex = t; }
       tex.source.addressMode = 'repeat';
       const b = this.battle, U = this.U64, M = this.M, ts = new PIXI.TilingSprite({ texture: tex, width: (b.W + 2 * M) * U, height: (b.H + 2 * M) * U });
       ts.position.set(-M * U, -M * U); ts.tileScale.set(cells * U / tex.width);
       this.iso.addChild(ts);
+      await this.loadYard(WA, RA, reg);
+    }
+    // the ground's average colour: the tint for battle pictures (a quarter of the way to it) and the earth at a wall's foot
+    readGround(c) {
+      try {
+        const s = canvas(8, 8), g = s.getContext('2d', { willReadFrequently: true }); g.drawImage(c, 0, 0, 8, 8);
+        const d = g.getImageData(0, 0, 8, 8).data; let r = 0, gg = 0, b = 0; for (let i = 0; i < d.length; i += 4) { r += d[i]; gg += d[i + 1]; b += d[i + 2]; }
+        r /= 64; gg /= 64; b /= 64; const mx = Math.max(r, gg, b, 1);
+        this.groundCss = hex(r, gg, b); this.gradeInt = toInt(mix('#ffffff', hex(r / mx * 255, gg / mx * 255, b / mx * 255), 0.2));
+        for (const q of this.S) if (q.kind === 1 && q.sp && q.alive) { this.tex.piece.forEach((v, k) => { if (k[0] === 'w') this.tex.piece.delete(k); }); break; }
+        for (const q of this.S) if (q.kind === 1 && q.sp && q.alive) this.dress(q);
+      } catch (e) { /* the pictures stay as they were photographed */ }
+    }
+    // Trodden ground under the town: the world's own second ground tile (packed earth, sand, paving) laid where the
+    // town stands and a cell round it, fading out into the land, so buildings and walls stand on a prepared place.
+    async loadYard(WA, RA, reg) {
+      const G = (reg && reg.ground) || (WA && WA.ground) || {}, pick = G.sand || G.land2, base = reg && reg.ground && (reg.ground.sand || reg.ground.land2) ? RA.base : WA ? WA.base : '';
+      const t = pick ? await this.load(base + ((this.phone && pick.small) || pick.url)) : null;
+      if (this.dead || !this.iso) return;
+      try {
+        const b = this.battle, W = b.W, H = b.H, px = 20, c = canvas(W * px, H * px), g = c.getContext('2d'), m = canvas(W * px, H * px), mg = m.getContext('2d');
+        mg.filter = 'blur(' + Math.round(px * 0.55) + 'px)'; mg.fillStyle = '#fff';
+        for (const s of b.S) { if (s.kind === 4) continue; const x = Math.floor(s.x / FX), y = Math.floor(s.y / FX); mg.fillRect((x - 0.55) * px, (y - 0.55) * px, px * 2.1, px * 2.1); }
+        if (t) { const k = (pick.cells || 4) * px / t.width, p = g.createPattern(t.source.resource, 'repeat'); p.setTransform(new DOMMatrix([k, 0, 0, k, 0, 0])); g.fillStyle = p; g.fillRect(0, 0, c.width, c.height); brighten(c, 1.05, 1.03, 1.02); }
+        else { g.fillStyle = this.groundCss ? mix(this.groundCss, '#8A6B45', 0.45) : '#8A6B45'; g.fillRect(0, 0, c.width, c.height); }
+        g.globalCompositeOperation = 'destination-in'; g.drawImage(m, 0, 0); g.globalCompositeOperation = 'source-over';
+        const sp = new PIXI.Sprite(this.own(c)); sp.scale.set(this.U64 / px); sp.alpha = t ? 0.7 : 0.5; this.iso.addChild(sp);
+      } catch (e) { /* the town stands on the land as it is */ }
     }
     async loadDecor() {
       const P = glob.pack, ids = P && P.groups && P.groups.decor && P.groups.decor.ids;
@@ -712,14 +741,14 @@ const BattleView = (() => {
       for (const s of b.S) {
         const p = this.toWorld(s.x, s.y), v = { i: s.i, id: s.id, kind: s.kind, lvl: s.lvl, x: p.x, y: p.y, hp: s.hp, max: s.max, alive: s.alive, top: 40, k: 1, sx: 1, shake: 0, flash: 0, fire: 0, bar: null, barAt: -1e9, crack: null, smokeAt: 0, fall: -1, sp: null, shade: null, big: s.id === 'hub' };
         v.sp = new PIXI.Sprite(); v.sp.zIndex = Math.round(p.y * 10); v.sp.position.set(p.x, p.y);
-        if (s.kind !== 4) { v.shade = new PIXI.Sprite(fx.shade); v.shade.anchor.set(0.5); v.shade.position.set(p.x + 3, p.y + 2); v.shade.scale.set(s.kind === 1 ? 0.8 : 1.25, s.kind === 1 ? 0.8 : 1.3); v.shade.alpha = 0.5; L.shade.addChild(v.shade); }
+        if (s.kind !== 4) { v.shade = new PIXI.Sprite(fx.shade); v.shade.anchor.set(0.5); v.shade.position.set(p.x + 6, p.y + 4.5); v.shade.scale.set(1.3, 1.25); v.shade.alpha = SHADE_A; v.shade.visible = s.kind !== 1; L.shade.addChild(v.shade); }   // a wall's shadow is in its own picture
         L.sorted.addChild(v.sp);
         this.S.push(v);
         this.dress(v);
         const mk = s.id === 'hub' ? 'hub' : s.kind === 2 ? 'tower' : s.kind === 3 ? 'artillery' : s.kind === 5 ? 'guard' : s.id === 'security' ? 'security' : null;
         if (mk) {
           v.mk = mk;
-          v.mark = new PIXI.Sprite(fx.disc); v.mark.anchor.set(0.5); v.mark.position.set(p.x, p.y); v.mark.scale.set(mk === 'hub' ? 0.86 : 0.66); v.mark.tint = mk === 'hub' ? 0xFFC93D : this.theirsInt; v.mark.alpha = 0.6; L.marks.addChild(v.mark);
+          v.mark = new PIXI.Sprite(fx.disc); v.mark.anchor.set(0.5); v.mark.position.set(p.x, p.y); v.mark.scale.set(mk === 'hub' ? 0.8 : 0.6); v.mark.tint = mk === 'hub' ? 0xFFC93D : this.theirsInt; v.mark.alpha = 0.42; L.marks.addChild(v.mark);
           v.badge = new PIXI.Sprite(this.markTex(mk)); v.badge.anchor.set(0.5, 1); L.badges.addChild(v.badge);
           if (!s.alive) { v.mark.visible = false; v.badge.visible = false; }
         }
@@ -727,9 +756,22 @@ const BattleView = (() => {
         else if (s.kind === 4) v.sp.visible = false;         // a trap is not seen until it springs
       }
     }
-    dropStructure(v) { for (const k of ['sp', 'shade', 'crack', 'rub', 'mark', 'badge', 'aim']) if (v[k]) { v[k].destroy(); v[k] = null; } if (v.bar) this.freeBar(v); }
+    dropStructure(v) { for (const k of ['sp', 'shade', 'crack', 'rub', 'scorch', 'mark', 'badge', 'aim']) if (v[k]) { v[k].destroy(); v[k] = null; } if (v.bar) this.freeBar(v); }
     markTex(kind) { const m = this.tex.mark || (this.tex.mark = {}); if (!m[kind]) m[kind] = this.own(drawMark(kind, kind === 'hub' ? '#F2B01E' : '#E0322B', kind === 'hub' ? '#4A2C00' : '#FFFFFF')); return m[kind]; }
-    wallMask(v) { const s = this.battle.S[v.i], at = (r, c) => { const j = this.wallAt.get(r * 100 + c); return j != null && this.battle.S[j].alive; }; return (at(s.r - 1, s.c) ? 1 : 0) | (at(s.r, s.c + 1) ? 2 : 0) | (at(s.r + 1, s.c) ? 4 : 0) | (at(s.r, s.c - 1) ? 8 : 0); }
+    wallMask(v) { const s = this.battle.S[v.i], at = (r, c) => this.wallAt.get(r * 100 + c) != null; return (at(s.r - 1, s.c) ? 1 : 0) | (at(s.r, s.c + 1) ? 2 : 0) | (at(s.r + 1, s.c) ? 4 : 0) | (at(s.r, s.c - 1) ? 8 : 0); }
+    // a wall cell's picture: BattlePieces.wall, clothed in the world's own wall picture when that has loaded
+    wallPiece(v, state) {
+      const s = this.battle.S[v.i], img = this.wallImg && this.wallImg[s.lvl], mask = this.wallMask(v), key = 'w' + s.lvl + ':' + mask + ':' + state + ':' + (img ? 1 : 0);
+      let p = this.tex.piece.get(key);
+      const tile = this.wallTile && this.wallTile['x_wall' + s.lvl + '_m' + mask + (state === 'ruin' ? '_ruin' : '')];   // a photographed tile, when the pack has one for this level and these neighbours
+      if (tile && state !== 'hurt') return tile;
+      if (!p) {
+        let src = null, box = null; try { if (img) { src = img.source.resource; box = this.box(img); } } catch (e) { src = null; }
+        const d = BattlePieces.wall({ img: src, box, lvl: s.lvl, mask, colour: this.rival, scale: BAKE, state, base: this.world.field ? (this.world.field.pad || '#10151D') : this.groundCss ? darken(this.groundCss, 0.25) : null }), t = this.own(d.cv);
+        p = { tex: t, ax: d.ax, ay: d.ay, k: 1 / BAKE, top: d.h }; this.tex.piece.set(key, p);
+      }
+      return p;
+    }
     piece(id, lvl, mask) {
       const key = id + '@' + lvl + ':' + mask; let p = this.tex.piece.get(key);
       if (!p) { const d = drawPiece(id, lvl, this.rival, mask); const t = this.own(d.cv); p = { tex: t, ax: d.ax, ay: d.ay, k: 1 / BAKE, top: (d.ay * d.cv.height - this.box(t).y0) / BAKE }; this.tex.piece.set(key, p); }
@@ -738,7 +780,8 @@ const BattleView = (() => {
     // Gives a structure its picture: the real one when it is in, the stand-in until then (or for good).
     dress(v) {
       const s = this.battle.S[v.i]; let g = null;
-      if (v.art) g = v.art;
+      if (s.kind === 1) g = this.wallPiece(v, v.wst || 'ok');
+      else if (v.art) g = v.art;
       else if (s.kind === 0) { const d = this.houseTex || (this.houseTex = {}), key = this.B.BUILDINGS[s.id] + ':' + s.lvl; if (!d[key]) { const h = drawHouse(this.B.BUILDINGS[s.id], s.lvl); const t = this.own(h.cv); d[key] = { tex: t, ax: h.ax, ay: h.ay, k: 1 / BAKE, top: (h.ay * h.cv.height - this.box(t).y0) / BAKE }; } g = d[key]; }
       else g = this.piece(s.id, s.lvl, s.kind === 1 ? this.wallMask(v) : 0);
       v.sp.texture = g.tex; v.sp.anchor.set(g.ax, g.ay); v.k = g.k; v.top = g.top; v.sp.scale.set(g.k);
@@ -755,10 +798,15 @@ const BattleView = (() => {
           const k0 = s.id === 'hub' ? 0.95 : 0.86, t = s.lvl >= 3 ? 1 : s.lvl === 2 ? 0.5 : 0; width = k0 * 2 * HW * (1 + (1.04 / k0 - 1) * t);
         } else {
           for (let n = s.lvl; n >= 1 && !url; n--) if (this.hasBattleArt(s.id + '@' + n)) url = this.packUrl('battle', s.id + '@' + n, 256);
-          width = 2 * HW * ({ wall: 1.02, tower: 0.78, artillery: 0.9, trap: 0.72, guard: 0.9 }[s.id] || 0.86);
+          width = 2 * HW * ({ wall: 1.02, tower: 0.7, artillery: 0.84, trap: 0.72, guard: 0.88 }[s.id] || 0.86);   // beside the houses: a tower a storey or two taller, not a keep
         }
         if (!url) continue;
-        jobs.push(this.load(url).then(t => { if (!t || this.dead || !v.sp) return; v.art = this.stand(t, width); v.real = true; if (v.alive || v.fall >= 0) this.dress(v); }));
+        if (s.kind === 1) {
+          const m = this.wallMask(v), T = this.wallTile || (this.wallTile = {});
+          for (const id of ['x_wall' + s.lvl + '_m' + m, 'x_wall' + s.lvl + '_m' + m + '_ruin']) if (!(id in T) && this.hasBattleArt(id)) { T[id] = null; jobs.push(this.load(this.packUrl('battle', id, 256)).then(t => { if (!t || this.dead) return; const g = this.stand(this.soften(t, id), 2 * HW * 1.04); T[id] = { tex: g.tex, ax: g.ax, ay: g.ay, k: g.k, top: g.top }; for (const q of this.S) if (q.kind === 1 && q.sp && q.alive) this.dress(q); })); }
+        }
+        if (s.kind === 1) { const W = this.wallImg || (this.wallImg = {}), lv = s.lvl; if (!(lv in W)) { W[lv] = null; jobs.push(this.load(url).then(t => { if (!t || this.dead) return; W[lv] = t; for (const q of this.S) if (q.kind === 1 && q.lvl === lv && q.sp && q.alive) this.dress(q); else if (q.kind === 1 && q.lvl === lv && q.rub) { q.rub.destroy(); q.rub = null; this.rubble(q, true); } })); } v.real = true; continue; }
+        jobs.push(this.load(url).then(t => { if (!t || this.dead || !v.sp) return; v.art = this.stand(s.kind ? this.soften(t, url) : t, width); v.real = true; if (v.alive || v.fall >= 0) this.dress(v); }));
       }
       // optional pictures of what is left when something falls (ART-REQUESTS.md): x_ruin_<piece>, x_rubble_small, x_rubble_large
       this.extra = this.extra || {};
@@ -769,6 +817,19 @@ const BattleView = (() => {
       await Promise.all(jobs);
     }
 
+    // A cut-out's edge, taken in by a pixel and feathered: no bright rim against the ground (once a picture).
+    soften(t, key) {
+      const C = this.softTex || (this.softTex = new Map()); if (C.has(key)) return C.get(key);
+      let out = t;
+      try {
+        const w = t.width, h = t.height, c = canvas(w, h), g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(t.source.resource, 0, 0, w, h);
+        const im = g.getImageData(0, 0, w, h), d = im.data, a = new Uint8ClampedArray(w * h);
+        for (let i = 0; i < w * h; i++) a[i] = d[i * 4 + 3];
+        for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) { const i = y * w + x, m = Math.min(a[i], a[i - 1], a[i + 1], a[i - w], a[i + w]); d[i * 4 + 3] = (m * 3 + a[i]) >> 2; }
+        g.putImageData(im, 0, 0); out = this.own(c);
+      } catch (e) { out = t; }
+      C.set(key, out); return out;
+    }
     // The units' pictures: the world's battle sheets (art pack sheets battle_<role>, with their attack rows) when it
     // has them, else a stand-in made from a townsfolk sheet. Either way: tex.unit[role] = { frames, px per world px, ... }.
     async loadUnits() {
@@ -838,7 +899,7 @@ const BattleView = (() => {
         const mx = wx - v.lastX, my = wy - v.lastY, step = Math.hypot(mx, my), moving = step > 0.02 && v.dying < 0;
         v.lastX = wx; v.lastY = wy; v.wx = wx; v.wy = wy;
         if (moving) { v.dist += step; v.still = 0; v.row = Math.abs(mx) >= Math.abs(my) ? (mx >= 0 ? 'right' : 'left') : (my >= 0 ? 'front' : 'back'); v.dir = mx >= 0 ? 1 : -1; } else v.still += dt;
-        let tex, rot = 0, ox = 0, oy = 0, sc = A.scale, flip = false, alpha = 1;
+        let tex, rot = 0, ox = 0, oy = 0, sc = A.d3 ? A.scale : A.scale * UNIT_K, flip = false, alpha = 1;
         const at = vt - v.atk, stride = h * 0.95;
         if (A.d3) {                                           // a modelled unit: its heading from where it goes or strikes
           const m = A.d3;
@@ -863,13 +924,13 @@ const BattleView = (() => {
         else if (!A.attack && at >= 0 && at < 260) { const p = at / 260, s = Math.sin(p * Math.PI); if (u && u.rng >= 1500) rot = -v.dir * 0.2 * (p < 0.5 ? s : -s * 0.5); else { ox += v.lx * s * h * 0.26; oy += v.ly * s * h * 0.26; rot = v.dir * 0.16 * s; } }
         else if (A.attack && at >= 110 && at < 330 && u && u.rng < 1500) { const s = Math.sin((at - 110) / 220 * Math.PI); ox += v.lx * s * h * 0.16; oy += v.ly * s * h * 0.16; }
         const born = vt - v.born; if (born < 200) { const p = born / 200; oy -= (1 - p) * (1 - p) * 22; sc *= 0.6 + 0.4 * ease(p) + Math.sin(p * Math.PI) * 0.12; }
-        const hurt = vt - v.hurt, healed = vt - (v.healed == null ? -1e9 : v.healed); v.sp.tint = hurt >= 0 && hurt < 110 ? 0xFF8A80 : healed >= 0 && healed < 180 ? 0xB4FFBC : (A.tint || 0xFFFFFF);
+        const hurt = vt - v.hurt, healed = vt - (v.healed == null ? -1e9 : v.healed); v.sp.tint = hurt >= 0 && hurt < 110 ? 0xFF8A80 : healed >= 0 && healed < 180 ? 0xB4FFBC : (A.tint && A.tint !== 0xFFFFFF ? A.tint : this.gradeInt);
         if (v.dying >= 0 && !A.d3) {                          // no blood: the figure tips over and is gone in a puff
           const p = (vt - v.dying) / 420; if (p >= 1) { this.freeUnit(v); continue; }
           rot = v.dir * 1.45 * ease(p); alpha = 1 - p * p; oy += p * 3;
         }
         const sp = v.sp; sp.visible = true; sp.texture = tex; sp.anchor.set(0.5, A.ay); sp.scale.set(flip ? -sc : sc, sc); sp.rotation = rot; sp.alpha = alpha; sp.position.set(wx + ox, wy + oy); sp.zIndex = Math.round(wy * 10) + 2;
-        const k = h / 38; v.shade.position.set(wx, wy); v.shade.scale.set(0.5 * k, 0.5 * k); v.shade.alpha = 0.5 * alpha;
+        const k = h / 38; v.shade.position.set(wx + 2.5 * k, wy + 1.9 * k); v.shade.scale.set(0.55 * k, 0.5 * k); v.shade.alpha = SHADE_A * alpha;
         const boosted = u && (u.rally > b.t || u.ward > b.t || u.charge > b.t), pulse = boosted ? 1 + 0.12 * Math.sin(vt / 90) : 1;
         v.ring.position.set(wx, wy); v.ring.scale.set(0.42 * k * pulse * (boosted ? 1.35 : 1)); v.ring.alpha = (boosted ? 1 : 0.85) * alpha;
         if (v.team === 0) v.ring.tint = u && u.ward > b.t ? 0x5CC8FF : u && (u.rally > b.t || u.charge > b.t) ? 0xFFC83D : this.mineInt;
@@ -884,7 +945,7 @@ const BattleView = (() => {
     showBar(v) { if (v.bar) return; const b = this.barPool.pop() || { bg: new PIXI.Sprite(this.tex.fx.pillbg), fg: new PIXI.Sprite(this.tex.fx.pill) }; b.bg.tint = 0xFFFFFF; b.bg.anchor.set(0, 0.5); b.fg.anchor.set(0, 0.5); this.L.bars.addChild(b.bg, b.fg); v.bar = b; }
     freeBar(v) { const b = v.bar; if (!b) return; v.bar = null; b.bg.removeFromParent(); b.fg.removeFromParent(); if (this.barPool.length < 80) this.barPool.push(b); else { b.bg.destroy(); b.fg.destroy(); } }
     placeBar(v, x, y, w, f, colour, alpha) {
-      const b = v.bar, z = clamp(1 / this.cam.z, 0.6, 1.3), W = w * 1.25 * z, H = 6 * z; f = clamp(f, 0, 1);
+      const b = v.bar, z = clamp(1 / this.cam.z, 0.6, 1.3), W = w * 1.25 * z, H = 4.2 * z; f = clamp(f, 0, 1);
       b.bg.position.set(x - W / 2 - 1.6 * z, y); b.bg.scale.set((W + 3.2 * z) / 32, (H + 3.2 * z) / 16); b.bg.alpha = 0.95 * alpha;
       b.fg.position.set(x - W / 2, y); b.fg.scale.set(Math.max(0.01, W * f) / 32 * 1.0667, H / 12 * 1.2); b.fg.tint = colour; b.fg.alpha = alpha;
     }
@@ -1066,11 +1127,13 @@ const BattleView = (() => {
     }
     rubble(v, now) {
       if (v.rub) return;
+      if (v.kind === 1) { const g = this.wallPiece(v, 'ruin'), sp = new PIXI.Sprite(g.tex); sp.anchor.set(g.ax, g.ay); sp.position.set(v.x, v.y); sp.scale.set(g.k); sp.zIndex = Math.round(v.y * 10) - 1; sp.alpha = now ? 1 : 0; this.L.sorted.addChild(sp); v.rub = sp; v.rubAt = now ? -1e9 : this.vt; return; }
       const ex = this.extra && (v.kind === 0 ? this.extra[v.big ? 'rubble_large' : 'rubble_small'] : this.extra['ruin_' + v.id]);
       if (ex) { const sp = new PIXI.Sprite(ex.tex); sp.anchor.set(ex.ax, ex.ay); sp.position.set(v.x, v.y); sp.scale.set(ex.k); sp.alpha = now ? 1 : 0; this.L.decal.addChild(sp); v.rub = sp; v.rubAt = now ? -1e9 : this.vt; return; }
+      if (!v.scorch && this.tex.fx.shade) { const sc = new PIXI.Sprite(this.tex.fx.shade); sc.anchor.set(0.5); sc.position.set(v.x, v.y); sc.scale.set(v.big ? 2.3 : 1.7, v.big ? 2.2 : 1.6); sc.tint = 0x140C04; sc.alpha = 0.62; this.L.decal.addChild(sc); v.scorch = sc; }
       const big = v.big || v.kind === 0, key = (v.i % 3) + (big ? 3 : 0), R = this.rubTex || (this.rubTex = {});
       if (!R[key]) { const d = drawRubble(key + 1, big, this.world.style === 'space'); R[key] = { tex: this.own(d.cv), ax: d.ax, ay: d.ay }; }
-      const sp = new PIXI.Sprite(R[key].tex); sp.anchor.set(R[key].ax, R[key].ay); sp.position.set(v.x, v.y); sp.scale.set((v.big ? 0.62 : v.kind === 1 ? 0.36 : 0.5)); sp.alpha = now ? 1 : 0;
+      const sp = new PIXI.Sprite(R[key].tex); sp.anchor.set(R[key].ax, R[key].ay); sp.position.set(v.x, v.y); sp.scale.set((v.big ? 0.9 : v.kind === 1 ? 0.36 : 0.7)); sp.alpha = now ? 1 : 0;
       this.L.decal.addChild(sp); v.rub = sp; v.rubAt = now ? -1e9 : this.vt;
     }
     trapDecal(v) { const g = this.piece('trap', v.lvl, 0), sp = v.sp; sp.texture = v.art ? v.art.tex : g.tex; const a = v.art || g; sp.anchor.set(a.ax, a.ay); sp.scale.set(a.k); sp.visible = true; sp.alpha = 1; sp.zIndex = Math.round(v.y * 10) - 300; }
@@ -1124,7 +1187,7 @@ const BattleView = (() => {
         if (v.rub && v.rubAt > -1e8) { const p = clamp((vt - v.rubAt - 120) / 320, 0, 1); v.rub.alpha = p; if (p >= 1) v.rubAt = -1e9; }
         if (v.badge) {
           const up = v.alive && v.fall < 0; v.badge.visible = v.mark.visible = up;
-          if (up) { const z = this.cam.z, k = clamp(0.25 / z, 0.17, 0.5) * (v.mk === 'hub' ? 1.25 : 1); v.badge.scale.set(k); v.badge.position.set(v.x, v.y - v.top - (v.bar ? 9 : 2) - (v.mk === 'hub' && !this.reduced ? 2 + 2 * Math.sin(vt / 420) : 0)); }
+          if (up) { const z = this.cam.z, k = clamp(0.17 / z, 0.12, 0.34) * (v.mk === 'hub' ? 1.3 : 1); v.badge.scale.set(k); v.badge.position.set(v.x, v.y - v.top - (v.bar ? 12 : 5) - (v.mk === 'hub' && !this.reduced ? 2 + 2 * Math.sin(vt / 420) : 0)); }
         }
         { const on = v.alive && v.fall < 0 && vt - (v.aimed == null ? -1e9 : v.aimed) < 260;
           if (on && !v.aim) { v.aim = new PIXI.Graphics().ellipse(0, 0, HW * 0.8, HH * 0.8).stroke({ width: 3, color: 0xFFFFFF, alpha: 1 }); v.aim.tint = 0xFFE14A; v.aim.position.set(v.x, v.y); this.L.marks.addChild(v.aim); }
@@ -1133,20 +1196,21 @@ const BattleView = (() => {
           const p = (vt - v.fall) / 520;
           if (p >= 1) { v.fall = -1; sp.visible = false; if (v.shade) v.shade.visible = false; continue; }
           const e = p * p; sp.visible = true; sp.scale.set(v.k * (1 + 0.06 * Math.sin(p * 20) * (1 - p)), v.k * (1 - 0.72 * e)); sp.position.set(v.x + Math.sin(p * 46) * 2.2 * (1 - p), v.y + e * 4); sp.alpha = p < 0.55 ? 1 : 1 - (p - 0.55) / 0.45; sp.tint = 0xD8C8B0;
-          if (v.shade) v.shade.alpha = 0.5 * (1 - p);
+          if (v.shade) v.shade.alpha = SHADE_A * (1 - p);
           continue;
         }
         if (!v.alive) {                                       // what is left smoulders a while
           if (v.downAt && v.kind !== 1 && vt - v.downAt < 7000 && vt - (v.smokeAt || 0) > 340 && this.budget()) { v.smokeAt = vt; const k = 1 - (vt - v.downAt) / 7000; this.part('puff', v.x + rand(-10, 10), v.y, 4, rand(-4, 4), 0, rand(16, 30), 1600, { tint: 0x5A544C, s0: 0.2, s1: 0.7 * (0.5 + k), a0: 0.45 * k + 0.1, drag: 0.4 }); if (Math.random() < 0.4 * k) this.part('ember', v.x + rand(-10, 10), v.y, 6, rand(-10, 10), rand(-4, 4), rand(30, 60), 800, { tint: 0xFFA040, add: true, s0: 0.8, s1: 0.2 }); }
           continue;
         }
+        if (v.kind === 1) { const st = v.hp < v.max * 0.5 ? 'hurt' : 'ok'; if (st !== (v.wst || 'ok')) { v.wst = st; this.dress(v); } }
         const sh = vt - v.shake, fi = vt - v.fire;
         let x = v.x, sx = 1, sy = 1;
         if (sh >= 0 && sh < 240) { const k = 1 - sh / 240; x += Math.sin(sh / 14) * (v.heavy ? 2.4 : 1.3) * k; sy -= 0.035 * k * (v.heavy ? 1.6 : 1); sx += 0.02 * k; }
         if (fi >= 0 && fi < 200) { const k = Math.sin(fi / 200 * Math.PI); sy += 0.07 * k; sx -= 0.03 * k; }
         sp.position.set(x, v.y); sp.scale.set(v.k * sx, v.k * sy);
         const f = v.hp / v.max, fl = vt - v.flash;
-        sp.tint = fl >= 0 && fl < 90 ? 0xFFD9C8 : f < 0.3 ? 0xC9B6A6 : f < 0.6 ? 0xE6DACE : 0xFFFFFF;
+        sp.tint = fl >= 0 && fl < 90 ? 0xFFD9C8 : f < 0.3 ? 0xC9B6A6 : f < 0.6 ? 0xE6DACE : (v.kind ? this.gradeInt : 0xFFFFFF);
         if (f < 0.6 && v.kind !== 1 && v.kind !== 4) {
           if (!v.crack) { v.crack = new PIXI.Sprite(this.tex.fx.crack); v.crack.anchor.set(0.5); this.L.sorted.addChild(v.crack); }
           v.crack.position.set(x, v.y - v.top * 0.42); v.crack.zIndex = sp.zIndex + 1; v.crack.scale.set(Math.min(0.62, v.top / 96) * (v.big ? 1.3 : 1)); v.crack.alpha = f < 0.3 ? 0.95 : 0.55;
@@ -1280,7 +1344,7 @@ const BattleView = (() => {
       try { if (this.app) this.app.destroy({ removeView: false }, { children: true, texture: false, textureSource: false, context: true }); } catch (e) { /* already gone */ }
       this.app = null;
       for (const t of this.tex.own.slice().reverse()) { try { t.destroy(t.source && t.frame && t.frame.width === t.source.width && t.frame.height === t.source.height); } catch (e) { /* shared source already freed */ } }
-      this.tex = { fx: {}, piece: new Map(), unit: {}, geom: new Map(), own: [] }; this.houseTex = null; this.rubTex = null;
+      this.tex = { fx: {}, piece: new Map(), unit: {}, geom: new Map(), own: [] }; this.houseTex = null; this.rubTex = null; this.wallImg = null; this.wallTile = null; this.softTex = null; this.extra = null;
     }
     async prepareScene() {
       await this.initPixi();
@@ -1319,8 +1383,10 @@ const BattleView = (() => {
       // A wide screen is held by its height instead, with room for that ground.
       const short = this.vh < 480, byW = aw * 0.9 / tw, byH = ah / (th + (short ? 0.6 : this.vh < 640 ? 0.9 : 2.4) * HH);   // a phone on its side has little height: the town takes nearly all of it
       c.min = Math.min(aw / mw, ah / mh, Math.min(byW, byH) * 0.6) * 0.97;
+      const keep = this.vh > this.vw ? aw * 0.7 / tw : 0;      // upright: the town never under seven tenths of the width
       // upright, the town never starts under about seven tenths of the width, even where a short screen's bars leave little height (it then runs a little under the see-through bars)
       c.start = clamp(Math.max(Math.min(byW, byH), this.vh > this.vw ? aw * 0.72 / tw : 0), Math.max(c.min, 0.34), 2.2);
+      if (keep) c.min = Math.max(c.min, Math.min(keep, c.start));
       c.max = clamp(Math.max(3.2, c.start * 3), 3.2, 5);
       if (first) { c.z = c.start; c.x = (x0 + x1) / 2; c.y = (y0 + y1) / 2 - TALL / 2; }
       c.z = clamp(c.z, c.min, c.max);
@@ -1330,7 +1396,7 @@ const BattleView = (() => {
     townShare() { const t = this.townBox, c = this.cam; return t ? { share: +((t.x1 - t.x0) * c.z / this.vw).toFixed(3), cell: +(2 * HW * c.z).toFixed(1), zoom: +c.z.toFixed(3), max: +c.max.toFixed(2) } : null; }
     recentre() { this.fit(true); this.setFollow(false); }
     setFollow(on) { this.follow = !!on; const b = this.root && this.root.querySelector('[data-bv="follow"]'); if (b) b.setAttribute('aria-pressed', String(this.follow)); }
-    clampCam() { const b = this.battle, c = this.cam; c.x = clamp(c.x, -b.H * HW, b.W * HW); c.y = clamp(c.y, 0, (b.W + b.H) * HH); }
+    clampCam() { const b = this.battle, c = this.cam, t = this.townBox, r = 3.2 * HW; if (t) { c.x = clamp(c.x, t.x0 - r, t.x1 + r); c.y = clamp(c.y, t.y0 - r * RATIO, t.y1 + r * RATIO); } c.x = clamp(c.x, -b.H * HW, b.W * HW); c.y = clamp(c.y, 0, (b.W + b.H) * HH); }
     zoomAt(sx, sy, z) { const c = this.cam, w = this.screenToWorld(sx, sy); c.z = clamp(z, c.min, c.max); c.x = w.x - (sx - this.cx) / c.z; c.y = w.y - (sy - this.cy) / c.z; this.clampCam(); }
     resize() {
       if (this.dead || !this.app || !this.el) return;

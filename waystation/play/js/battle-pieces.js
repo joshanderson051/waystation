@@ -301,6 +301,104 @@ const BattlePieces = (() => {
     return out;
   }
 
-  return { draw, card, HW, RATIO };
+  // ---------------------------------------------------------------- walls that join (BATTLES.md 18)
+  // BattlePieces.wall({ img, box, lvl, mask, colour, scale, state, base }) -> { cv, ax, ay, h }
+  // One cell of a wall as lit boxes: a core, an arm to each neighbouring wall cell (mask bits 1 north, 2 east, 4 south,
+  // 8 west: the cell above, to the right, below, to the left on the grid) reaching the cell's edge so two cells meet
+  // with no seam, a taller post where a line ends or turns, battlements from level 2, a band in the owner's colour at
+  // level 3. Its faces carry the material of `img` (the world's own wall picture; `box` is its opaque part, in px),
+  // lit from the upper left like every picture of the town; without a picture, the level's stone or timber colours.
+  // state: 'ok' | 'hurt' (lower, battlements gone) | 'ruin' (a low line of rubble, so the line still reads).
+  // The shadow on the ground (to the lower right) and a skirt of trodden earth are in the same picture.
+  const wallMat = new Map();
+  function material(img, box, lvl) {
+    if (!img) return null;
+    let m = wallMat.get(img); if (m) return m;
+    try {
+      const W = img.naturalWidth || img.width, H = img.naturalHeight || img.height, b = box || { x0: 0, y0: 0, x1: W, y1: H };
+      const bw = b.x1 - b.x0, bh = b.y1 - b.y0, n = 64, c = document.createElement('canvas'); c.width = c.height = n;
+      const g = c.getContext('2d', { willReadFrequently: true });
+      // the heart of the picture, where it is all wall: taken four times mirrored so the tile repeats without an edge
+      const sx = b.x0 + bw * 0.34, sy = b.y0 + bh * 0.42, sw = bw * 0.3, sh = bh * 0.3;
+      for (const [fx, fy] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) { g.save(); g.translate(fx < 0 ? n : 0, fy < 0 ? n : 0); g.scale(fx, fy); g.drawImage(img, sx, sy, sw, sh, 0, 0, n / 2, n / 2); g.restore(); }
+      const d = g.getImageData(0, 0, n, n).data; let r = 0, gg = 0, bl = 0, k = 0;
+      for (let i = 0; i < d.length; i += 4) { if (d[i + 3] < 200) continue; r += d[i]; gg += d[i + 1]; bl += d[i + 2]; k++; }
+      if (k < n * n * 0.5) { m = null; } else m = { tile: c, avg: hex(r / k, gg / k, bl / k) };
+    } catch (e) { m = null; }
+    wallMat.set(img, m);
+    return m;
+  }
+  function wall(o) {
+    const lvl = clamp(o.lvl | 0 || 1, 1, 3), mask = o.mask | 0, s = o.scale || 3, state = o.state || 'ok', colour = /^#[0-9a-f]{6}$/i.test(o.colour || '') ? o.colour : '#C8102E';
+    const w = Math.ceil(2 * HW * s + 30 * s), h = Math.ceil(96 * s), cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+    const g = cv.getContext('2d'), ox = w / 2 - 4 * s, oy = h - HH * s - 12 * s;
+    const mat = material(o.img, o.box, lvl), plain = MAT[lvl - 1], body = mat ? mat.avg : plain.left, pat = mat ? g.createPattern(mat.tile, 'repeat') : null;
+    const P = (x, y, z) => [ox + (x - y) * HW * s, oy + (x + y) * HH * s - z * s];
+    const T = lvl === 1 ? 0.13 : lvl === 2 ? 0.16 : 0.19, bits = (mask & 1) + (mask >> 1 & 1) + (mask >> 2 & 1) + (mask >> 3 & 1);
+    const straight = mask === 5 || mask === 10, H0 = [19, 25, 31][lvl - 1], Hw = state === 'ruin' ? 4.5 : state === 'hurt' ? H0 * 0.72 : H0;
+    const boxes = [], add = (x0, y0, x1, y1, z1, kind) => boxes.push({ x0, y0, x1, y1, z0: kind === 'm' ? Hw : 0, z1, kind: kind || 'w' });
+    if (mask & 1) add(-T, -0.5, T, -T, Hw); if (mask & 8) add(-0.5, -T, -T, T, Hw); if (mask & 2) add(T, -T, 0.5, T, Hw); if (mask & 4) add(-T, T, T, 0.5, Hw);
+    if (!mask) { add(-0.34, -T, -T, T, Hw); add(T, -T, 0.34, T, Hw); }
+    // the core: a post where the line ends or turns (taller, a little wider), plain wall where it runs straight through
+    const post = !straight && state !== 'ruin', pt = post ? T * 1.28 : T, ph = post ? Hw + (state === 'hurt' ? 2 : bits <= 1 ? 7 : 5) : Hw;
+    add(-pt, -pt, pt, pt, ph, post ? 'p' : 'w');
+    if (state === 'ok') {                                   // battlements along the arms from level 2; at level 1 a row of stakes
+      const hw = lvl === 1 ? 0.026 : 0.05, th = lvl === 1 ? T * 0.55 : T, up = lvl === 1 ? 5.5 : 4.2;
+      const mer = (x, y, along) => boxes.push({ x0: x - (along ? hw : th), x1: x + (along ? hw : th), y0: y - (along ? th : hw), y1: y + (along ? th : hw), z0: Hw, z1: Hw + up, kind: 'm' });
+      if (lvl === 1 && !mask) for (const k of [0.1, 0.2, 0.3]) { mer(-k, 0, true); mer(k, 0, true); }
+      if (lvl === 1) mer(0, 0, true);
+      for (const k of lvl === 1 ? [0.1, 0.2, 0.3, 0.4, 0.5] : [0.27, 0.43]) { if (mask & 1) mer(0, -k, false); if (mask & 4) mer(0, k, false); if (mask & 8) mer(-k, 0, true); if (mask & 2) mer(k, 0, true); }
+    }
+    boxes.sort((a, b) => ((a.x0 + a.x1 + a.y0 + a.y1) - (b.x0 + b.x1 + b.y0 + b.y1)) || (a.z0 - b.z0));
+    const poly = pts => { g.beginPath(); pts.forEach((p, i) => (i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]))); g.closePath(); };
+    // the ground it stands in: the shadow it throws to the lower right, then a skirt of trodden earth round its foot
+    g.save(); g.filter = `blur(${1.6 * s}px)`; g.fillStyle = 'rgba(12,8,2,.34)';
+    for (const b of boxes) { if (b.kind === 'm') continue; const d = 0.012 * b.z1 + 0.05; poly([P(b.x0, b.y0, 0), P(b.x1 + d, b.y0, 0), P(b.x1 + d, b.y1 + d * 0.35, 0), P(b.x0, b.y1 + d * 0.35, 0)]); g.fill(); }
+    g.restore();
+    g.save(); g.filter = `blur(${0.9 * s}px)`; g.globalAlpha = 0.6; g.fillStyle = o.base || mix(body, '#5A4630', 0.6);
+    for (const b of boxes) { if (b.kind === 'm') continue; const e = 0.055; poly([P(b.x0 - e, b.y0 - e, 0), P(b.x1 + e, b.y0 - e, 0), P(b.x1 + e, b.y1 + e, 0), P(b.x0 - e, b.y1 + e, 0)]); g.fill(); }
+    g.restore();
+    const face = (pts, skew, shade, lit, foot) => {
+      g.save(); poly(pts); g.clip();
+      if (pat) { g.save(); g.transform(1, skew * RATIO, 0, 1, 0, 0); g.scale(s * 0.42, s * 0.42); g.fillStyle = pat; g.fillRect(-w * 3, -h * 3, w * 9, h * 9); g.restore(); } else { g.fillStyle = body; g.fillRect(0, 0, w, h); }
+      if (state === 'ruin') { g.fillStyle = 'rgba(40,30,20,.3)'; g.fillRect(0, 0, w, h); }
+      else {                                                 // courses of stone, or the gaps between upright timbers
+        g.save(); g.transform(1, skew * RATIO, 0, 1, 0, 0); g.lineWidth = Math.max(1, 0.4 * s);
+        const step = (lvl === 1 ? 3.4 : 5.2) * s; g.beginPath();
+        if (lvl === 1) for (let x = -w; x < w * 2; x += step) { g.moveTo(x, -h); g.lineTo(x, h * 2); }
+        else { for (let y = -h; y < h * 2; y += step) { g.moveTo(-w, y); g.lineTo(w * 2, y); } }
+        g.strokeStyle = 'rgba(24,14,4,.2)'; g.stroke();
+        if (lvl > 1) { g.beginPath(); let row = 0; for (let y = -h; y < h * 2; y += step, row++) for (let x = -w + (row % 2) * step; x < w * 2; x += step * 2) { g.moveTo(x, y); g.lineTo(x, y + step); } g.strokeStyle = 'rgba(24,14,4,.13)'; g.stroke(); }
+        g.restore();
+      }
+      if (shade) { g.fillStyle = `rgba(18,10,2,${shade})`; g.fillRect(0, 0, w, h); }
+      if (lit) { g.fillStyle = `rgba(255,240,205,${lit})`; g.fillRect(0, 0, w, h); }
+      if (foot) { const y1 = Math.max(pts[2][1], pts[3][1]), gr = g.createLinearGradient(0, y1 - 7 * s, 0, y1); gr.addColorStop(0, 'rgba(10,6,0,0)'); gr.addColorStop(1, 'rgba(10,6,0,.38)'); g.fillStyle = gr; g.fillRect(0, 0, w, h); }
+      g.restore();
+    };
+    for (const b of boxes) {
+      const m = b.kind === 'm', top = lighten(body, state === 'ruin' ? 0.02 : 0.2);
+      face([P(b.x0, b.y1, b.z1), P(b.x1, b.y1, b.z1), P(b.x1, b.y1, b.z0), P(b.x0, b.y1, b.z0)], 1, 0.06, 0.1, !m);        // the face to the lower left, in the light
+      face([P(b.x1, b.y1, b.z1), P(b.x1, b.y0, b.z1), P(b.x1, b.y0, b.z0), P(b.x1, b.y1, b.z0)], -1, 0.36, 0, !m);         // the face to the lower right, in shade
+      if (lvl === 3 && !m && state === 'ok' && b.z1 > 20) {                                                                   // the owner's colour, a band under the battlements
+        const za = b.z1 - 8, zb = b.z1 - 5;
+        g.fillStyle = colour; poly([P(b.x0, b.y1, zb), P(b.x1, b.y1, zb), P(b.x1, b.y1, za), P(b.x0, b.y1, za)]); g.fill();
+        g.fillStyle = darken(colour, 0.3); poly([P(b.x1, b.y1, zb), P(b.x1, b.y0, zb), P(b.x1, b.y0, za), P(b.x1, b.y1, za)]); g.fill();
+      }
+      const tp = [P(b.x0, b.y0, b.z1), P(b.x1, b.y0, b.z1), P(b.x1, b.y1, b.z1), P(b.x0, b.y1, b.z1)];
+      g.save(); poly(tp); g.clip(); g.fillStyle = top; g.fillRect(0, 0, w, h);
+      if (pat) { g.globalAlpha = 0.3; g.save(); g.scale(s * 0.42, s * 0.42); g.fillStyle = pat; g.fillRect(0, 0, w * 3, h * 3); g.restore(); g.globalAlpha = 1; }
+      g.restore();
+      poly(tp); g.lineWidth = Math.max(1, 0.45 * s); g.strokeStyle = 'rgba(20,12,4,.32)'; g.stroke();
+      g.beginPath(); g.moveTo(...tp[0]); g.lineTo(...tp[3]); g.strokeStyle = 'rgba(255,246,220,.4)'; g.stroke();                   // the edge that catches the sun
+      if (state === 'ruin') {                                // broken stone on the stump
+        let st = (mask * 2654435761 + lvl * 97 + Math.round((b.x0 + b.y0) * 100)) >>> 0 || 3; const rnd = () => { st ^= st << 13; st >>>= 0; st ^= st >>> 17; st ^= st << 5; st >>>= 0; return st / 4294967296; };
+        for (let i = 0; i < 5; i++) { const x = b.x0 + (b.x1 - b.x0) * rnd(), y = b.y0 + (b.y1 - b.y0) * rnd(), q = P(x, y, b.z1), rr = (1.6 + rnd() * 2.2) * s; g.fillStyle = 'rgba(14,8,2,.32)'; g.beginPath(); g.ellipse(q[0] + 0.6 * s, q[1] + 0.5 * s, rr, rr * 0.6, 0, 0, TAU); g.fill(); g.fillStyle = mix(body, rnd() < 0.5 ? '#ffffff' : '#000000', 0.12 + rnd() * 0.18); g.beginPath(); g.ellipse(q[0], q[1] - 0.8 * s, rr, rr * 0.62, rnd() * 3, 0, TAU); g.fill(); }
+      }
+    }
+    return { cv, ax: ox / w, ay: oy / h, h: ph };
+  }
+
+  return { draw, card, wall, HW, RATIO };
 })();
 if (typeof window !== 'undefined') window.BattlePieces = BattlePieces;
