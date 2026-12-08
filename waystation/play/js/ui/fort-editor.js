@@ -63,7 +63,7 @@ const FortEditor = (() => {
   // ---------------------------------------------------------------- the page: the strength and guide on top, the bar below
   function build() {
     const v = E.view; if (!v || !v.el) return;
-    v.el.edit.innerHTML = `<div class="fe-panel" aria-live="polite"></div><div class="fe-bar" role="list"></div>`;
+    v.el.edit.innerHTML = `<div class="fe-panel" aria-live="polite"></div><div class="fe-bar" role="list" data-scroll-x></div>`;
     v.el.editTop.innerHTML = `<div class="fe-top"></div>`;
     v.el.edit.addEventListener('click', onClick); v.el.editTop.addEventListener('click', onClick);
   }
