@@ -558,8 +558,10 @@ const BattlePieces = (() => {
       for (const [x, y] of spots) {
         const q = pt.P(x + (state === 'half' ? 0.1 : 0), y + (state === 'half' ? 0.1 : 0), 0);
         if (set.rubble) {
-          const m = set.rubble, dw = 2 * HW * s * 0.6 * k * (0.9 + R() * 0.25), dh = dw * m.h / m.w, flip = R() < 0.5;
-          g.save(); g.translate(q[0], q[1] + dh * 0.16); if (flip) g.scale(-1, 1); g.drawImage(m.c, -dw / 2, -dh * 0.62, dw, dh); g.restore();
+          const m = set.rubble, dw = 2 * HW * s * 0.44 * (state === 'ruin' ? 1 : 0.62) * (0.9 + R() * 0.25), dh = dw * m.h / m.w, flip = R() < 0.5;
+          if (!m.dim) { const dk = document.createElement('canvas'); dk.width = m.w; dk.height = m.h; const x = dk.getContext('2d'); x.drawImage(m.c, 0, 0); x.globalCompositeOperation = 'source-atop'; x.fillStyle = 'rgba(30,20,10,.22)'; x.fillRect(0, 0, m.w, m.h); m.dim = dk; }   // out of the studio's light, into the scene's
+          g.fillStyle = 'rgba(12,8,2,.3)'; g.beginPath(); g.ellipse(q[0] + dw * 0.06, q[1] + dh * 0.1, dw * 0.5, dw * 0.2, 0, 0, TAU); g.fill();
+          g.save(); g.translate(q[0], q[1] + dh * 0.16); if (flip) g.scale(-1, 1); g.drawImage(m.dim, -dw / 2, -dh * 0.62, dw, dh); g.restore();
         } else {
           for (let i = 0; i < (state === 'ruin' ? 6 : 3); i++) { const px = q[0] + (R() - 0.5) * 15 * s, py = q[1] + (R() - 0.5) * 8 * s - 2.2 * s * k, rr = (1.5 + R() * 2.3) * s; g.fillStyle = 'rgba(14,8,2,.32)'; g.beginPath(); g.ellipse(px + 0.6 * s, py + 0.6 * s, rr, rr * 0.6, 0, 0, TAU); g.fill(); g.fillStyle = mix(set.face.avg, R() < 0.5 ? '#ffffff' : '#000000', 0.1 + R() * 0.2); g.beginPath(); g.ellipse(px, py - 0.8 * s, rr, rr * 0.62, R() * 3, 0, TAU); g.fill(); }
         }
