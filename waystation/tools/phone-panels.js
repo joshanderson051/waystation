@@ -62,6 +62,7 @@ function auditScreen(minTap, scope) {
     const [W, H] = size.split('x').map(Number);
     const ctx = await browser.createBrowserContext(), page = await ctx.newPage();
     await page.setViewport({ width: W, height: H, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+    await page.evaluateOnNewDocument(() => { try { localStorage.setItem('bta.flags', JSON.stringify({ requireSignIn: { app: false, web: false }, push: false })); } catch (e) { /* blocked storage */ } });   /* the sign-in gate and the notification card (js/gate.js) are off for this walk: gate.js reads this override on localhost only; the gate itself is walked by tools/signin-push-check.mjs in the buildtheages repository */
     const errs = [], problems = []; let audits = 0;
     page.on('pageerror', e => errs.push('page error: ' + e.message.slice(0, 160)));
     page.on('console', m => { if (m.type() === 'error' && !/presence|CORS|ERR_FAILED/.test(m.text())) errs.push('console: ' + m.text().slice(0, 160)); });

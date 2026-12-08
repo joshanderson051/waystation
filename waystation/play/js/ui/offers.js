@@ -45,7 +45,9 @@ const OfferValue = (() => {
   // the sentence a screen reader hears and the card's small print says
   function sentence(r) {
     const l = label(r); if (!l) return '';
-    return r < 1.995 ? `${l.slice(1)} more for each dollar than the smallest bundle` : `${l.slice(0, -1)} times as much for each dollar as the smallest bundle`;
+    // a store app sells in the buyer's own currency (store.js mode 'native'): "for your money", not "for each dollar"
+    const per = typeof Store !== 'undefined' && Store && Store.mode === 'native' ? 'for your money' : 'for each dollar';
+    return r < 1.995 ? `${l.slice(1)} more ${per} than the smallest bundle` : `${l.slice(0, -1)} times as much ${per} as the smallest bundle`;
   }
   const perDollar = (amount, priceCents) => (priceCents > 0 ? amount / (priceCents / 100) : 0);
   // of a list of {content, priceCents}, the index that gives the most for a dollar (-1: nothing comparable, or a tie of one)

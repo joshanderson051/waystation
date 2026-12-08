@@ -58,7 +58,7 @@ async function openPage(browser, seed) {
   const cdp = await page.createCDPSession();
   await cdp.send('Storage.clearDataForOrigin', { origin: game.base, storageTypes: 'local_storage,session_storage,indexeddb,service_workers,cache_storage' }).catch(() => {});
   // the store in sandbox mode, the account at the local Worker (no hub hand-off), and the attacker's session, once
-  await page.evaluateOnNewDocument(seed => { try { localStorage.setItem('portsolace.store', JSON.stringify({ mode: 'sandbox' })); for (const k in seed) if (k === 'portsolace.account.config' || localStorage.getItem(k) === null) localStorage.setItem(k, seed[k]); } catch (e) { /* blocked storage */ } }, seed);
+  await page.evaluateOnNewDocument(seed => { try { localStorage.setItem('portsolace.store', JSON.stringify({ mode: 'sandbox' })); localStorage.setItem('bta.flags', JSON.stringify({ requireSignIn: { app: false, web: false }, push: false })); /* the sign-in gate and the notification card (js/gate.js) are off for this walk: gate.js reads this override on localhost only; the gate itself is walked by tools/signin-push-check.mjs in the buildtheages repository */ for (const k in seed) if (k === 'portsolace.account.config' || localStorage.getItem(k) === null) localStorage.setItem(k, seed[k]); } catch (e) { /* blocked storage */ } }, seed);
   return { page, errs };
 }
 const waitFor = (page, fn, opts = {}, ...a) => page.waitForFunction(fn, { polling: 100, timeout: 45000, ...opts }, ...a);

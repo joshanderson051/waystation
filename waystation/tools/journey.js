@@ -38,7 +38,7 @@ function step(name, ok, detail) { steps.push({ name, ok: !!ok, detail }); consol
 
   // 1. a fresh profile, sandbox store
   // the first load of this tab wipes the profile before any script runs (boot would save a fresh one otherwise); the reload in step 8 keeps it
-  await page.evaluateOnNewDocument(() => { if (!sessionStorage.getItem('journey')) { localStorage.clear(); localStorage.setItem('portsolace.store', JSON.stringify({ mode: 'sandbox' })); sessionStorage.setItem('journey', '1'); } });
+  await page.evaluateOnNewDocument(() => { if (!sessionStorage.getItem('journey')) { localStorage.clear(); localStorage.setItem('portsolace.store', JSON.stringify({ mode: 'sandbox' })); localStorage.setItem('bta.flags', JSON.stringify({ requireSignIn: { app: false, web: false }, push: false })); /* the sign-in gate and the notification card (js/gate.js) are off for this walk: gate.js reads this override on localhost only; the gate itself is walked by tools/signin-push-check.mjs in the buildtheages repository */ sessionStorage.setItem('journey', '1'); } });
   await page.goto(PAGE, { waitUntil: 'networkidle0' });
   await page.waitForFunction(() => document.body.getAttribute('data-screen') === 'title' && typeof Engine !== 'undefined' && Engine.ready, { timeout: 30000 });
   await ev(() => document.fonts.ready);

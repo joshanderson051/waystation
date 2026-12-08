@@ -20,6 +20,10 @@
 // ============================================================
 'use strict';
 
+// Inside a store app (store.js appShell: the App Store, Google Play and Microsoft Store apps) there is no browser, tab or
+// site to speak of: the save lives on "this device". Wording that names the place a save is kept asks here.
+const IN_STORE_APP = () => { try { return typeof Store !== 'undefined' && !!Store && !!Store.shell; } catch (e) { return false; } };
+
 // Panel registry: order = rail order (settings pinned at the bottom by CSS)
 const PANEL_DEFS = [
   { id: 'build', label: 'Build', icon: 'build', key: 'B', hue: 'amber' },
@@ -1195,9 +1199,9 @@ const Panels = {
     // what it brings, and how far a dollar goes in it against the smallest regular bundle. "Best value" is worked out
     // here from the amounts and the price; a badge from the store that claims it for another offer is not shown.
     const valueChip = (r, best) => { const l = OfferValue.label(r); return (best ? `<span class="val-chip best">Best value</span>` : '') + (l ? `<span class="val-chip" title="${esc(Fmt.cap(OfferValue.sentence(r)))}">${esc(l)} value</span>` : ''); };
-    const valueNote = () => { const b = OfferValue.base(), g = b.goldSku; return g ? `<p class="fine val-note">${icon('info', 12)}<span>"Value" is what a dollar buys, against the smallest bundle: ${Fmt.n(OfferValue.goldOf(g))} Antimatter for ${esc(g.priceLabel)}${b.hoursSku ? `, or ${Fmt.n(OfferValue.hoursOf(b.hoursSku))} hours of income for ${esc(b.hoursSku.priceLabel)}` : ''}.</span></p>` : ''; };
+    const valueNote = () => { const b = OfferValue.base(), g = b.goldSku; return g ? `<p class="fine val-note">${icon('info', 12)}<span>"Value" is what ${ctx.store.mode() === 'native' ? 'your money' : 'a dollar'} buys, against the smallest bundle: ${Fmt.n(OfferValue.goldOf(g))} Antimatter for ${esc(g.priceLabel)}${b.hoursSku ? `, or ${Fmt.n(OfferValue.hoursOf(b.hoursSku))} hours of income for ${esc(b.hoursSku.priceLabel)}` : ''}.</span></p>` : ''; };
     const offerCard = (o, best) => {
-      const r = OfferValue.ratio(o.content, o.priceCents), n = (o.content.items || []).length, each = n > 1 ? `${Fmt.n(n)} looks, $${(o.priceCents / 100 / n).toFixed(2)} each` : '';
+      const r = OfferValue.ratio(o.content, o.priceCents), n = (o.content.items || []).length, each = n > 1 ? (ctx.store.mode() === 'native' ? `${Fmt.n(n)} looks` : `${Fmt.n(n)} looks, $${(o.priceCents / 100 / n).toFixed(2)} each`) : '';   // a store app shows the store's own price in the buyer's currency: no dollar figure worked out from the catalogue beside it
       const badge = o.badge && !(/best value/i.test(o.badge)) ? `<span class="offer-badge">${esc(o.badge)}</span>` : '';
       return `<div class="offer${best ? ' best' : ''}${n > 1 ? ' wide' : ''}${o.kind === 'timed' ? ' timed' : o.kind === 'weekly' ? ' weekly' : ''}"><i class="spine"></i>${OfferArt.html(o.content, { fallback: icon('am', 20) })}` +
         `<div class="offer-main">${badge}<span class="offer-name">${esc(o.title)}</span>` +
@@ -1254,7 +1258,10 @@ const Panels = {
       h += shelf('Boosts', 'credits now', { hue: 'var(--amber)' }); h += `<div class="sku-list">${boosts.map(i => row(i, 'amber')).join('')}${reliefRow}</div>`;
       if (passes.length || cosm.length) { h += shelf('Passes and cosmetics', 'liveries show on your station', { hue: 'var(--rose)' }); h += `<div class="sku-list">${[...passes, ...cosm].map(i => row(i, i.kind === 'pass' ? 'am' : 'rose')).join('')}</div>`; }
       h += shelf('Restore purchases', null, { hue: 'var(--ice)' });
-      h += `<div class="restore"><input type="email" class="input" id="restore-email" placeholder="email used at checkout" aria-label="Email used at checkout" autocomplete="email"><button type="button" class="btn" data-act="restore">${icon('reroll', 14)}<span>Restore</span></button></div>`;
+      // a store app restores through its own store (Apple: what this Apple ID owns), so it asks for no email "used at checkout"
+      h += mode === 'native'
+        ? `<div class="restore"><button type="button" class="btn" data-act="restore">${icon('reroll', 14)}<span>Restore purchases</span></button></div>`
+        : `<div class="restore"><input type="email" class="input" id="restore-email" placeholder="email used at checkout" aria-label="Email used at checkout" autocomplete="email"><button type="button" class="btn" data-act="restore">${icon('reroll', 14)}<span>Restore</span></button></div>`;
       h += mode === 'native'
         // a store app: the store sets the price in the player's currency and handles refunds (Apple, Google Play, Microsoft)
         ? `<p class="legal micro">Prices are set by the ${nativeName()}, in your currency. Antimatter is a game currency with no cash value and cannot be transferred to another account. Refunds go through the ${nativeName()}.</p>`
@@ -1269,7 +1276,7 @@ const Panels = {
     const tile = (i, best) => {
       const am = amOf(i), r = OfferValue.ratio({ gold: am }, i.priceCents), more = OfferValue.label(r), per = Math.round(OfferValue.perDollar(am, i.priceCents));
       return `<button type="button" class="am-tile${best ? ' lifted' : ''}${i.owned ? ' owned' : ''}" data-sku="${esc(i.sku)}"${i.owned ? ' disabled' : ''} aria-label="${Fmt.n(am)} Antimatter for ${esc(i.priceLabel)}${more ? `, ${esc(OfferValue.sentence(r))}` : ''}"><i class="spine"></i>${best ? `<span class="am-badge">Best value</span>` : more ? `<span class="am-badge more">${esc(more)} more</span>` : ''}` +
-        `${OfferArt.html({ gold: am }, { cls: 'am-pic' })}<span class="am-amount num">${Fmt.n(am)}</span><span class="am-lbl">${per ? `${Fmt.n(per)} per $1` : 'AM'}${more ? ` <span class="c-good">${esc(more)}</span>` : ''}</span><span class="am-price num">${esc(i.priceLabel || '')}</span></button>`;
+        `${OfferArt.html({ gold: am }, { cls: 'am-pic' })}<span class="am-amount num">${Fmt.n(am)}</span><span class="am-lbl">${per && ctx.store.mode() !== 'native' ? `${Fmt.n(per)} per $1` : 'AM'}${more ? ` <span class="c-good">${esc(more)}</span>` : ''}</span><span class="am-price num">${esc(i.priceLabel || '')}</span></button>`;
     };
     // A5: cosmetics are live (the engine renders liveries); an owned cosmetic row links to the Livery shelf in Settings
     const row = (i, hue) => { const hrs = i.kind === 'credits' ? OfferValue.hoursOf(i) : 0, r = hrs ? OfferValue.ratio({ hours: hrs }, i.priceCents) : null, more = OfferValue.label(r); return `<div class="sku${i.owned ? ' owned' : ''}${hrs ? ' has-pic' : ''}" style="--hue:var(--${hue})"><i class="spine"></i>${hrs ? OfferArt.html({ hours: hrs }, { cls: 'sku-pic' }) : `<span class="sku-ic">${i.kind === 'pass' || i.kind === 'cosmetic' ? icon(i.kind === 'pass' ? 'map' : 'ship', 20) : Art.img('icons', 'credits', 36, { alt: '', fallback: icon('credits', 20) })}</span>`}` +
@@ -1311,10 +1318,10 @@ const Panels = {
     const notifyApi = () => (typeof Notify !== 'undefined' && Notify && typeof Notify.state === 'function') ? Notify : null;
     const NOTIFY_CHIP = { on: ['good', 'On'], off: ['ink', 'Off'], pending: ['ice', 'Connecting'], blocked: ['warn', 'Blocked'], error: ['warn', 'Offline'], unsupported: ['ink', 'Unavailable'], unconfigured: ['ink', 'Not connected'] };
     const NOTIFY_SUB = {
-      off: 'A browser notification when a build, upgrade, expedition or clearing finishes, even with the tab closed',
-      pending: 'Asking the browser and the notification service',
-      blocked: 'Notifications are blocked for this site. Allow them in the browser\'s site settings, then switch this on again.',
-      unsupported: 'This browser cannot show notifications for a closed tab.',
+      off: IN_STORE_APP() ? 'A notification when a build, upgrade, expedition or clearing finishes, even with the game closed' : 'A browser notification when a build, upgrade, expedition or clearing finishes, even with the tab closed',
+      pending: IN_STORE_APP() ? 'Asking for permission and the notification service' : 'Asking the browser and the notification service',
+      blocked: IN_STORE_APP() ? 'Notifications are blocked for this app. Allow them in your device\'s settings, then switch this on again.' : 'Notifications are blocked for this site. Allow them in the browser\'s site settings, then switch this on again.',
+      unsupported: IN_STORE_APP() ? 'Notifications are not available in this version of the app yet.' : 'This browser cannot show notifications for a closed tab.',
       unconfigured: 'The notification service is not connected yet.',
     };
     /*qa:H3fpsFn*/ const fps = () => { const f = F.body.querySelector('[data-fps]'); if (!f) return; const p = ctx.engine.perf(), t = p ? ` ${MID} ${Math.round(p.fps)} fps` : ''; if (f.textContent !== t) f.textContent = t; };
@@ -1332,6 +1339,16 @@ const Panels = {
           h2 += `<div class="actions"><button type="button" class="btn" data-act="notify-test">${icon('bell', 14)}<span>Send a test notification</span></button></div>`;
         }
         return h2;
+      };
+      // gate.js: marketing notifications are opt-in and have their own switch (only in a build that has them)
+      const offersRow = () => {
+        const G = typeof Gate !== 'undefined' && Gate && Gate.offers ? Gate.offers.state() : null;
+        if (!G || !G.enabled) return '';
+        const sub = !G.signedIn ? 'Sign in to choose. This week\'s specials, sent to this device at most once every few days.'
+          : G.blocked ? 'Notifications are blocked for this site. Allow them in the browser\'s site settings, then switch this on.'
+          : !G.supported ? 'This device cannot show notifications here.'
+          : 'This week\'s specials and news, at most once every few days and never at night.';
+        return sw('offersPush', G.on, 'Special offers and news', sub, { chip: G.on ? ['good', 'On'] : G.blocked ? ['warn', 'Blocked'] : ['ink', 'Off'], disabled: !G.signedIn || !G.supported || (G.blocked && !G.on) });
       };
       const slider = (id, v, label) => `<div class="setting"><div class="setting-main"><span class="setting-lbl">${esc(label)}</span></div><input type="range" class="slider" min="0" max="100" value="${Math.round(v * 100)}" data-slider="${id}" aria-label="${esc(label)}"><span class="num slider-val">${Math.round(v * 100)}</span></div>`;
       const liveryRows = () => {
@@ -1374,7 +1391,7 @@ const Panels = {
       h += seg('perf', st.perf == null ? 'auto' : st.perf, [['auto', 'Auto'], ['2', 'High'], ['1', 'Medium'], ['0', 'Low']], 'Effects tier').replace('Effects tier</span>', 'Effects tier<span data-fps></span></span>');   /*qa:H3fps*/ // the frame rate has its own element (fps() below): printed in the HTML it rebuilt the whole panel whenever it changed
       h += sw('perfTag', !!st.perfTag, 'Show performance readout', 'fps and tier in the context bar');
       h += shelf('Notifications', null, { hue: 'var(--ice)' });
-      h += notifyRows();
+      h += notifyRows() + offersRow();
       /*op*/ if (typeof OfferPop !== 'undefined' && OfferPop.available()) h += sw('offerPop', !OfferPop.isOff(), 'Store offers', 'A notice about one Store offer at a level-up or a new region, or a one-time offer, at most once a day');
       h += shelf('Save data', null, { hue: 'var(--amber)' });
       h += `<div class="actions"><button type="button" class="btn" data-act="export">${icon('export', 14)}<span>Export save</span></button><button type="button" class="btn" data-act="import">${icon('import', 14)}<span>Import save</span></button><button type="button" class="btn" data-act="restore">${icon('reroll', 14)}<span>Restore purchases</span></button></div>`;
@@ -1397,7 +1414,9 @@ const Panels = {
       }
       h += shelf('About', null, { hue: 'var(--ink-3)' });
       h += `<div class="actions"><button type="button" class="btn" data-act="replay-tour">${icon('play', 14)}<span>Replay the tour</span></button>${typeof Store !== 'undefined' && Store && Store.shell === 'ios' ? '' : `<a class="btn" href="../manual/" target="_blank" rel="noopener">${icon('registry', 14)}<span>Open the manual</span></a>`}${typeof HUB_URL !== 'undefined' && HUB_URL ? `<a class="btn" href="${esc(HUB_URL)}">${hubMark(14)}<span>All games</span></a>` : ''}</div>`;
-      h += `<p class="fine">Port Solace v2 ${MID} a browser space-station builder. Hand-written HTML, CSS and JavaScript with PixiJS for the world. Procedural audio, no trackers, saves on your device. ${MID} Licence: all original work; PixiJS under MIT.</p>`;
+      { // inside a store app it is a game, not a browser game made of web pages
+        const about = `Port Solace v2 ${MID} a browser space-station builder. Hand-written HTML, CSS and JavaScript with PixiJS for the world. Procedural audio, no trackers, saves on your device. ${MID} Licence: all original work; PixiJS under MIT.`;
+        h += `<p class="fine">${IN_STORE_APP() ? about.replace('a browser ', 'a ').replace('Hand-written HTML, CSS and JavaScript with PixiJS for the world. ', '') : about}</p>`; }
       paint(F.body, h, sig, 'st'); fps();   /*qa:H3fpsPaint*/
     };
     const click = e => {
@@ -1405,6 +1424,12 @@ const Panels = {
       if (sw) {
         const id = sw.dataset.switch, on = !sw.classList.contains('on');
         if (id === 'offerPop') { if (typeof OfferPop !== 'undefined') OfferPop.setOff(!on); ctx.sound.click(); sig.st = ''; render(); return; }
+        if (id === 'offersPush') {
+          if (sw.disabled || typeof Gate === 'undefined') return;
+          const p = on ? Gate.offers.allow() : Gate.offers.stop();   // allow() runs inside the click: the system prompt needs the gesture
+          p.then(r => { if (on && !(r && r.ok)) ctx.ui.toast(r && r.blocked ? 'Notifications are blocked for this site.' : 'Notifications could not be switched on just now.', 'warn'); sig.st = ''; render(); });
+          ctx.sound.click(); return;
+        }
         if (id === 'notify' || id === 'notifyDaily') {
           const N = notifyApi(); if (!N || sw.disabled) return;
           if (id === 'notify') { const p = on ? N.enable() : N.disable(); if (p && typeof p.then === 'function') p.then(() => { sig.st = ''; render(); }); }   // enable() must run inside the click: the permission prompt needs the gesture
@@ -1421,7 +1446,7 @@ const Panels = {
       const b = e.target.closest('button[data-act]'); if (!b) return;
       const io = host.querySelector('#save-io'), act = b.dataset.act;
       if (act === 'export') { const txt = ctx.meta.exportSave(); if (io) { io.value = txt || ''; io.focus(); io.select(); } ctx.ui.toast(txt ? 'Profile exported. Copy the text to keep it safe.' : 'Nothing to export yet', txt ? 'good' : 'warn'); }
-      else if (act === 'import') { const txt = io ? io.value.trim() : ''; if (!txt) { ctx.ui.toast('Paste a profile first', 'warn'); return; } ctx.ui.confirm('Import this profile?', 'The current profile in this browser will be replaced.', () => { /*qa:M3import*/ const res = ctx.meta.importSave(txt), ok = !!res && res.ok !== false; ctx.ui.toast(ok ? 'Profile imported' : (res && res.why) || 'That does not look like a Port Solace profile', ok ? 'good' : 'bad'); if (ok) ctx.ui.refresh(); }, { yes: 'Import', danger: true }); }
+      else if (act === 'import') { const txt = io ? io.value.trim() : ''; if (!txt) { ctx.ui.toast('Paste a profile first', 'warn'); return; } ctx.ui.confirm('Import this profile?', IN_STORE_APP() ? 'The current profile on this device will be replaced.' : 'The current profile in this browser will be replaced.', () => { /*qa:M3import*/ const res = ctx.meta.importSave(txt), ok = !!res && res.ok !== false; ctx.ui.toast(ok ? 'Profile imported' : (res && res.why) || 'That does not look like a Port Solace profile', ok ? 'good' : 'bad'); if (ok) ctx.ui.refresh(); }, { yes: 'Import', danger: true }); }
       else if (act === 'restore') ctx.ui.openPanel('store');
       else if (act === 'notify-test') { const N = notifyApi(); if (N) N.test().then(ok => ctx.ui.toast(ok ? 'A test notification is on its way. It can take up to a minute.' : 'The test could not be sent. Check the notification service.', ok ? 'good' : 'warn')); }
       else if (act === 'scrap-station') ctx.ui.scrapStation();

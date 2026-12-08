@@ -34,6 +34,15 @@
 *, *::before, *::after { box-sizing: border-box; }
 html { background: var(--space-1); scroll-behavior: smooth; }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+/* The store apps show these pages too, and there they must feel like an app, not a web page: nothing is ever wider
+   than the screen (that is what lets a page be pinched out), text keeps its size, a tap leaves no grey flash; inside
+   an app (html[data-app], set by the page's first script) the page does not zoom or bounce and its controls cannot
+   be selected or long-pressed into a callout. The viewport line of every page says the same. */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }
+html, body { overflow-x: clip; }
+html[data-app] { touch-action: pan-x pan-y; overscroll-behavior: none; }
+html[data-app] body { -webkit-touch-callout: none; }
+html[data-app] :is(a, button, summary, nav, header, footer, img, .btn) { -webkit-user-select: none; user-select: none; -webkit-user-drag: none; }
 body {
   margin: 0; min-height: 100%; color: var(--ink); font: 400 16px/1.5 var(--font-body); -webkit-font-smoothing: antialiased;
   background:
@@ -233,7 +242,7 @@ img { max-width: 100%; }
   .rail-nav .link { display: none; }
   .brand .micro { display: none; }
   .hublink span { display: none; }
-  .hublink { padding-right: 10px; }
+  .hublink { padding-right: 10px; min-height: 44px; min-width: 44px; }   /* a finger's width: it was 32 px on a phone */
   .foot .right { margin-left: 0; }
   .am-facts { grid-template-columns: 1fr; }
 }

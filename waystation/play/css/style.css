@@ -222,6 +222,15 @@ body {
   font: 400 var(--fs-body)/1.5 var(--font-body);
   overflow: hidden; user-select: none; -webkit-font-smoothing: antialiased;
 }
+/* An app, not a web page (the store apps show this page full screen, and the owner's rule is that it must feel like
+   one): the page itself never zooms, never bounces, and its interface cannot be selected, long-pressed into a callout
+   or flashed grey by a tap. Pinch and double-tap zoom are off for the page (pan-x pan-y; the world keeps its own
+   pinch, engine/input.js), with the viewport line and main.js saying the same. iOS needs the -webkit- spellings.
+   Fields and the few texts meant to be copied stay selectable. */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; touch-action: pan-x pan-y; overscroll-behavior: none; }
+body { -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; touch-action: pan-x pan-y; overscroll-behavior: none; }
+input, textarea, [contenteditable] { -webkit-user-select: text; user-select: text; }
+a, img { -webkit-user-drag: none; }
 button, input, textarea { font: inherit; color: inherit; margin: 0; }
 button { cursor: pointer; background: none; border: 0; padding: 0; }
 h1, h2, h3, p { margin: 0; }
@@ -423,7 +432,7 @@ b, strong { font-weight: 500; color: var(--ink); }
 .input:focus, input:focus { border-color: var(--edge-2); box-shadow: 0 0 12px rgba(94,196,255,.18); }
 input::placeholder, textarea::placeholder { color: var(--ink-3); }
 input[type="number"]::-webkit-inner-spin-button { opacity: .5; }
-textarea.input.io { height: auto; min-height: 72px; padding: 10px 12px; font: 500 12px/1.5 var(--font-mono); resize: vertical; user-select: text; margin: 10px 0 4px; }
+textarea.input.io { height: auto; min-height: 72px; padding: 10px 12px; font: 500 12px/1.5 var(--font-mono); resize: vertical; -webkit-user-select: text; user-select: text; margin: 10px 0 4px; }
 
 .switch { position: relative; width: 52px; height: 32px; border-radius: 16px; background: rgba(4,5,10,.5); border: 1px solid var(--edge); flex: none; transition: background-color var(--dur-state) var(--ease-out), border-color var(--dur-state) var(--ease-out); }
 .switch i { position: absolute; left: 4px; top: 4px; width: 22px; height: 22px; border-radius: 50%; background: var(--ink-2); transition: transform var(--dur-state) var(--ease-out), background-color var(--dur-state) var(--ease-out); }
@@ -725,7 +734,7 @@ body[data-placing] .tier-head.placing::after { content: ''; position: absolute; 
 .card-meta .m { display: inline-flex; align-items: center; gap: 4px; }
 .card-meta .m .ic { width: 12px; height: 12px; vertical-align: 0; color: var(--ink-3); }
 .card-meta .m.lock { color: var(--ink-3); }
-.card .desc { font: 400 13px/16px var(--font-body); color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card .desc { font: 400 13px/16px var(--font-body); color: var(--ink-2); }   /* 2026-12-07: read whole on a computer too (one line cut it: "Vessels wait off the harbou…") */
 .card .desc.wrap { white-space: normal; }
 .card .card-side { display: flex; flex-direction: column; align-items: flex-end; gap: 5px; }
 .card .cost { font: 600 var(--fs-num)/18px var(--font-mono); color: var(--amber-hi); font-variant-numeric: tabular-nums; }
@@ -778,7 +787,7 @@ table.market { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .market th.icon, .market td.icon { width: 24px; padding: 0 2px; }
 .market td.icon { color: var(--hue, var(--ink-2)); line-height: 0; }
 .market td.icon .ic { width: 16px; height: 16px; vertical-align: 0; }
-.market td.gname { overflow: hidden; text-overflow: ellipsis; }
+.market td.gname { white-space: normal; line-height: 1.15; }   /* 2026-12-07: a long name wraps (it lost its end: "Olives and Gr…") */
 .market td.num { font: 500 var(--fs-body)/1 var(--font-mono); text-align: right; font-variant-numeric: tabular-nums; }
 .market th.stock, .market td.stock { width: 44px; }
 .market th.price, .market td.price { width: 72px; }
@@ -978,7 +987,7 @@ table.market { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .sil { display: block; }
 .sil path { fill: rgba(4,5,10,.6); stroke: var(--ink-3); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; opacity: .55; }
 .sil.found path { fill: color-mix(in srgb, var(--hue) 18%, transparent); stroke: var(--hue); opacity: 1; filter: drop-shadow(0 0 5px var(--hue)); }
-.sil-name { font: 600 13px/16px var(--font-cond); letter-spacing: .02em; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.sil-name { font: 600 13px/16px var(--font-cond); letter-spacing: .02em; color: var(--ink-2); max-width: 100%; }   /* 2026-12-07: a long name wraps instead of losing its end */
 .sil-card.found .sil-name { color: var(--ink); }
 .sil-rarity { color: var(--ink-2); }
 .sil-card.found .sil-rarity { color: var(--hue); }
@@ -1174,7 +1183,7 @@ body[data-placing] .hint { color: var(--ivory); }
 #modal-tag { color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .modal-body { padding: 18px 24px 4px 26px; overflow-y: auto; min-height: 0; }
 #modal-title { margin: 0 0 10px; font: 700 24px/1.1 var(--font-cond); letter-spacing: .04em; text-transform: uppercase; color: var(--ink); }
-#modal-text { color: var(--ink-2); user-select: text; }
+#modal-text { color: var(--ink-2); -webkit-user-select: text; user-select: text; }
 #modal-text b, #modal-text strong { color: var(--ink); }
 #modal-text .num { color: var(--ink); }
 #modal-text .lock-why p { margin: 0 0 8px; }
@@ -1415,7 +1424,7 @@ body[data-motion="reduced"] .tour-dim, body[data-motion="reduced"] .tour-ring, b
 .perr .linkish { color: var(--ice); font: inherit; margin-left: 4px; }
 .phrase-in { font-family: var(--font-mono); margin: 0; }
 .phrase-box { display: flex; gap: 10px; align-items: flex-start; margin: 4px 0 14px; }
-.phrase { flex: 1; margin: 0; padding: 14px 16px; border-radius: 3px; background: rgba(4,5,10,.55); border: 1px solid var(--edge-amber); color: var(--amber-hi); font: 600 16px/1.7 var(--font-mono); white-space: pre-wrap; word-break: break-word; user-select: text; text-shadow: var(--glow-amber-2); }
+.phrase { flex: 1; margin: 0; padding: 14px 16px; border-radius: 3px; background: rgba(4,5,10,.55); border: 1px solid var(--edge-amber); color: var(--amber-hi); font: 600 16px/1.7 var(--font-mono); white-space: pre-wrap; word-break: break-word; -webkit-user-select: text; user-select: text; text-shadow: var(--glow-amber-2); }
 .gate { display: flex; align-items: center; gap: 10px; font: 400 var(--fs-body-lg)/1.4 var(--font-body); color: var(--ink); cursor: pointer; }
 .gate input { width: 20px; height: 20px; accent-color: var(--amber); }
 .sheet-box.locked .sheet-close { display: none; }
@@ -1652,7 +1661,7 @@ img.art { display: block; object-fit: contain; flex: none; user-select: none; -w
   :root { --sat: env(safe-area-inset-top, 0px); --sar: env(safe-area-inset-right, 0px); --sab: env(safe-area-inset-bottom, 0px); --sal: env(safe-area-inset-left, 0px);
           --sb-h: calc(52px + var(--sat)); --cb-h: 0px; --inset: 10px; --dock-h: calc(58px + var(--sab)); --peek-h: 74px; }
   html, body { overscroll-behavior: none; }
-  body { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+  body { -webkit-tap-highlight-color: transparent; touch-action: pan-x pan-y; }
   #world, #world canvas { touch-action: none; }
   #app { grid-template-rows: var(--sb-h) 1fr 0; }
   /* iOS zooms the page into any field under 16px */
@@ -2607,13 +2616,16 @@ body:not([data-battle]) .rail-btn[data-panel="battle"] { display: none; }
 @keyframes bv-confetti { 0% { transform: translate(0, 0) rotate(0); opacity: 0; } 8% { opacity: 1; } 100% { transform: translate(var(--x), 105vh) rotate(var(--r)); opacity: .9; } }
 .bv-res-pct b { margin-right: 6px; color: var(--bv-ink); font: 700 34px/1 var(--font-cond, 'Barlow Condensed', sans-serif); }
 .bv-res-rows { display: grid; gap: 6px; margin: 0 0 14px; }
-.bv-res-row { display: grid; grid-template-columns: 26px 1fr auto auto; align-items: center; gap: 8px; min-height: 38px; padding: 4px 12px; border: 2px solid rgba(60, 40, 10, .28); border-radius: 12px; background: rgba(255, 255, 255, .55); font-size: 17px; text-align: left; animation: bv-row .35s var(--ease-out, ease-out) both; }
+.bv-res-row { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto auto; align-items: center; gap: 8px; min-height: 38px; padding: 4px 12px; border: 2px solid rgba(60, 40, 10, .28); border-radius: 12px; background: rgba(255, 255, 255, .55); font-size: 17px; text-align: left; animation: bv-row .35s var(--ease-out, ease-out) both; }
 .bv-res-row:nth-child(2) { animation-delay: .08s; } .bv-res-row:nth-child(3) { animation-delay: .16s; } .bv-res-row:nth-child(4) { animation-delay: .24s; }
 .bv-res-row svg { width: 22px; height: 22px; fill: #C98A12; }
 .bv-res-row b { font: 700 22px/1 var(--font-cond, 'Barlow Condensed', sans-serif); color: #2E7D1E; }
 .bv-res-row[data-up="0"] b { color: #B53320; }
 .bv-res-row small { font-size: 13px; color: #6B5330; }
-.bv-res-row span { color: var(--bv-ink); }
+.bv-res-row span { color: var(--bv-ink); overflow-wrap: anywhere; }
+/* 2026-12-07: the card never grows wider than a narrow phone: its column may shrink, and a long word for the trophies (Egypt's "Gold of Valour") wraps */
+.bv-confirm, .bv-result { grid-template-columns: minmax(0, 1fr); }
+.bv-card { justify-self: center; min-width: 0; }
 .bv[data-phase="over"] .bv-top .bv-btn.bv-end { visibility: hidden; }
 .bv-res-wait { min-height: 38px; display: grid; place-items: center; font-size: 15px; color: #6B5330; animation: bv-beat 1.2s ease-in-out infinite; }
 .bv-res-note { margin: 0 0 12px; font-size: 14px; line-height: 1.35; color: #6B5330; }
@@ -2955,3 +2967,67 @@ span.pile.plain .art { width: 44px; height: 44px; }
 .offer-pop .pop-go::before, .offer-pop .pop-go .spine { display: none; }
 .offer-pop .pop-go:hover { filter: brightness(1.08); }
 @media (prefers-reduced-motion: reduce) { .rail-badge.am:not(.dot) { animation: none; } }
+/* === iPhone-app QA, December 2026 (start) === */
+/* Found with tools/ios-qa-*.mjs at the App Store app's phone sizes (393, 402, 440 and 375 px wide, and on its side).
+   Kept in one place at the end of the file so the two engine copies stay easy to compare. */
+/* a price on a gold button is written in the button's dark ink: bold text is pale everywhere else (b, strong), and pale
+   on gold read at 2:1 (the Muster and Place buttons of Battles) */
+.btn.primary b, .btn.primary strong, .btn.primary .num { color: inherit; }
+/* text buttons are buttons in a game, not web links: no underline, on any screen */
+.linkish:hover, .pop-off { text-decoration: none; }
+@media (max-width: 760px), ((pointer: coarse) and (max-width: 1023px)) {
+  /* a dialog is never wider than the screen. Its one-line heading (LOAN DESK · DAY 031 · <trading house>) used to set
+     the width of the whole dialog, so with a long house name the amount field and Cancel ran off the right edge */
+  #modal { grid-template-columns: minmax(0, 1fr); }
+  #modal .box { min-width: 0; }
+  #modal .modal-head, #modal-tag { min-width: 0; }
+  #modal-tag { flex: 0 1 auto; }
+  /* the two smallest buttons of the top bar (Store +, the menu) already take a 44 px touch in Port Solace (section 31 above: .sb-btn::after -5px, .ro .plus::after -11px);
+     the smaller insets Build the Ages uses here made both 42 px, so they are not repeated (release-1208) */
+  .sb-btn { position: relative; }
+  /* text buttons take a 44 px touch too (Forgot your password?, Back to sign in, Do not show offers) */
+  .pfoot .linkish, .perr .linkish, .pop-off { display: inline-flex; align-items: center; min-height: 44px; }
+  /* iOS zooms the page into any field written under 16 px: the recovery phrase and save-data boxes were 12 px */
+  textarea.input.io, .restore .input { font-size: 16px; }
+  label.gate { min-height: 44px; align-items: center; }
+  /* a celebration band never lies over a dialog or a sheet: it covered their title and their close button for its four seconds */
+  #modal.open ~ #celebrate, #sheet.open ~ #celebrate { visibility: hidden; }
+  /* and with a panel open it sits just above the dock, as a notice does: under the top bar it lay on the panel's title
+     and close button for as long as it played (several in a row after a big collect or a level-up) */
+  body[data-panel]:not([data-peek]) .cele-wrap { top: auto; bottom: calc(var(--dock-h) + 8px); }
+  /* nothing is written under 12 px */
+  .rail-lbl { font-size: 12px; letter-spacing: .03em; }
+  .rail-badge, .ptab-badge, .tier-chip, .lvl-n, .pips .pnum, .kit-era, .collect-fab .cf-key { font-size: 12px; }
+  #condition { font-size: 12px; letter-spacing: .06em; }
+  #sheet small, #modal small, #panel small { font-size: max(12px, .83em); }
+}
+/* a phone on its side is 370 px tall: the celebration card is one row there (picture beside the words), not a card that fills the screen */
+@media (max-height: 480px) and (orientation: landscape) and (max-width: 1023px) {
+  .cele-band { padding: 8px 18px 10px; }
+  .cele-inner { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 14px; row-gap: 2px; align-items: center; justify-items: start; text-align: left; }
+  .cele-img { grid-row: 1 / span 4; width: 48px; height: 48px; }
+  .cele-title { font-size: 20px; }
+  .cele-sub { display: none; }
+  .cele-rewards { justify-content: flex-start; }
+}
+/* === iPhone-app QA, December 2026 (end) === */
+
+/* release-1208: a celebration card beside an open panel. On a computer the card is centred under the status bar, and on
+   a window narrower than about 1620 px its left end lay on the open panel's top right corner, the close button, for as
+   long as it played (a rank-up). With a panel open it is centred in the room between the panel and the notices at the
+   right instead (at least 280 px wide: on the narrowest windows it reaches a little way over the notices). The card
+   never takes a click either way (#celebrate has pointer-events: none). Phones have their own rule above. */
+@media (min-width: 1024px), (min-width: 761px) and (pointer: fine), (min-width: 761px) and (pointer: none) {
+  body[data-panel] .cele-wrap { left: calc(var(--rail-w) + var(--inset) + max(var(--panel-w), 360px) + 16px); right: calc(var(--notices-w) + var(--inset) + 16px); width: auto; max-width: 560px; min-width: 280px; }
+}
+/* release-1208: on a phone held sideways the map's last label ran past the right edge of the screen (the map is drawn
+   edge to edge there, and a label is centred on its node); the map keeps a margin at each side */
+@media (max-height: 480px) and (orientation: landscape) and (max-width: 1023px) {
+  .galaxy-wrap { padding-left: 9%; padding-right: 9%; }
+}
+/* release-1208: on a computer the Battle panel's tab row wraps when its tabs do not fit. In Ancient China the last tab,
+   "Reports from the Wall", ran past the panel's edge (440..607 of a panel ending at 532), and the new-raids count on it
+   (battles: raids while away) was out of sight. Only this panel, only on a computer; a phone's row scrolls as before. */
+@media (min-width: 1024px), (min-width: 761px) and (pointer: fine), (min-width: 761px) and (pointer: none) {
+  body[data-panel="battle"] .panel-tabs { flex-wrap: wrap; }
+}
