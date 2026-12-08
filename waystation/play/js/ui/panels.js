@@ -1371,8 +1371,8 @@ const Panels = {
       else if (!ast.signedIn) h += `<div class="acct"><div class="acct-main"><span class="setting-lbl">Save this station to a free account</span><span class="setting-sub">Right now it is saved on this device only. An account keeps it safe, opens it on any device, and adds ${ctx.ui.ACCOUNT_BONUS} Antimatter the first time you sign in. One cloud save per account, newest wins.</span></div><button type="button" class="btn primary" data-act="signin">${icon('cloud', 14)}<span>Sign in or create</span></button></div>`;
       else {
         const when = ast.lastSyncAt ? `${Fmt.ago(Date.now() - ast.lastSyncAt)} ago` : 'not yet', line = ast.syncing ? 'Syncing…' : ast.lastError ? `Error: ${ast.lastError}` : ast.dirty ? 'Changes waiting to sync' : 'Synced';
-        h += `<div class="acct signed"><div class="acct-main"><span class="setting-lbl">${icon('user', 14)} ${esc(ast.user ? ast.user.email : '')}</span><span class="setting-sub">${esc(line)} ${MID} last synced ${esc(when)}</span></div></div>` +
-          `<div class="actions"><button type="button" class="btn" data-act="sync">${icon('reroll', 14)}<span>Sync now</span></button><button type="button" class="btn ghost" data-act="signout">${icon('cloud', 14)}<span>Sign out</span></button><button type="button" class="btn ghost danger" data-act="delete-account">${icon('scrap', 14)}<span>Delete account</span></button></div>`;
+        h += `<div class="acct signed">${ctx.ui.emblemSvg && ctx.ui.emblemSvg(44) ? `<button type="button" class="acct-emblem" data-act="emblem" aria-label="Your emblem: change it" title="Change your emblem">${ctx.ui.emblemSvg(44)}</button>` : ''}<div class="acct-main"><span class="setting-lbl">${ctx.ui.emblemSvg && ctx.ui.emblemSvg(44) ? '' : icon('user', 14) + ' '}${esc(ast.user ? ast.user.email : '')}</span><span class="setting-sub">${esc(line)} ${MID} last synced ${esc(when)}</span></div></div>` +
+          `<div class="actions">${ctx.ui.emblemSvg && ctx.ui.emblemSvg(44) ? `<button type="button" class="btn" data-act="emblem">${icon('user', 14)}<span>Change emblem</span></button>` : ''}<button type="button" class="btn" data-act="sync">${icon('reroll', 14)}<span>Sync now</span></button><button type="button" class="btn ghost" data-act="signout">${icon('cloud', 14)}<span>Sign out</span></button><button type="button" class="btn ghost danger" data-act="delete-account">${icon('scrap', 14)}<span>Delete account</span></button></div>`;
       }
       // M3: players from the old address (before portsolace.com) bring their station over; only where the game now lives
       if (ctx.ui.canMoveStation && ctx.ui.canMoveStation()) h += '<div class="actions"><button type="button" class="btn ghost" data-act="move-station">' + icon('import', 14) + '<span>Bring your station from the old address</span></button></div>' +
@@ -1452,6 +1452,7 @@ const Panels = {
       else if (act === 'signin') ctx.ui.openPortal('login');
       else if (act === 'move-station') ctx.ui.moveStation();
       else if (act === 'sync') ctx.ui.accountSync(b);
+      else if (act === 'emblem') ctx.ui.openEmblem();
       else if (act === 'signout') ctx.ui.accountSignOut();
       else if (act === 'delete-account') ctx.ui.accountDelete();
       else if (act === 'replay-tour') ctx.ui.replayTour();

@@ -50,6 +50,16 @@
 </head>
 <body data-level="1" data-screen="title">
 
+<!-- the opening screen (js/boot.js): the key art, the name and one bar, from the first paint until the title is whole -->
+<div id="boot" role="status" aria-live="polite">
+  <picture><source media="(min-width: 1100px)" srcset="assets/art/keyart/hero-1536.webp"><img id="boot-art" src="assets/art/keyart/hero-1024.webp" alt="" decoding="async" onload="this.classList.add('in')" onerror="this.remove()"></picture>
+  <div class="boot-box">
+    <div class="wordmark hero boot-name">Port Solace</div>
+    <div class="boot-bar" aria-hidden="true"><i id="boot-fill"></i></div>
+    <div class="boot-line">Lighting the station</div>
+  </div>
+</div>
+
 <!-- 0.8 / 2.4 the world: the engine's full-bleed host behind every piece of glass -->
 <div id="world" aria-hidden="true"></div>
 
@@ -127,6 +137,7 @@
 
 <!-- 0.1 load order (migrate.js first: it copies the old waystation… storage keys to portsolace… before anything reads them) -->
 <script src="js/migrate.js"></script>
+<script src="js/boot.js"></script>
 <script src="js/adtrack.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pixi.js/8.6.6/pixi.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/pixi-filters@6.1.5/dist/pixi-filters.min.js"></script>
@@ -167,6 +178,7 @@
 <script src="js/ui/offers.js"></script>
 <script src="js/store.js"></script>
 <script src="js/notify.js"></script>
+<script src="js/emblem.js"></script>
 <script src="js/account.js"></script>
 <script src="js/gate.js"></script>
 <script src="js/gifts.js"></script>

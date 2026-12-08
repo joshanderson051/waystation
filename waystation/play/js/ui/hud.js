@@ -411,6 +411,8 @@ const UI = {
     if (txt && L && !ready) { const s2 = `Lighting the station ${MID2} ${Math.round(L.pct)}%`; if (txt.textContent !== s2) txt.textContent = s2; }
     if (btn) { btn.disabled = !ready; if (ready) btn.removeAttribute('title'); else btn.title = 'Lighting the station'; }
     this.titleReady = ready;
+    // the opening screen (boot.js) follows the same numbers and goes when the title is whole
+    if (typeof Boot !== 'undefined' && Boot) { if (L) Boot.progress(L.pct); if (ready) Boot.done(); }
     if (!ready) this._loadTimer = setTimeout(() => this.titleLoading(), 150);
   },
 
@@ -663,13 +665,36 @@ const UI = {
       let h;
       if (avail && st.signedIn && st.user) {
         const c = st.cloud && st.cloud.summary;
-        h = `<div class="title-signed"><span class="title-signed-main">${icon('cloud', 14)}<span>Signed in ${MID2} ${esc(st.user.email)}</span></span>` +
-          `<span class="micro">${c ? `Cloud save ${MID2} ${esc(c.name || 'station')} ${MID2} ${Fmt.day(c.day || 1)} ${MID2} L${c.level || 1} ${MID2} ${Fmt.n(c.credits || 0)} cr` : 'No cloud save yet'}${/*qa:M7*/ (u => (Number.isFinite(u) ? ` ${MID2} ${Fmt.ago(Date.now() - u)} ago` : ''))(st.cloud && st.cloud.updatedAt ? (typeof st.cloud.updatedAt === 'number' ? st.cloud.updatedAt : Date.parse(st.cloud.updatedAt)) : NaN)}</span>` +
+        h = `<div class="title-signed"><span class="title-signed-main">${this.emblemSvg(30) || icon('cloud', 14)}<span class="title-signed-who"><span class="title-signed-lbl">Signed in</span><span class="title-signed-mail">${esc(st.user.email)}</span></span></span>` +
+          `<span class="micro title-signed-save"${c && (c.level || 1) > 1 ? '' : ' hidden'}>${c ? `Cloud save ${MID2} ${esc(c.name || 'station')} ${MID2} ${Fmt.day(c.day || 1)} ${MID2} L${c.level || 1} ${MID2} ${Fmt.n(c.credits || 0)} cr` : 'No cloud save yet'}${/*qa:M7*/ (u => (Number.isFinite(u) ? ` ${MID2} ${Fmt.ago(Date.now() - u)} ago` : ''))(st.cloud && st.cloud.updatedAt ? (typeof st.cloud.updatedAt === 'number' ? st.cloud.updatedAt : Date.parse(st.cloud.updatedAt)) : NaN)}</span>` +
           `<button type="button" class="linkish" data-account="notyou">Not you?</button></div>`;
       } else if (!avail) h = '';   // no cloud on this build: the Settings shelf explains, the title band stays quiet
       else h = `<button type="button" class="btn ghost" data-account="signin">${icon('cloud', 14)}<span>Sign in or create an account</span></button>`;
       if (ta._h !== h) { ta._h = h; ta.innerHTML = h; }
     }
+  },
+  // ---------------------------------------------------------- the player's emblem (emblem.js)
+  // Theirs is the newest of this browser's choice and the one the save carries; with neither, the account's default.
+  emblem() {
+    if (typeof Emblem === 'undefined') return null;
+    const st = AccountAdapter.state(), set = MetaAdapter.settings() || {};
+    return Emblem.of(st && st.user ? st.user.id : '', set.emblem);
+  },
+  emblemSvg(size) { const e = this.emblem(); return e ? Emblem.svg(e, size) : ''; },
+  setEmblem(v) {
+    if (typeof Emblem === 'undefined') return;
+    const st = AccountAdapter.state(), rec = Emblem.set(st && st.user ? st.user.id : '', v);
+    if (!rec) return;
+    const set = MetaAdapter.settings(); if (set) { set.emblem = { id: rec.id, bg: rec.bg, at: rec.at }; MetaAdapter.saveSettings(); }   // the save carries it to the player's other devices
+    if (typeof Sim !== 'undefined' && Sim && typeof Sim.emit === 'function') Sim.emit('change');
+    this._acctSig = null; this.refreshAccount();
+    if (this.panel === 'settings' && typeof this.refresh === 'function') this.refresh();
+  },
+  openEmblem() {
+    if (typeof Emblem === 'undefined' || typeof Overlays === 'undefined') return;
+    Overlays.sheet({ id: 'emblem', hue: 'amber', html: '<div class="sheet-kicker">Account</div><h2 class="sheet-title">Your emblem</h2><div class="em-host" id="em-host"></div>', actions: [{ id: 'done', label: 'Done', primary: true }] });
+    const host = document.getElementById('em-host');
+    if (host) Emblem.picker(host, this.emblem(), v => this.setEmblem(v));
   },
   // ---------------------------------------------------------- a guest's station lives on one device: say so, and reward the fix
   // The first sign-in on a save adds ACCOUNT_BONUS Antimatter, once: the mark is part of the save, so a cloud save carries it.

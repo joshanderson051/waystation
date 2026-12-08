@@ -256,6 +256,8 @@
     if (has(Store, 'resume')) Store.resume().catch(() => {});
     // gate.js: the sign-in gate over the title and the notification question (both off unless the build's flags say so)
     if (typeof Gate !== 'undefined') { try { call(Gate, 'start'); } catch (e) { console.error(e); } }
+    // the sign-in gate is the first screen then: the opening screen (boot.js) does not wait for the world's pictures
+    if (typeof Boot !== 'undefined' && typeof Gate !== 'undefined' && Gate.open) Boot.done();
     openFromNotice();
   }
 
@@ -308,12 +310,14 @@
     el.className = 'engine-failure'; el.style.cssText = failLook();
     el.innerHTML = '<div class="box"><h2>The game could not start</h2><p>Part of it did not load. Your saved station has not been touched. Check your connection, then reload.</p><p><button type="button" class="btn primary">Reload</button></p><p class="micro"></p></div>';
     el.querySelector('button').addEventListener('click', () => location.reload());
+    if (typeof Boot !== 'undefined') Boot.done();
     el.querySelector('.micro').textContent = String((e && e.message) || e);
     body.appendChild(el);
   }
   function showEngineFailure(e) {
     const el = document.createElement('div');
     el.className = 'engine-failure'; el.style.cssText = failLook();
+    if (typeof Boot !== 'undefined') Boot.done();
     el.innerHTML = '<div class="box"><h2>The bridge display could not start</h2><p>Port Solace needs WebGL. Try a current Chrome, Edge, Firefox or Safari with hardware acceleration on.</p><p class="micro"></p></div>';
     el.querySelector('.micro').textContent = String((e && e.message) || e);
     body.appendChild(el);
