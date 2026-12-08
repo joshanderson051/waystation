@@ -82,7 +82,7 @@ const Emblem = (() => {
       if (raw == null) return;
       u.searchParams.delete('em');
       if (typeof history !== 'undefined' && history.replaceState) history.replaceState(history.state ?? null, '', u.pathname + u.search + u.hash);
-      const m = /^([a-z]+).(d).(d{1,15})$/.exec(raw), h = m ? clean({ id: m[1], bg: Number(m[2]), at: Number(m[3]) }) : null;
+      const m = /^([a-z]+)\.(\d)\.(\d{1,15})$/.exec(raw), h = m ? clean({ id: m[1], bg: Number(m[2]), at: Number(m[3]) }) : null;
       const st = readStored();
       if (h && h.at <= Date.now() + 864e5 && !(valid(st) && st.at >= h.at)) { const s = store(); if (s) s.setItem(KEY, JSON.stringify({ uid: (st && st.uid) || '', ...h })); }
     } catch (e) { /* the address stays as it is */ }
@@ -130,7 +130,7 @@ const Emblem = (() => {
 .em-pick .em-now span{display:block;font-size:13px;line-height:1.3;color:#cfc3ab}
 .em-pick .em-label{margin:0;font-size:12px;line-height:1.3;letter-spacing:.14em;text-transform:uppercase;color:#f0c870}
 .em-pick .em-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(48px,1fr));gap:6px;max-height:min(38vh,280px);overflow-y:auto;overscroll-behavior:contain;padding:3px;margin:-3px;-webkit-overflow-scrolling:touch}
-.em-pick .em-cols{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:6px}
+.em-pick .em-cols{display:grid;grid-template-columns:repeat(4,minmax(44px,1fr));gap:6px}
 .em-pick button{display:grid;place-items:center;min-width:0;width:100%;aspect-ratio:1;min-height:44px;padding:0;border:0;border-radius:50%;background:none;cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:manipulation;transition:transform .12s ease-out,box-shadow .12s ease-out}
 .em-pick button svg{width:100%;height:100%;max-width:52px;max-height:52px;display:block}
 .em-pick button:active{transform:scale(.92)}
