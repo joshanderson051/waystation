@@ -807,6 +807,7 @@ const Account = (() => {
     pull: () => runPull(),
     // "Keep this browser's": overwrite the newest cloud version we know of (state.cloud is never behind the marker)
     push: () => runPush({ force: true, baseVersion: state.cloud ? state.cloud.version : marker() ? marker().version : 0 }),
+    pushNow: () => (state.signedIn && (state.dirty || queued) ? runPush() : Promise.resolve({ ok: state.signedIn, direction: 'none', code: state.signedIn ? undefined : 'signed-out' })),   // the push the debounce would make, made now (ui/admin-base.js); never forced, so a newer cloud save is never written over
     summary: p => summarise(p == null && meta() ? meta().profile : p),
     on, off,
     get state() { return snapshot(); },

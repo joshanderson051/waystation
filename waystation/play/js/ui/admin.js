@@ -80,7 +80,10 @@ const Admin = (() => {
     if (inAppStoreApp()) return;
     if (typeof Overlays === 'undefined' || typeof Meta === 'undefined' || !Meta.profile) return;
     if (!metaHash()) { toast('Admin is not configured on this build', 'warn'); return; }
-    if (unlocked()) consoleModal(); else gateModal();
+    // A tab stays unlocked across a reload, but the proof key is in memory only: the console then asks for the passphrase
+    // again, so the owner's tools never meet a page that cannot sign (found 2026-12-08: a league set after a reload was
+    // refused here, before it ever reached the account service, and the owner could not tell why).
+    if (unlocked() && proofKey) consoleModal(); else gateModal();
   }
 
   function gateModal() {
