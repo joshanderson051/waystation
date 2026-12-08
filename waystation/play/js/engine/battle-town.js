@@ -85,7 +85,7 @@ const BattleTown = (() => {
       if (rec.art || !rec.url) continue;
       const tex = ST.assets.texture(rec.url); if (!tex) continue;
       rec.art = true;
-      if (rec.id === 'wall' && typeof BattlePieces.wall === 'function') {   // a wall is built from its picture's material, joined to its neighbours (BATTLES.md 18)
+      if (rec.id === 'wall' && typeof BattlePieces.wall === 'function') {   // a wall is built from its picture's material, joined to its neighbours (BATTLES.md 19)
         try {
           const key = 'wall:' + rec.url + ':' + rec.lvl + ':' + rec.mask; let w = S.walls.get(key);
           if (!w) { const d = BattlePieces.wall({ img: tex.source.resource, lvl: rec.lvl, mask: rec.mask, colour: team(), scale: BAKE }); w = { tex: PIXI.Texture.from(d.cv), geom: { k: ISO.HW / (BattlePieces.HW * BAKE), ax: d.ax, ay: d.ay } }; S.walls.set(key, w); }

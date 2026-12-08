@@ -301,7 +301,7 @@ const BattlePieces = (() => {
     return out;
   }
 
-  // ---------------------------------------------------------------- walls that join (BATTLES.md 18)
+  // ---------------------------------------------------------------- walls that join (BATTLES.md 19)
   // BattlePieces.wall({ img, box, lvl, mask, colour, scale, state, base }) -> { cv, ax, ay, h }
   // One cell of a wall as lit boxes: a core, an arm to each neighbouring wall cell (mask bits 1 north, 2 east, 4 south,
   // 8 west: the cell above, to the right, below, to the left on the grid) reaching the cell's edge so two cells meet

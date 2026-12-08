@@ -442,7 +442,7 @@ const BattleView = (() => {
       this.ptr = new Map(); this.sel = null; this.zoneFlash = 0; this.listeners = [];
       this.tex = { fx: {}, piece: new Map(), unit: {}, geom: new Map(), own: [] };
       this.outcome = null; this.resultShown = false; this.endCalled = false;
-      // the look (BATTLES.md 16): defenders stand on red, the army on its own colour (on blue where that colour is itself red)
+      // the look (BATTLES.md 18): defenders stand on red, the army on its own colour (on blue where that colour is itself red)
       { const h = hueOf(this.team), red = h < 28 || h > 332; this.mineInt = red ? 0x3DA5FF : this.teamInt; this.theirsInt = 0xFF3B30; this.mineCss = red ? '#3DA5FF' : this.team; }
       this.chip = null; this.follow = false; this.nums = []; this.coachStep = 0; this.gradeInt = 0xFFFFFF; this.groundCss = null;
       this.place = this.word('place', 'town'); this.groundW = this.word('ground', 'ground');
