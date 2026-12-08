@@ -170,6 +170,7 @@ const AccountAdapter = {
   resetToken() { const t = this.present() && Account.resetToken; return typeof t === 'string' && t ? t : null; },   // from ?reset=<token> in the email link
   clearResetToken() { call(Account, 'clearResetToken', [], undefined); },
   deleteAccount(password) { return this._p('deleteAccount', [password]); },
+  newPhrase(password) { return this._p('newPhrase', [password]); },   // Settings: a new recovery phrase (POST /recovery/new)
   // Sign in with Apple, in the App Store app only (account.js BTANative)
   appleAvailable() { return this.present() && !!Account.appleAvailable; },
   signInWithApple(password, pending) { return this._p('signInWithApple', [password, pending]); },
@@ -1635,7 +1636,7 @@ const UI = {
         `<p class="sheet-lead">These ten words are the only way back into your account without the password. They are shown once: write them down or keep them in a password manager.</p>` +
         `<div class="phrase-box"><pre class="phrase" id="recovery-phrase">${esc(words)}</pre><button type="button" class="btn" data-account="copy">${icon('copy', 14)}<span>Copy</span></button></div>` +
         `<label class="gate"><input type="checkbox" id="recovery-gate"><span>I have saved my recovery phrase</span></label>`,
-      actions: [{ id: 'done', label: 'Done', primary: true, disabled: true, fn: () => { this.toast('Welcome aboard. Your profile now syncs to the cloud save.', 'good', { icon: 'cloud', chip: 'Account' }); } }],
+      actions: [{ id: 'done', label: 'Done', primary: true, disabled: true, fn: () => { this.toast(renewed ? 'Recovery phrase saved. The old one no longer works.' : 'Welcome aboard. Your profile now syncs to the cloud save.', 'good', { icon: 'cloud', chip: 'Account' }); } }],
     });
     const box = $('#sheet .sheet-box'), gate = box.querySelector('#recovery-gate'), done = box.querySelector('[data-sheet-act="done"]');
     gate.addEventListener('change', () => { done.disabled = !gate.checked; });
@@ -1681,6 +1682,20 @@ const UI = {
   },
   accountSignOut() {
     this.confirm('Sign out?', IN_STORE_APP() ? 'Your profile stays on this device and keeps playing here. Sign in again any time to sync.' : 'Your profile stays in this browser and keeps playing locally. Sign in again any time to sync.', () => { AccountAdapter.logout().then(() => this.refresh()); }, { yes: 'Sign out', tag: 'Cloud save' });
+  },
+  // Settings: a new recovery phrase after the password; it replaces any older phrase (POST /recovery/new)
+  accountPhrase() {
+    Overlays.modal({ kind: 'confirm', icon: 'lock', tag: `Account ${MID2} recovery phrase`, title: 'Make a recovery phrase',
+      html: 'Ten words that open your account if you lose both your password and your email. Any older phrase stops working.',
+      extra: '<input type="password" id="acct-phrase-pass" class="input" autocomplete="current-password" placeholder="Password" aria-label="Password">',
+      actions: [{ label: 'Show my phrase', primary: true, fn: () => {
+        const pw = ($('#acct-phrase-pass') || {}).value || '';
+        AccountAdapter.newPhrase(pw).then(res => {
+          if (res && res.ok) this.showRecovery(res.recovery, true);
+          else { this.toast((res && res.why) || 'No phrase was made', 'bad', { chip: 'Account' }); Sound.error(); }
+          this.refresh();
+        });
+      } }, { label: 'Cancel', ghost: true }] });
   },
   accountDelete() {
     // In the App Store app an account made with Sign in with Apple has no password: Apple confirms it is the player instead

@@ -1376,6 +1376,10 @@ const Panels = {
         const when = ast.lastSyncAt ? `${Fmt.ago(Date.now() - ast.lastSyncAt)} ago` : 'not yet', line = ast.syncing ? 'Syncing…' : ast.lastError ? `Error: ${ast.lastError}` : ast.dirty ? 'Changes waiting to sync' : 'Synced';
         h += `<div class="acct signed">${ctx.ui.emblemSvg && ctx.ui.emblemSvg(44) ? `<button type="button" class="acct-emblem" data-act="emblem" aria-label="Your emblem: change it" title="Change your emblem">${ctx.ui.emblemSvg(44)}</button>` : ''}<div class="acct-main"><span class="setting-lbl">${ctx.ui.emblemSvg && ctx.ui.emblemSvg(44) ? '' : icon('user', 14) + ' '}${esc(ast.user ? ast.user.email : '')}</span><span class="setting-sub">${esc(line)} ${MID} last synced ${esc(when)}</span></div></div>` +
           `<div class="actions">${ctx.ui.emblemSvg && ctx.ui.emblemSvg(44) ? `<button type="button" class="btn" data-act="emblem">${icon('user', 14)}<span>Change emblem</span></button>` : ''}<button type="button" class="btn" data-act="sync">${icon('reroll', 14)}<span>Sync now</span></button><button type="button" class="btn ghost" data-act="signout">${icon('cloud', 14)}<span>Sign out</span></button><button type="button" class="btn ghost danger" data-act="delete-account">${icon('scrap', 14)}<span>Delete account</span></button></div>`;
+        // the recovery phrase: a gentle reminder while the account has none (made under SIGNUP_PHRASE=later), else a quiet button
+        h += ast.user && ast.user.noPhrase
+          ? `<div class="acct phrase-due"><div class="acct-main"><span class="setting-lbl">${icon('lock', 14)} Add a recovery phrase</span><span class="setting-sub">Ten words that open your account if you ever lose your password and your email. Takes a minute.</span></div><button type="button" class="btn primary" data-act="phrase">${icon('lock', 14)}<span>Make one</span></button></div>`
+          : `<div class="actions"><button type="button" class="btn ghost" data-act="phrase">${icon('lock', 14)}<span>New recovery phrase</span></button></div>`;
       }
       // M3: players from the old address (before portsolace.com) bring their station over; only where the game now lives
       if (ctx.ui.canMoveStation && ctx.ui.canMoveStation()) h += '<div class="actions"><button type="button" class="btn ghost" data-act="move-station">' + icon('import', 14) + '<span>Bring your station from the old address</span></button></div>' +
@@ -1458,6 +1462,7 @@ const Panels = {
       else if (act === 'emblem') ctx.ui.openEmblem();
       else if (act === 'signout') ctx.ui.accountSignOut();
       else if (act === 'delete-account') ctx.ui.accountDelete();
+      else if (act === 'phrase') ctx.ui.accountPhrase();
       else if (act === 'replay-tour') ctx.ui.replayTour();
     };
     const input = e => {

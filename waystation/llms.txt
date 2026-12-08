@@ -10,7 +10,7 @@ Port Solace is one of the games of Build the Ages (https://buildtheages.com/), a
 - Setting: A way station on the edge of interstellar space, eight sectors wide
 - Price: Free to play. Antimatter is optional and charged in US dollars
 - Plays in: Chrome, Edge, Firefox and Safari, on desktop, tablet and phone
-- Account: Not needed. Sign in only for a cloud save across devices
+- Account: One free account, needed to play. It keeps your cloud save on every device
 - Pace: Modules come online in 90 seconds to 4 hours; banks fill while you are away
 - In the game: 24 modules, 5 station tiers, 8 sectors, 50 missions and 52 finds for the Registry
 - Made by: Prime Signal Marketing LLC, as part of Build the Ages
@@ -20,7 +20,7 @@ Port Solace is one of the games of Build the Ages (https://buildtheages.com/), a
 
 - [Port Solace](https://portsolace.com/): Command a way station on the edge of interstellar space. Dock freighters, trade cargo, chart eight sectors and grow a galactic gate. Free, no download.
 - [Manual](https://portsolace.com/manual/): The Port Solace manual: 24 modules with costs and timers, banks and offline income, ships and trade, power, sectors, expeditions, missions, ranks and Antimatter.
-- [Play](https://portsolace.com/play/): Play Port Solace now: commission a way station on the edge of interstellar space and grow one docking collar into a galactic gate. Free, no account needed.
+- [Play](https://portsolace.com/play/): Play Port Solace now: commission a way station on the edge of interstellar space and grow one docking collar into a galactic gate. Free to play with one free account.
 
 ## Questions and answers
 
@@ -34,7 +34,7 @@ Yes. The game is free to play, and nothing in it needs Antimatter. Antimatter is
 
 ### Do I need an account?
 
-No. Your commander profile saves to your browser. Sign in to keep a cloud save and pick up on another device; without an account nothing leaves your device.
+Yes, a free one. You make it before you play, with an email and a password, and it keeps your station in a cloud save, so you can pick up on any device.
 
 ### Does it work on a phone?
 
