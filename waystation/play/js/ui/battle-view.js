@@ -9,6 +9,10 @@
 //                     commands, onEnd(result, commands) [, townLevel, region, speed, onClose()] })  -> true | false
 //   BattleView.showOutcome({ trophies, trophiesNow, loot: { money, medals }, moneyText, league, promoted, note })
 //   BattleView.close()
+//   BattleView.open({ mode: 'edit', base, world, onTap(cell, hit), onReady(view), onClose })   the fort editor's scene
+//     (BATTLES.md section 21; ui/fort-editor.js): the player's own fort drawn as a raider will see it, the same ground,
+//     pictures and walls, with no battle running. view.setBase(base), view.setMarks(m), view.cellAt(x, y),
+//     view.screenOfCell(r, c); the editor's own bars go in view.el.edit (the bottom) and view.el.editTop.
 //
 // What is shown is what the core computed. The view owns no rule: it gives the player's taps to BattleCore.command at
 // the tick the battle stands at and keeps every command the core accepted (the server replays exactly those), calls
@@ -421,13 +425,31 @@ const BattleView = (() => {
     } catch (e) { /* a sound that cannot play is no reason to stop a battle */ }
   }
 
+  // ---------------------------------------------------------------- the fort editor's scene (BATTLES.md section 21)
+  // A base as the core would lay it out, without a battle: the editor may show a fort that has no keep yet, which the
+  // core would refuse. The same fields the view reads from a battle (S, W, H, nodrop ...), and nothing that ticks.
+  const FORT_KIND = { hub: 'keep', habitat: 'barracks', warehouse: 'store', security: 'watch' };
+  function sceneOf(B, base) {
+    const rows = base.rows, cols = base.cols, BR = B.rules.BORDER, W = cols + 2 * BR, H = rows + 2 * BR, S = [];
+    const KIND = { wall: 1, tower: 2, artillery: 3, trap: 4, guard: 5 };
+    const add = (id, kind, r, c, lvl) => {
+      const hp = kind === 0 ? B.buildingHp(id, Math.max(1, Math.min(3, lvl))) : kind === 4 ? 1 : ((B.DEFENCES[id] && B.DEFENCES[id].hp && B.DEFENCES[id].hp[lvl - 1]) || 1);
+      S.push({ i: S.length, id, kind, r, c, lvl, x: (c + BR) * 1000 + 500, y: (r + BR) * 1000 + 500, hp, max: hp, alive: true, counts: kind !== 1 && kind !== 4, def: kind === 2 || kind === 3 || kind === 5 || id === 'security' || (id === 'hub' && lvl >= 2) });
+    };
+    for (const b of base.buildings || []) if (B.BUILDINGS[b.id] != null) add(b.id, 0, b.r, b.c, b.lvl || 1);
+    for (const d of base.def || []) if (KIND[d.id]) add(d.id, KIND[d.id], d.r, d.c, d.lvl || 1);
+    return { v: B.VERSION, rows, cols, W, H, S, U: [], cell: new Array(W * H).fill(0), nodrop: new Array(W * H).fill(0), pool: {}, heroes: {}, levels: {}, used: {},
+      t: 0, start: -1, phase: 'edit', over: false, total: Math.max(1, S.filter(s => s.counts).length), down: 0, stars: 0, level: base.level || 1, rng: 0x51ED5EED, fort: 1 };
+  }
+
   // ---------------------------------------------------------------- the view
   let current = null;        // the one open view
 
   class View {
     constructor(o) {
       this.o = o; this.B = globalThis.BattleCore; this.world = o.world || {}; this.words = this.world.words || {};
-      this.mode = o.mode === 'replay' ? 'replay' : 'fight';
+      this.mode = o.mode === 'replay' ? 'replay' : o.mode === 'edit' ? 'edit' : 'fight';
+      this.isFort = !!(o.base && o.base.fort);
       this.team = this.world.teamColour || '#D8342C'; this.rival = this.world.rivalColour || rivalOf(this.team); this.teamInt = toInt(this.team);
       this.given = this.mode === 'replay' ? (Array.isArray(o.commands) ? o.commands.slice() : []) : null;
       this.commands = [];                                    // every command the core accepted, in order: what the server replays
@@ -445,23 +467,29 @@ const BattleView = (() => {
       // the look (BATTLES.md 18): defenders stand on red, the army on its own colour (on blue where that colour is itself red)
       { const h = hueOf(this.team), red = h < 28 || h > 332; this.mineInt = red ? 0x3DA5FF : this.teamInt; this.theirsInt = 0xFF3B30; this.mineCss = red ? '#3DA5FF' : this.team; }
       this.chip = null; this.follow = false; this.nums = []; this.coachStep = 0; this.gradeInt = 0xFFFFFF; this.groundCss = null;
-      this.place = this.word('place', 'town'); this.groundW = this.word('ground', 'ground');
+      this.place = this.isFort ? this.fortWord().toLowerCase() : this.word('place', 'town'); this.groundW = this.word('ground', 'ground');
       let cs = ((o.seed >>> 0) ^ 0x9E3779B9) >>> 0 || 5; this.crand = () => { cs ^= cs << 13; cs >>>= 0; cs ^= cs >>> 17; cs ^= cs << 5; cs >>>= 0; return cs / 4294967296; };   // decoration's own random numbers
       this.newBattle();
       this.buildDom();
     }
     newBattle() {
       const o = this.o, c = { base: o.base, army: o.army, seed: o.seed };
+      if (this.mode === 'edit') { this.battle = sceneOf(this.B, o.base); this.ci = 0; this.commands = []; this.ended = false; this.acc = 0; this.shownStars = 0; this.shownPct = -1; this.clockText = ''; this.firstDrop = false; return; }
       if (o.townLevel != null) c.townLevel = o.townLevel;
+      if (o.extraSpace) c.extraSpace = o.extraSpace;
       this.battle = this.B.create(c);
       this.ci = 0; this.commands = []; this.ended = false; this.acc = 0;
       this.shownStars = 0; this.shownPct = -1; this.clockText = ''; this.firstDrop = false;
     }
     word(k, d) { const w = this.words[k]; return typeof w === 'string' && w ? w : d; }
+    // a fort's words (BATTLES.md section 21): the world's own names for the fort and its buildings
+    fortName(kind) { const F = globalThis.Fort; if (F && F.on && typeof F.nameOf === 'function') return F.nameOf(kind); const n = this.world.fort && this.world.fort.names; return (n && n[kind]) || { keep: 'Keep', barracks: 'Barracks', store: 'Storehouse', watch: 'Watch Post', fort: 'Fort' }[kind] || kind; }
+    fortWord() { return this.fortName('fort'); }
     unitName(role, plural) { const u = (this.world.units && this.world.units[role]) || (this.world.heroes && this.world.heroes[role]); return (u && ((plural && u.plural) || u.name)) || role; }
 
     // ------------------------------------------------------------ the page
     buildDom() {
+      if (this.mode === 'edit') return this.buildEditDom();
       const o = this.o, op = o.opponent || {}, W = this.words, replay = this.mode === 'replay';
       const stars = `<span class="bv-stars" aria-hidden="true">${[0, 1, 2].map(() => `<i>${SVG.star}</i>`).join('')}</span>`;
       const sub = [op.trophies != null ? `<span class="bv-tr">${SVG.trophy}<b class="num">${number(op.trophies)}</b></span>` : '', op.league ? `<span>${esc(op.league)}</span>` : ''].filter(Boolean).join('');
@@ -474,7 +502,7 @@ const BattleView = (() => {
           (replay ? `<button type="button" class="bv-btn bv-x" data-bv="close" aria-label="Close">${SVG.close}</button>`
             : `<button type="button" class="bv-btn bv-end" data-bv="end">${SVG.flag}<span>${esc(W.surrender || 'End Battle')}</span></button>`) +
         `</div>` +
-        `<div class="bv-goals" role="list" aria-label="${esc(W.stars || 'Stars')}">${[['half', '50% destroyed'], ['hub', W.townCentre || 'Town centre'], ['all', 'Everything']].map(g => `<span class="bv-goal" role="listitem" data-g="${g[0]}">${SVG.star}<b>${esc(g[1])}</b></span>`).join('')}</div>` +
+        `<div class="bv-goals" role="list" aria-label="${esc(W.stars || 'Stars')}">${[['half', '50% destroyed'], ['hub', this.isFort ? this.fortName('keep') : W.townCentre || 'Town centre'], ['all', 'Everything']].map(g => `<span class="bv-goal" role="listitem" data-g="${g[0]}">${SVG.star}<b>${esc(g[1])}</b></span>`).join('')}</div>` +
         (replay ? '' : `<div class="bv-brief" role="status"><b>${esc(op.real ? 'This is another player’s ' + this.word('place', 'town') + '.' : 'This is a rival ' + this.word('place', 'town') + ', built like yours.')}</b><span>Destroy ${esc(this.word('building', 'building'))}s to earn ${esc(String(W.stars || 'stars').toLowerCase())}. Tap any ${esc(this.word('building', 'building'))} to see what it is.</span><span class="bv-brief-how">Pick a card, then tap the glowing ${esc(this.word('ground', 'ground'))} to send ${esc(String(W.units || 'units').toLowerCase())} in.</span></div>`) +
         `<div class="bv-tools">${replay ? '' : `<button type="button" class="bv-btn bv-tool" data-bv="help" aria-label="How to attack">?</button>`}<button type="button" class="bv-btn bv-tool" data-bv="legend" aria-label="What the marks mean" aria-pressed="false">${SVG.key}</button><button type="button" class="bv-btn bv-tool" data-bv="centre" aria-label="Back to the town">${SVG.centre}</button><button type="button" class="bv-btn bv-tool" data-bv="follow" aria-label="Follow the fight" aria-pressed="false">${SVG.eye}</button></div>` +
         `<div class="bv-legend" hidden></div><div class="bv-chip" hidden></div><div class="bv-coach" hidden></div>` +
@@ -513,6 +541,99 @@ const BattleView = (() => {
       this.bindPointer();
     }
     on(target, type, fn, opt) { target.addEventListener(type, fn, opt); this.listeners.push([target, type, fn, opt]); }
+    // The fort editor's page: the canvas, a top bar (whose fort, and the way out), the round tools, and two empty places
+    // the editor fills (ui/fort-editor.js): editTop under the top bar, edit at the bottom.
+    buildEditDom() {
+      const o = this.o, title = o.title || this.fortWord(), sub = o.subtitle || '';
+      const html = `<div class="bv" data-mode="edit" data-phase="load" style="--bv-team:${esc(this.team)};--bv-rival:${esc(this.rival)}">` +
+        `<div class="bv-stage"><canvas class="bv-canvas" role="img" aria-label="${esc(title)}"></canvas></div>` +
+        `<div class="bv-top"><div class="bv-rival"><span class="bv-kicker">${esc(o.kicker || 'Your battle base')}</span><span class="bv-name">${esc(title)}</span>${sub ? `<span class="bv-sub">${esc(sub)}</span>` : ''}</div>` +
+        `<button type="button" class="bv-btn bv-x" data-bv="close" aria-label="Close">${SVG.close}</button></div>` +
+        `<div class="bv-edit-top"></div>` +
+        `<div class="bv-tools"><button type="button" class="bv-btn bv-tool" data-bv="centre" aria-label="Show the whole ${esc(this.fortWord().toLowerCase())}">${SVG.centre}</button></div>` +
+        `<div class="bv-chip" hidden></div><div class="bv-hint" role="status"></div>` +
+        `<div class="bv-edit" role="toolbar" aria-label="${esc('Build your ' + this.fortWord().toLowerCase())}"></div>` +
+        `<div class="bv-veil" role="status"><span>${esc('Opening your ' + this.fortWord().toLowerCase())}</span></div></div>`;
+      const O = glob.overlays;
+      this.sheet = false;
+      if (O) {
+        O.sheet({ id: 'battle', hue: 'amber', wide: true, dismissible: false, html, onClose: () => { this.sheet = false; this.shutdown(); } });
+        const box = document.querySelector('#sheet .sheet-box[data-sheet="battle"]');
+        this.root = box && box.querySelector('.bv');
+        this.sheet = !!this.root;
+      }
+      if (!this.root && !(O && O._modal && O._modal.lock)) { const host = document.createElement('div'); host.className = 'bv-host'; host.innerHTML = html; document.body.appendChild(host); this.host = host; this.root = host.firstChild; }
+      if (!this.root) return;
+      const $ = s => this.root.querySelector(s);
+      this.el = { stage: $('.bv-stage'), canvas: $('.bv-canvas'), top: $('.bv-top'), tools: $('.bv-tools'), chipEl: $('.bv-chip'), hint: $('.bv-hint'), edit: $('.bv-edit'), editTop: $('.bv-edit-top'), veil: $('.bv-veil'), stars: [], goals: [] };
+      this.on(this.root, 'click', e => this.onClick(e));
+      this.on(document, 'keydown', e => this.onKey(e), true);
+      this.on(window, 'resize', () => this.resize());
+      this.on(window, 'orientationchange', () => setTimeout(() => this.resize(), 120));
+      try { this.ro = new ResizeObserver(() => this.resize()); this.ro.observe(this.el.stage); } catch (e) { this.ro = null; }
+      this.bindPointer();
+    }
+    // ---- the editor's seam: a new base drawn in place (a new grid size builds the scene again), marks on the ground
+    setBase(base) {
+      if (this.dead || this.mode !== 'edit') return false;
+      const was = this.battle, same = !!was && base.rows === was.rows && base.cols === was.cols;
+      this.o.base = base;
+      if (!this.app || !this.ready) { this.newBattle(); return true; }
+      if (!same) { this.regrid(); return true; }
+      this.newBattle(); this.buildStructures(); this.loadBuildings(); this.drawMarks();
+      return true;
+    }
+    // A new size of grid: the scene's layers are emptied and laid again in the same renderer (the pictures already
+    // loaded stay loaded), and the camera is framed afresh.
+    regrid() {
+      try {
+        for (const v of this.S) this.dropStructure(v);
+        for (const q of this.gates || []) this.dropGate(q);
+        this.S = []; this.gates = []; this.editMarks = null; this.hideChip();
+        for (const k of Object.keys(this.L)) { if (k === 'world') continue; for (const c of this.L[k].removeChildren()) { try { c.destroy({ children: true }); } catch (e) { /* already gone */ } } }
+        this.newBattle(); this.buildGround(); this.buildStructures(); this.measure(); this.fit(true);
+        Promise.all([this.loadGround(), this.loadBuildings(), this.loadDecor()]).catch(() => {});
+        this.drawMarks();
+      } catch (e) { this.fail(e); }
+    }
+    // m: { cells: [{ r, c, kind: 'ok'|'no'|'new'|'moved'|'gate' }], sel: { r, c }, ring: { r, c, max, min }, grid: true }
+    setMarks(m) { this.marksWant = m || null; this.drawMarks(); }
+    drawMarks() {
+      if (!this.isoMarks || this.dead) return;
+      if (this.editMarks) { this.editMarks.destroy(); this.editMarks = null; }
+      const m = this.marksWant, b = this.battle; if (!b) return;
+      const U = this.U64, BR = this.B.rules.BORDER, g = new PIXI.Graphics(), cell = (r, c) => [(c + BR) * U, (r + BR) * U];
+      // the fort's own land: a faint grid, its edge a little brighter
+      for (let i = 0; i <= b.cols; i++) g.moveTo((i + BR) * U, BR * U).lineTo((i + BR) * U, (b.rows + BR) * U);
+      for (let j = 0; j <= b.rows; j++) g.moveTo(BR * U, (j + BR) * U).lineTo((b.cols + BR) * U, (j + BR) * U);
+      g.stroke({ width: 2, color: 0xFFFFFF, alpha: 0.16 });
+      g.rect(BR * U, BR * U, b.cols * U, b.rows * U).stroke({ width: 5, color: 0xFFE3A0, alpha: 0.55 });
+      if (m) {
+        const fills = { ok: [0xA6E05E, 0.26, 0xFFF3C0, 0.85], no: [0xFF5A4A, 0.22, 0xFFB0A0, 0.7], new: [0x7CDC6A, 0.36, 0xD8F08A, 0.95], moved: [0x6FC3E8, 0.32, 0xBFE9FF, 0.95], gate: [0xFFE3A0, 0.12, 0xFFE3A0, 0.9] };
+        for (const kind of Object.keys(fills)) {
+          const list = (m.cells || []).filter(q => q.kind === kind); if (!list.length) continue;
+          for (const q of list) { const [x, y] = cell(q.r, q.c); g.roundRect(x + 6, y + 6, U - 12, U - 12, 8); }
+          const f = fills[kind]; g.fill({ color: f[0], alpha: f[1] }).stroke({ width: kind === 'gate' ? 4 : 3, color: f[2], alpha: f[3] });
+        }
+        if (m.sel) { const [x, y] = cell(m.sel.r, m.sel.c); g.roundRect(x + 3, y + 3, U - 6, U - 6, 9).fill({ color: 0xE8B84A, alpha: 0.32 }).stroke({ width: 6, color: 0xFFE3A0, alpha: 1 }); }
+        const R = m.ring;
+        if (R && R.max) {
+          const x = (R.c + BR + 0.5) * U, y = (R.r + BR + 0.5) * U;
+          g.circle(x, y, R.max * U).fill({ color: 0xFFE3A0, alpha: 0.1 }).circle(x, y, R.max * U).stroke({ width: 5, color: 0xFFE3A0, alpha: 0.9 });
+          if (R.min) g.circle(x, y, R.min * U).fill({ color: 0x1A0F0A, alpha: 0.3 }).circle(x, y, R.min * U).stroke({ width: 4, color: 0xFF8A6A, alpha: 0.85 });
+        }
+      }
+      this.isoMarks.addChild(g); this.editMarks = g;
+    }
+    // the fort cell under a point of the canvas (a tall picture over the cell behind it takes the tap for its own cell)
+    cellAt(sx, sy) {
+      const b = this.battle; if (!b || !this.ready) return null;
+      const hit = this.structureAt(sx, sy), BR = this.B.rules.BORDER;
+      if (hit) { const s = b.S[hit.i]; return { r: s.r, c: s.c, hit: true }; }
+      const w = this.screenToWorld(sx, sy), f = this.toFixed(w.x, w.y), c = Math.floor(f.x / FX) - BR, r = Math.floor(f.y / FX) - BR;
+      return r >= 0 && c >= 0 && r < b.rows && c < b.cols ? { r, c, hit: false } : null;
+    }
+    screenOfCell(r, c) { const BR = this.B.rules.BORDER, p = this.toWorld((c + BR + 0.5) * FX, (r + BR + 0.5) * FX), cam = this.cam; return { x: (p.x - cam.x) * cam.z + this.cx, y: (p.y - cam.y) * cam.z + this.cy }; }
 
     // ------------------------------------------------------------ the renderer
     async initPixi() {
@@ -574,13 +695,14 @@ const BattleView = (() => {
         await this.prepareScene();
         if (this.dead) return;
       } catch (e) { this.fail(e); return; }
-      this.buildBar();
+      if (this.mode !== 'edit') this.buildBar(); else { this.measure(); this.fit(true); }
       this.ready = true;
       this.root.dataset.phase = this.battle.phase;
       if (this.el.veil) { this.el.veil.classList.add('bv-out'); setTimeout(() => { if (this.el && this.el.veil) this.el.veil.remove(); }, 420); }
       this.town = glob.townTicker; if (this.town && this.town.started) { try { this.town.stop(); } catch (e) { this.town = null; } } else this.town = null;   // the town is covered: its frames are saved for the fight
       if (this.mode === 'fight') { cue('horn'); this.startCoach(false); }
-      this.buildLegend();
+      if (this.mode === 'edit') { this.drawMarks(); if (typeof this.o.onReady === 'function') { try { this.o.onReady(this); } catch (e) { try { console.warn('[battle-view] onReady', e); } catch (x) { /* no console */ } } } }
+      else this.buildLegend();
       this.last = performance.now();
       const loop = now => { if (this.dead) return; this.raf = requestAnimationFrame(loop); this.frame(now); };
       this.raf = requestAnimationFrame(loop);
@@ -698,7 +820,8 @@ const BattleView = (() => {
       try {
         const b = this.battle, W = b.W, H = b.H, px = 20, c = canvas(W * px, H * px), g = c.getContext('2d'), m = canvas(W * px, H * px), mg = m.getContext('2d');
         mg.filter = 'blur(' + Math.round(px * 0.55) + 'px)'; mg.fillStyle = '#fff';
-        for (const s of b.S) { if (s.kind === 4) continue; const x = Math.floor(s.x / FX), y = Math.floor(s.y / FX); mg.fillRect((x - 0.55) * px, (y - 0.55) * px, px * 2.1, px * 2.1); }
+        if (this.mode === 'edit' || this.isFort) { const BR = this.B.rules.BORDER; mg.fillRect((BR - 0.3) * px, (BR - 0.3) * px, (b.cols + 0.6) * px, (b.rows + 0.6) * px); }   // a fort stands on its own prepared square
+        else for (const s of b.S) { if (s.kind === 4) continue; const x = Math.floor(s.x / FX), y = Math.floor(s.y / FX); mg.fillRect((x - 0.55) * px, (y - 0.55) * px, px * 2.1, px * 2.1); }
         if (t) { const k = (pick.cells || 4) * px / t.width, p = g.createPattern(t.source.resource, 'repeat'); p.setTransform(new DOMMatrix([k, 0, 0, k, 0, 0])); g.fillStyle = p; g.fillRect(0, 0, c.width, c.height); brighten(c, 1.05, 1.03, 1.02); }
         else { g.fillStyle = this.groundCss ? mix(this.groundCss, '#8A6B45', 0.45) : '#8A6B45'; g.fillRect(0, 0, c.width, c.height); }
         g.globalCompositeOperation = 'destination-in'; g.drawImage(m, 0, 0); g.globalCompositeOperation = 'source-over';
@@ -747,7 +870,7 @@ const BattleView = (() => {
         L.sorted.addChild(v.sp);
         this.S.push(v);
         this.dress(v);
-        const mk = s.id === 'hub' ? 'hub' : s.kind === 2 ? 'tower' : s.kind === 3 ? 'artillery' : s.kind === 5 ? 'guard' : s.id === 'security' ? 'security' : null;
+        const mk = this.mode === 'edit' ? null : s.id === 'hub' ? 'hub' : s.kind === 2 ? 'tower' : s.kind === 3 ? 'artillery' : s.kind === 5 ? 'guard' : s.id === 'security' ? 'security' : null;
         if (mk) {
           v.mk = mk;
           v.mark = new PIXI.Sprite(fx.disc); v.mark.anchor.set(0.5); v.mark.position.set(p.x, p.y); v.mark.scale.set(mk === 'hub' ? 0.8 : 0.6); v.mark.tint = mk === 'hub' ? 0xFFC93D : this.theirsInt; v.mark.alpha = 0.42; L.marks.addChild(v.mark);
@@ -755,7 +878,7 @@ const BattleView = (() => {
           if (!s.alive) { v.mark.visible = false; v.badge.visible = false; }
         }
         if (!s.alive) { v.alive = false; v.sp.visible = false; if (v.shade) v.shade.visible = false; if (s.kind !== 4 && s.max > 1) this.rubble(v, true); else if (s.kind === 4) this.trapDecal(v); }
-        else if (s.kind === 4) v.sp.visible = false;         // a trap is not seen until it springs
+        else if (s.kind === 4 && this.mode !== 'edit') v.sp.visible = false;         // a trap is not seen until it springs (its owner sees it in the editor)
       }
       this.buildGates();
     }
@@ -797,7 +920,7 @@ const BattleView = (() => {
       const img = this.wallImg && this.wallImg[lvl], T = this.wallTex && this.wallTex[lvl], tex = {};
       let src = null, box = null; try { if (img) { src = img.source.resource; box = this.box(img); } } catch (e) { src = null; }
       if (T) for (const k of Object.keys(T)) { try { if (T[k]) tex[k] = T[k].source.resource; } catch (e) { /* built instead */ } }
-      return { tex, img: src, box, lvl, colour: this.rival, scale: BAKE, base: this.world.field ? (this.world.field.pad || '#10151D') : this.groundCss ? darken(this.groundCss, 0.25) : null };
+      return { tex, img: src, box, lvl, colour: this.mode === 'edit' ? this.team : this.rival, scale: BAKE, base: this.world.field ? (this.world.field.pad || '#10151D') : this.groundCss ? darken(this.groundCss, 0.25) : null };
     }
     wallGate(v) { const s = this.battle.S[v.i], G = this.gateAt, at = (r, c) => !!G && G.has(r * 100 + c) && !(G.get(r * 100 + c).axis === 'x' ? r !== s.r : c !== s.c); return (at(s.r - 1, s.c) ? 1 : 0) | (at(s.r, s.c + 1) ? 2 : 0) | (at(s.r + 1, s.c) ? 4 : 0) | (at(s.r, s.c - 1) ? 8 : 0); }
     dropStructure(v) { for (const k of ['sp', 'shade', 'crack', 'rub', 'scorch', 'mark', 'badge', 'aim']) if (v[k]) { v[k].destroy(); v[k] = null; } if (v.bar) this.freeBar(v); }
@@ -843,8 +966,9 @@ const BattleView = (() => {
       for (const v of this.S) {
         const s = b.S[v.i]; let url = null, width = 0;
         if (s.kind === 0) {
-          for (let n = s.lvl; n > 1 && !url; n--) url = this.packUrl('modules', s.id + '@' + n, size);
-          url = url || this.packUrl('modules', s.id, size);
+          const F = this.world.fort, pic = (this.isFort && F && F.pictures && F.pictures[s.id]) || s.id;
+          for (let n = s.lvl; n > 1 && !url; n--) url = this.packUrl('modules', pic + '@' + n, size);
+          url = url || this.packUrl('modules', pic, size);
           // engine/world.js: 0.86 of the cell's width at level 1, 0.95 at level 2, a little over the whole cell at level 3; the hub starts larger
           const k0 = s.id === 'hub' ? 0.95 : 0.86, t = s.lvl >= 3 ? 1 : s.lvl === 2 ? 0.5 : 0; width = k0 * 2 * HW * (1 + (1.04 / k0 - 1) * t);
         } else {
@@ -864,7 +988,9 @@ const BattleView = (() => {
           }
           v.real = true; continue;
         }
-        jobs.push(this.load(url).then(t => { if (!t || this.dead || !v.sp) return; v.art = this.stand(s.kind ? this.soften(t, url) : t, width); v.real = true; if (v.alive || v.fall >= 0) this.dress(v); }));
+        const memo = this.artMemo || (this.artMemo = new Map()), mk = url + '|' + width;
+        if (memo.has(mk)) { v.art = memo.get(mk); v.real = true; if (v.alive || v.fall >= 0) this.dress(v); continue; }   // the editor draws the same pictures again after every change
+        jobs.push(this.load(url).then(t => { if (!t || this.dead || !v.sp) return; v.art = this.stand(s.kind ? this.soften(t, url) : t, width); memo.set(mk, v.art); v.real = true; if (v.alive || v.fall >= 0) this.dress(v); }));
       }
       // optional pictures of what is left when something falls (ART-REQUESTS.md): x_ruin_<piece>, x_rubble_small, x_rubble_large
       this.extra = this.extra || {};
@@ -1328,7 +1454,7 @@ const BattleView = (() => {
     speedNow() { return this.mode === 'replay' ? this.speed : (BattleViewDebug.speed || 1); }
     advance(dt, undrawn) {
       const b = this.battle;
-      if (!this.ready || this.paused || this.dead) return;
+      if (!this.ready || this.paused || this.dead || this.mode === 'edit') return;
       let away = undrawn || dt > 400;
       if (this.mode === 'replay' && away) { dt = 50; away = false; }
       if (b.over) { this.acc = Math.min(TICK, this.acc + dt); if (!this.ended) this.finish(); return; }
@@ -1403,7 +1529,7 @@ const BattleView = (() => {
       try { if (this.app) this.app.destroy({ removeView: false }, { children: true, texture: false, textureSource: false, context: true }); } catch (e) { /* already gone */ }
       this.app = null;
       for (const t of this.tex.own.slice().reverse()) { try { t.destroy(t.source && t.frame && t.frame.width === t.source.width && t.frame.height === t.source.height); } catch (e) { /* shared source already freed */ } }
-      this.tex = { fx: {}, piece: new Map(), unit: {}, geom: new Map(), own: [] }; this.houseTex = null; this.rubTex = null; this.wallImg = null; this.wallTex = null; this.gates = []; this.wallVer = 0; this.softTex = null; this.extra = null;
+      this.tex = { fx: {}, piece: new Map(), unit: {}, geom: new Map(), own: [] }; this.houseTex = null; this.rubTex = null; this.wallImg = null; this.wallTex = null; this.gates = []; this.wallVer = 0; this.softTex = null; this.extra = null; this.artMemo = null; this.editMarks = null;
     }
     async prepareScene() {
       await this.initPixi();
@@ -1411,12 +1537,12 @@ const BattleView = (() => {
       const fx = this.own(drawFxSheet());
       for (const k of Object.keys(FX_CELLS)) { const c = FX_CELLS[k]; this.tex.fx[k] = this.sub(fx, c[0], c[1], c[2], c[3]); }
       this.buildGround(); this.buildStructures(); this.measure(); this.fit(!this.fitted); this.fitted = true;
-      await Promise.race([Promise.all([this.loadGround(), this.loadBuildings(), this.loadUnits(), this.loadDecor()]), new Promise(r => setTimeout(r, 7000))]);   // a slow picture arrives when it arrives: the fight does not wait for it
+      await Promise.race([Promise.all([this.loadGround(), this.loadBuildings(), this.mode === 'edit' ? null : this.loadUnits(), this.loadDecor()]), new Promise(r => setTimeout(r, 7000))]);   // a slow picture arrives when it arrives: the fight does not wait for it
     }
 
     // ------------------------------------------------------------ the camera
     measure() {
-      const r = this.el.stage.getBoundingClientRect(), top = this.el.top ? this.el.top.getBoundingClientRect().bottom - r.top : 0, low = this.el.bar || this.el.replay, bottom = low ? r.bottom - low.getBoundingClientRect().top : 0;
+      const r = this.el.stage.getBoundingClientRect(), top = this.el.top ? Math.max(this.el.top.getBoundingClientRect().bottom, this.el.editTop && this.el.editTop.childElementCount ? this.el.editTop.getBoundingClientRect().bottom : 0) - r.top : 0, low = this.el.bar || this.el.replay || this.el.edit, bottom = low ? r.bottom - low.getBoundingClientRect().top : 0;
       this.vw = Math.max(2, r.width); this.vh = Math.max(2, r.height); this.rect = r;
       // the goals strip hangs under the top bar (under the End button where that sits on a second row); the town is framed below it
       const tb = this.el.top ? [...this.el.top.children].reduce((m, n) => Math.max(m, n.getBoundingClientRect().bottom), 0) - r.top : top, gh = this.el.goals && this.el.goals[0] ? 30 : 0;
@@ -1434,7 +1560,8 @@ const BattleView = (() => {
       const mw = (b.W + b.H) * HW, mh = (b.W + b.H) * HH + 40, TALL = 46;
       // the town itself (what stands), and the ground no one may be sent onto round it
       let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
-      for (const s of b.S) { if (s.kind === 4) continue; const gx = s.x / FX, gy = s.y / FX, px = (gx - gy) * HW, py = (gx + gy) * HH; x0 = Math.min(x0, px - HW * 0.92); x1 = Math.max(x1, px + HW * 0.92); y0 = Math.min(y0, py - HH); y1 = Math.max(y1, py + HH); }
+      if (this.mode === 'edit') { const BR = this.B.rules.BORDER; for (const [gx, gy] of [[BR, BR], [BR + b.cols, BR], [BR, BR + b.rows], [BR + b.cols, BR + b.rows]]) { const px = (gx - gy) * HW, py = (gx + gy) * HH; x0 = Math.min(x0, px); x1 = Math.max(x1, px); y0 = Math.min(y0, py); y1 = Math.max(y1, py); } }
+      else for (const s of b.S) { if (s.kind === 4) continue; const gx = s.x / FX, gy = s.y / FX, px = (gx - gy) * HW, py = (gx + gy) * HH; x0 = Math.min(x0, px - HW * 0.92); x1 = Math.max(x1, px + HW * 0.92); y0 = Math.min(y0, py - HH); y1 = Math.max(y1, py + HH); }
       if (x1 < x0) { x0 = 0; x1 = HW * 2; y0 = 0; y1 = HH * 2; }
       const tw = x1 - x0, th = y1 - y0 + TALL;
       this.townBox = { x0, x1, y0: y0 - TALL, y1 };
@@ -1499,7 +1626,8 @@ const BattleView = (() => {
       const up = e => {
         const q = this.ptr.get(e.pointerId); if (!q) return;
         this.ptr.delete(e.pointerId);
-        if (this.gesture === 'tap' && !this.hold && e.type === 'pointerup') { const hit = this.structureAt(q.x, q.y); if (hit) this.showChip(hit); else { this.hideChip(); this.tryDrop(q.x, q.y, false); } }
+        if (this.gesture === 'tap' && !this.hold && e.type === 'pointerup' && this.mode === 'edit') { const cell = this.cellAt(q.x, q.y); if (typeof this.o.onTap === 'function') { try { this.o.onTap(cell, q); } catch (x) { try { console.warn('[battle-view] onTap', x); } catch (y) { /* no console */ } } } }
+        else if (this.gesture === 'tap' && !this.hold && e.type === 'pointerup') { const hit = this.structureAt(q.x, q.y); if (hit) this.showChip(hit); else { this.hideChip(); this.tryDrop(q.x, q.y, false); } }
         this.hold = null; this.gesture = this.ptr.size ? 'rest' : null; this.pinch = null;
       };
       this.on(st, 'pointerup', up); this.on(st, 'pointercancel', up);
@@ -1519,7 +1647,12 @@ const BattleView = (() => {
     describe(v) {
       const s = this.battle.S[v.i], D = this.B.DEFENCES || {}, W = this.world, M = typeof MODULES !== 'undefined' && MODULES ? MODULES[s.id] : null, cells = n => (n / FX).toFixed(n % FX ? 1 : 0);
       let name, what, range = 0, min = 0;
-      if (s.kind === 0) {
+      if (s.kind === 0 && this.isFort && FORT_KIND[s.id]) {
+        name = this.fortName(FORT_KIND[s.id]);
+        if (s.id === 'hub') { range = s.lvl >= 2 && D.hub ? D.hub.range : 0; what = 'The heart of the ' + this.place + '. Destroy it for a star.' + (range ? ' It shoots attackers that come near.' : ''); }
+        else if (s.id === 'security') { range = D.security ? D.security.range : 0; what = 'Shoots attackers within its reach, one at a time.'; }
+        else what = s.id === 'habitat' ? 'The barracks. Destroying it counts toward the stars.' : 'A storehouse. Destroying it counts toward the stars.';
+      } else if (s.kind === 0) {
         name = s.id === 'hub' ? (this.words.townCentre || (M && M.name) || 'Town centre') : (M && M.name) || s.id;
         if (s.id === 'hub') { range = s.lvl >= 2 && D.hub ? D.hub.range : 0; what = 'The heart of the ' + this.place + '. Destroy it for a star.' + (range ? ' It shoots attackers that come near.' : ''); }
         else if (s.id === 'security') { range = D.security ? D.security.range : 0; what = 'Shoots attackers within its reach, one at a time.'; }
@@ -1692,6 +1825,7 @@ const BattleView = (() => {
       if (this.sel && !this.left(this.sel) && !(b.heroes[this.sel] && b.heroes[this.sel].u >= 0)) { const next = this.order.find(r => this.left(r) > 0); if (next) this.select(next); }
     }
     hud() {
+      if (this.mode === 'edit') return;
       const b = this.battle, el = this.el;
       let label, ticks;
       if (b.start < 0) { label = this.word('scout', 'Scout'); ticks = this.B.rules.SCOUT_TICKS - b.t; } else { label = b.over ? this.word('battle', 'Battle') : 'Time left'; ticks = this.B.rules.FIGHT_TICKS - (b.t - b.start); }
@@ -1744,7 +1878,8 @@ const BattleView = (() => {
     onKey(e) {
       if (this.dead || e.defaultPrevented) return;
       const used = () => { e.preventDefault(); e.stopPropagation(); };
-      if (e.key === 'Escape') { used(); if (this.confirming) { this.confirming = false; this.el.confirm.hidden = true; } else if (this.mode === 'replay' || this.battle.over || this.broken) this.close(); else { const end = this.root.querySelector('[data-bv="end"]'); if (end) end.click(); } }
+      if (e.key === 'Escape' && this.mode === 'edit') { used(); if (typeof this.o.onEscape === 'function' && this.o.onEscape() === true) return; this.close(); }
+      else if (e.key === 'Escape') { used(); if (this.confirming) { this.confirming = false; this.el.confirm.hidden = true; } else if (this.mode === 'replay' || this.battle.over || this.broken) this.close(); else { const end = this.root.querySelector('[data-bv="end"]'); if (end) end.click(); } }
       else if (e.key === ' ' && this.mode === 'replay' && !/^(BUTTON|INPUT)$/.test(e.target.tagName || '')) { used(); this.setPaused(!this.paused); }
       else if (this.mode === 'fight' && /^[1-9]$/.test(e.key) && this.order && this.order[e.key - 1] && !e.ctrlKey && !e.metaKey && !e.altKey) { used(); const btn = this.el.bar.querySelector(`.bv-unit[data-role="${this.order[e.key - 1]}"]`); if (btn) btn.click(); }
     }
@@ -1841,7 +1976,7 @@ const BattleView = (() => {
       if (this.dead) return;
       const b = this.battle;
       if (this.mode === 'fight' && b && !b.over) { const cmd = { t: b.t, kind: 'end' }; if (this.B.command(b, cmd)) this.commands.push(cmd); }
-      if (b) { this.result = this.B.result(b); this.callEnd(); }
+      if (b && this.mode !== 'edit') { this.result = this.B.result(b); this.callEnd(); }
       this.dead = true;
       cancelAnimationFrame(this.raf); clearInterval(this.awayT); clearTimeout(this.resultT); clearTimeout(this.hintT); clearTimeout(this.bannerT); clearTimeout(this.coachT); for (const t of this.resT || []) clearTimeout(t);
       for (const [t, type, fn, opt] of this.listeners) t.removeEventListener(type, fn, opt);

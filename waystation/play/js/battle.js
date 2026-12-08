@@ -89,6 +89,7 @@ const Battle = (() => {
     b.rewards = b.rewards.filter(r => isObj(r) && typeof r.id === 'string').slice(0, 40);
     if (!isObj(b.daily) || typeof b.daily.key !== 'string') b.daily = F.daily;
     b.nextId = int(b.nextId, 1, 1e9, 1);
+    if (typeof Fort !== 'undefined' && Fort && Fort.on) Fort.fixup(p, t);   // the fort (fort.js, BATTLES.md section 21): made, or taken over from the town's pieces, once
     S.ver++;
     return b;
   }
@@ -116,6 +117,13 @@ const Battle = (() => {
     return cached('norm:' + id, () => { const b = baseOf(id); if (!b) return null; try { return BC.normalizeBase(b); } catch (e) { return null; } });
   }
   const levelOf = id => { const n = normOf(id); return n ? n.level : 1; };
+  // The base raiders meet (BATTLES.md section 21): the fort, never the town (null until the fort has its keep). A game
+  // without fort.js keeps the town as before.
+  const hasFort = () => typeof Fort !== 'undefined' && !!Fort && !!Fort.on;
+  function defNorm() { return hasFort() ? Fort.norm() : normOf(baseSector()); }
+  const defName = () => { const st = sectorState(baseSector()); return String((st && st.name) || '').slice(0, 40); };
+  // army space the fort's barracks adds to the town level's own
+  const fortSpace = () => (hasFort() ? Fort.armySpace() : 0);
   // The town that fights: the one the player is in when it is big enough, else their biggest.
   function baseSector() {
     return cached('baseSector', () => {
@@ -148,7 +156,7 @@ const Battle = (() => {
 
   // ---------------------------------------------------------------- the army
   const spaceOf = units => { let n = 0; for (const k of Object.keys(units || {})) if (BC.ROLES[k]) n += (units[k] || 0) * BC.ROLES[k].space; return n; };
-  const armyCap = () => R.armySpace[townLevel() - 1];
+  const armyCap = () => R.armySpace[townLevel() - 1] + fortSpace();
   const queued = () => { const q = {}; for (const x of P().queue) q[x.role] = (q[x.role] || 0) + 1; return q; };
   const levelCap = () => R.unitLevelCap[townLevel() - 1];
   // a unit fights at its level, or at what the town allows when that is lower (the core refuses an army above the cap)
@@ -632,7 +640,7 @@ const Battle = (() => {
       const r = await this.go('battleMe'); if (!r.ok) return r;
       return { ok: true, trophies: int(r.trophies, 0, 1e6, 0), best: int(r.best, 0, 1e6, 0), wins: int(r.wins, 0, 1e9, 0), losses: int(r.losses, 0, 1e9, 0), shieldUntil: Number(r.shieldUntil) || 0,
         defWins: int(r.defWins, 0, 1e9, 0), defLosses: int(r.defLosses, 0, 1e9, 0), streak: this.streak(r.streak),
-        seasonEndsAt: Number(r.seasonEndsAt) || 0,
+        seasonEndsAt: Number(r.seasonEndsAt) || 0, fortSetup: r.fortSetup === true,
         rewards: (Array.isArray(r.rewards) ? r.rewards : []).filter(x => isObj(x) && typeof x.id === 'string').map(x => ({ id: x.id, kind: x.kind === 'season' ? 'season' : 'league', league: String(x.league || ''), season: x.kind === 'season' ? x.id.slice(7) : undefined, am: int(x.am, 0, 1e6, 0), medals: int(x.medals, 0, 1e6, 0), pack: !!x.pack, server: true })),
         log: (Array.isArray(r.log) ? r.log : []).filter(x => isObj(x) && x.id != null).map(x => ({ id: String(x.id), server: x.id, at: Number(x.at) || 0, kind: x.role === 'defence' ? 'defence' : 'attack', name: this.name(x.opponent, x.nameSeed), real: this.real(x.opponent), seed: x.nameSeed, stars: int(x.stars, 0, 3, 0), pct: int(x.pct, 0, 100, 0), delta: int(x.delta, -99, 99, 0), revenge: x.role === 'defence' && x.revenge === true })) };
     },
@@ -669,6 +677,7 @@ const Battle = (() => {
     if (r.streak && !b.pending.length) { b.streak = r.streak.n; b.bestStreak = Math.max(b.bestStreak, r.streak.best, r.streak.n); }
     followServer(b, r.log, had);
     S.serverRewards = r.rewards; S.serverLog = r.log; S.seasonEndsAt = r.seasonEndsAt;
+    if (hasFort()) Fort.serverSays(r);
     const away = awayReport(b, r.log, r.shieldUntil, now());
     Meta._dirty(); emit('me');
     if (away) emit('away', away);
@@ -678,8 +687,8 @@ const Battle = (() => {
     if (t >= (S.baseLookAt || 0) && t - (S.baseLookAt || 0) < 5000) return;                // looked at every few seconds, sent at most once a minute
     S.baseLookAt = t;
     if (!signedIn() || !unlocked() || t - S.basePushAt < BASE_PUSH_MS) return;
-    const n = normOf(baseSector()); if (!n) return;
-    const st = sectorState(baseSector()), name = String((st && st.name) || '').slice(0, 40), sig = JSON.stringify([name, n]);
+    const n = defNorm(); if (!n) return;
+    const name = defName(), sig = JSON.stringify([name, n]);
     if (sig === S.basePushed) return;
     S.basePushAt = t;
     Net.base(Meta.profile.playerId, name, n).then(r => { if (r.ok) S.basePushed = sig; });
@@ -691,8 +700,8 @@ const Battle = (() => {
     o = o || {};
     if (!signedIn()) return { ok: false, code: 'signed-out' };
     if (!unlocked()) return { ok: false, code: 'locked' };
-    const id = baseSector(), n = normOf(id); if (!n) return { ok: false, code: 'no-base' };
-    const st = sectorState(id), name = String((st && st.name) || '').slice(0, 40), sig = JSON.stringify([name, n]);
+    const n = defNorm(); if (!n) return { ok: false, code: 'no-base' };
+    const name = defName(), sig = JSON.stringify([name, n]);
     S.basePushAt = now();
     let r = await Net.base(Meta.profile.playerId, name, n);
     if (!r.ok && r.status === 429 && o.wait) {
@@ -757,12 +766,12 @@ const Battle = (() => {
     const theirs = o ? o.trophies : Math.max(0, b.trophies + (seed % 121) - 60);
     const base = BC.generateBase({ world: gameId(), trophies: theirs, seed, townIds: typeof MODULES !== 'undefined' ? Object.keys(MODULES) : undefined });
     const name = o && o.name ? o.name : towns.length ? towns[(seed >>> 7) % towns.length] : word('rival', 'Rival Station');   /*ps*/
-    return Object.assign({ id: 'm' + seed.toString(36), server: false, seed, base, opponent: { name, trophies: theirs, league: BC.league(theirs).name }, expiresAt: 0, townLevel: townLevel() }, previews(b.trophies, theirs));
+    return Object.assign({ id: 'm' + seed.toString(36), server: false, seed, base, opponent: { name, trophies: theirs, league: BC.league(theirs).name }, expiresAt: 0, townLevel: townLevel(), extraSpace: fortSpace() }, previews(b.trophies, theirs));
   }
   // a match as the server offered it (Net.match), in the shape the panel and the fight take
   function fromServer(r) {
     const b = P(), pv = previews(b.trophies, r.opponent.trophies);
-    return { id: r.matchId, matchId: r.matchId, server: true, seed: r.seed, base: r.base, opponent: r.opponent, expiresAt: r.expiresAt, townLevel: townLevel(),
+    return { id: r.matchId, matchId: r.matchId, server: true, seed: r.seed, base: r.base, opponent: r.opponent, expiresAt: r.expiresAt, townLevel: townLevel(), extraSpace: fortSpace(),
       win: r.win != null ? r.win : pv.win, lose: r.lose != null ? r.lose : pv.lose, loot: (r.loot || pv.loot).map((l, i) => (l.trophies != null ? l : Object.assign({ trophies: pv.loot[i].trophies }, l))) };
   }
   // ---------------------------------------------------------------- the scout's report on the rival on the card
@@ -775,8 +784,8 @@ const Battle = (() => {
     const list = Array.isArray(m.base.def) ? m.base.def : Object.keys(m.base.def || {}).map(k => m.base.def[k]);
     for (const d of list) if (d && d.id && d.id !== 'trap') { defs[d.id] = (defs[d.id] || 0) + 1; pieces++; }
     let est = null;
-    if (BC.validArmy(army, m.townLevel) === true) {
-      try { const cmds = autoCommands(m.base, army, m.seed, m.townLevel), res = BC.replay({ base: m.base, army, seed: m.seed, commands: cmds, townLevel: m.townLevel }); est = { stars: res.stars, pct: res.pct }; } catch (e) { est = null; }
+    if (BC.validArmy(army, m.townLevel, m.extraSpace) === true) {
+      try { const cmds = autoCommands(m.base, army, m.seed, m.townLevel, m.extraSpace), res = BC.replay({ base: m.base, army, seed: m.seed, commands: cmds, townLevel: m.townLevel, extraSpace: m.extraSpace }); est = { stars: res.stars, pct: res.pct }; } catch (e) { est = null; }
     }
     const odds = !est ? '' : est.stars >= 3 ? 'easy' : est.stars === 2 ? 'good' : est.stars === 1 ? 'even' : est.pct >= 25 ? 'hard' : 'veryhard';
     return { defs, pieces, level: m.base.level, mine: townLevel(), est, odds };
@@ -839,7 +848,7 @@ const Battle = (() => {
     const m = S.match; if (!m) return { ok: false, why: 'no-match' };
     if (S.fighting) return { ok: false, why: 'fighting' };
     if (m.expiresAt && now() > m.expiresAt - 5000) return { ok: false, why: 'expired' };
-    const v = BC.validArmy(armyNow(), townLevel());
+    const v = BC.validArmy(armyNow(), townLevel(), fortSpace());
     return v === true ? { ok: true } : { ok: false, why: v === 'empty army' ? 'empty' : 'army', detail: v };
   }
   async function attack() {
@@ -860,7 +869,7 @@ const Battle = (() => {
     let opened = false;
     try {
       const V = await loadView();
-      opened = V.open({ base: m.base, army, seed: m.seed, world: worldFor(), opponent: m.opponent, mode: 'fight', commands: null, townLevel: m.townLevel, onEnd, onClose() { if (!done) onEnd(null, []); } }) !== false;
+      opened = V.open({ base: m.base, army, seed: m.seed, world: worldFor(), opponent: m.opponent, mode: 'fight', commands: null, townLevel: m.townLevel, extraSpace: m.extraSpace || 0, onEnd, onClose() { if (!done) onEnd(null, []); } }) !== false;
     } catch (e) { opened = false; }
     if (!opened) { S.fighting = false; emit('fight'); return { ok: false, why: 'view' }; }
     return { ok: true };
@@ -888,7 +897,7 @@ const Battle = (() => {
   function finish(m, army, commands) {
     const b = P(), t = now();
     let res = null;
-    try { res = BC.replay({ base: m.base, army, seed: m.seed, commands, townLevel: m.townLevel }); } catch (e) { res = null; }
+    try { res = BC.replay({ base: m.base, army, seed: m.seed, commands, townLevel: m.townLevel, extraSpace: m.extraSpace || 0 }); } catch (e) { res = null; }
     const used = {}; let sent = 0;
     if (res) for (const k of Object.keys(res.used || {})) if (res.used[k] > 0) { used[k] = res.used[k]; sent += res.used[k]; }
     if (!res || (!sent && !m.started)) { S.lastOut = { cancelled: true }; emit('fight'); emit('result', { cancelled: true }); return null; }   // nobody was sent in: the army is whole and nothing counts (a match the server holds as begun is answered all the same)
@@ -966,8 +975,8 @@ const Battle = (() => {
   // ---------------------------------------------------------------- a scripted attack (generated raids on the town, the stand-in fight, tests)
   // Plays an army against a base the way a careful beginner would: everything at one side, the strong ones first, the
   // heroes' abilities once the fight is on. Returns the commands the core took, in order.
-  function autoCommands(base, army, seed, lvl) {
-    const b = BC.create({ base, army, seed, townLevel: lvl }), W = b.W, H = b.H, C = R.CELL;
+  function autoCommands(base, army, seed, lvl, extra) {
+    const b = BC.create({ base, army, seed, townLevel: lvl, extraSpace: extra || 0 }), W = b.W, H = b.H, C = R.CELL;
     const hub = b.S.find(s => s.id === 'hub'); if (!hub) return [];
     // the way in: from the town centre outward in eight directions to the first cell that takes a drop; the side with
     // the fewest defences in reach, then the nearest (the plan of tools/battle-bot.mjs)
@@ -1020,7 +1029,7 @@ const Battle = (() => {
     if (!b.raidAt) { b.raidAt = t + RAID_MS[0] + rand32() % (RAID_MS[1] - RAID_MS[0]); return null; }
     if (t < b.raidAt || t < b.shieldUntil) return null;
     b.raidAt = t + RAID_MS[0] + rand32() % (RAID_MS[1] - RAID_MS[0]);
-    const base = normOf(baseSector()); if (!base || base.level < R.battleFrom) return null;
+    const base = defNorm(); if (!base || base.level < R.battleFrom) return null;   // the fort (BATTLES.md section 21); none until it has its keep
     const seed = rand32(), theirs = Math.max(0, b.trophies + (seed % 81) - 40), A = rivalArmy(theirs, seed), leaders = (BATTLE.rivals && BATTLE.rivals.leaders) || [];
     let commands, res;
     try { commands = autoCommands(base, A.army, seed, A.townLevel); res = BC.replay({ base, army: A.army, seed, commands, townLevel: A.townLevel }); } catch (e) { return null; }
@@ -1042,6 +1051,7 @@ const Battle = (() => {
     if (!b.seen && townLevel() >= R.battleFrom) { b.seen = true; Meta._dirty(); emit('unlocked'); }
     if (b.pending.length && !S.sending && t - S.lastTry > RETRY_MS) sendPending(false);
     pushBase(t);
+    if (hasFort()) Fort.tick(t);
     if (signedIn() && unlocked() && t - S.meAt > 10 * 60e3) refresh();
     localRaid(t);
   }
@@ -1067,7 +1077,9 @@ const Battle = (() => {
     get shieldUntil() { const b = P(); return b && b.shieldUntil > now() ? b.shieldUntil : 0; },
     // a rival and the fight
     get match() { return S.match; }, get fighting() { return S.fighting; }, get lastResult() { return S.lastResult; }, get pending() { return P() ? P().pending.length : 0; },
-    nextFee, find, canAttack, attack, watch, finish, autoCommands, sendPending,
+    nextFee, find, canAttack, attack, watch, finish, autoCommands, sendPending, loadView,
+    // the base raiders meet: the fort (fort.js, BATTLES.md section 21), and the army space its barracks adds
+    defBase: defNorm, fortSpace,
     // the scout's report, the first battle's steps, wins in a row, raids not yet looked at, revenge (BATTLES.md section 15)
     scout, firstSteps, streak: () => { const b = P(), n = b ? b.streak || 0 : 0; return { n, best: b ? Math.max(b.bestStreak || 0, n) : 0, medals: streakMedals(n + 1), next: streakNext(n) }; },
     unseen, isNew, seenLog, get away() { return S.away; }, canRevenge, revenge, REVENGE_MS,

@@ -137,6 +137,12 @@ const BATTLE = {
       'Overseer Bram Holt', 'Captain Talia Ferro', 'Commander Oskar Nyberg', 'Captain Priya Raman', 'Station Master Dario Lenz', 'Commander Ilse Varn',
       'Captain Rafe Okoro', 'Overseer Selma Kade', 'Commander Anton Marek', 'Captain Lina Bakker', 'Station Master Cyrus Vale', 'Commander Esme Dray'],
   },
+  // the outpost (BATTLES.md section 21; js/fort.js): the battle base apart from the station. Names only; its buildings wear
+  // these module pictures (the keep is the hub, the barracks a habitat, the storehouse a warehouse, the watch post security)
+  fort: {
+    names: { fort: 'Outpost', keep: 'Command Core', barracks: 'Barracks Ring', store: 'Supply Depot', watch: 'Sentry Post', gate: 'Airlock' },
+    pictures: {},
+  },
   words: {
     marching: 'Launching at', rivalThe: 'the rival station', tooClose: 'Too close to the station. Send them in outside the red line', place: 'station', ground: 'deck', building: 'module',
     battle: 'Battle', battles: 'Battles', attack: 'Launch', findRival: 'Scan for a Rival', next: 'Next Station',

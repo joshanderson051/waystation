@@ -29,7 +29,10 @@
 (function (root) {
   'use strict';
 
-  const VERSION = 3;
+  // 4 (2026-12-08, BATTLES.md section 21): a defender's base may be a fort (base.fort = 1), normalized by its own rules;
+  // a town base, the fight, the units and every table are exactly as in 3, so a replay recorded with 3 plays the same
+  // (REPLAYS lists the versions whose stored replays this core plays as they were fought).
+  const VERSION = 4, REPLAYS = [3, 4];
   const CELL = 1000, TICK_MS = 100, BORDER = 3;
   const SCOUT_TICKS = 300, FIGHT_TICKS = 1800;
   const MAX_ROWS = 15, MAX_COLS = 25, MIN_ROWS = 5, MIN_COLS = 5, MAX_COMMANDS = 600, MAX_TOWN = 12;
@@ -133,6 +136,20 @@
       { id: 'titan', name: 'Titan', floor: 2600 }, { id: 'legend', name: 'Legend', floor: 3200 },
     ],
     seasonFold: 2000,
+    // The fort (BATTLES.md section 21): the battle base a player builds apart from the town. Its buildings are four of the
+    // ordinary ids, each with one part: the keep is the hub, the barracks a habitat, the storehouse a warehouse and the
+    // watchtower the armed security post. The most of each a town level allows (index = town level - 1); the game's own
+    // limits by fort level are at most these. A barracks adds army space by its level (to the town level's own).
+    fort: {
+      buildings: {
+        hub:       [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+        habitat:   [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+        warehouse: [1, 2, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8],
+        security:  [0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6, 6],
+      },
+      barracksSpace: [3, 6, 10],
+      maxExtraSpace: 10,
+    },
   };
 
   // ---------------------------------------------------------------- small tools
@@ -161,6 +178,7 @@
   // makes the same battle whatever order the client listed it in.
   function normalizeBase(base) {
     if (!base || typeof base !== 'object') fail('no base');
+    if (base.fort === 1 || base.fort === true) return normalizeFort(base);
     const rows = base.rows, cols = base.cols;
     if (!isInt(rows) || !isInt(cols) || rows < MIN_ROWS || rows > MAX_ROWS || cols < MIN_COLS || cols > MAX_COLS) fail('grid size');
     if (!Array.isArray(base.buildings) || base.buildings.length < 1 || base.buildings.length > rows * cols) fail('buildings');
@@ -221,8 +239,92 @@
     return { rows, cols, level, buildings, def };
   }
 
+  // A fort (base.fort = 1; BATTLES.md section 21). The same shape and the same checks as a town, with three differences:
+  // only the four fort buildings may stand (one keep, one barracks, storehouses and watchtowers up to rules.fort), they
+  // need not touch one another (a fort is walls and towers round open yards), and the level is taken as given: a fort's
+  // buildings say nothing about the town level, so whoever stores one holds the level to the town's own (the account
+  // Worker clamps it to the level of the city's last /presence). The answer carries fort: 1, so it normalizes to itself.
+  const FORT_IDS = ['hub', 'habitat', 'warehouse', 'security'];
+  function normalizeFort(base) {
+    const rows = base.rows, cols = base.cols;
+    if (!isInt(rows) || !isInt(cols) || rows < MIN_ROWS || rows > MAX_ROWS || cols < MIN_COLS || cols > MAX_COLS) fail('grid size');
+    if (!Array.isArray(base.buildings) || base.buildings.length < 1 || base.buildings.length > rows * cols) fail('buildings');
+    const level = clampInt(base.level, 1, MAX_TOWN, 1);
+    const at = new Int16Array(rows * cols), all = [];
+    for (const b of base.buildings) {
+      if (!b || typeof b !== 'object' || typeof b.id !== 'string' || FORT_IDS.indexOf(b.id) < 0) fail('not a fort building');
+      if (!isInt(b.r) || !isInt(b.c) || b.r < 0 || b.c < 0 || b.r >= rows || b.c >= cols) fail('building off the grid');
+      const k = b.r * cols + b.c;
+      if (at[k]) fail('two buildings on one cell');
+      at[k] = 1;
+      all.push({ id: b.id, r: b.r, c: b.c, lvl: clampInt(b.lvl, 1, 3, 1) });
+    }
+    if (all.filter(b => b.id === 'hub').length !== 1) fail(all.some(b => b.id === 'hub') ? 'two hubs' : 'no hub');
+    all.sort((a, b) => a.r - b.r || a.c - b.c);
+    const room = {}, buildings = [];
+    for (const id of FORT_IDS) room[id] = rules.fort.buildings[id][level - 1];
+    for (const b of all) { if (room[b.id] > 0) { room[b.id]--; buildings.push(b); } else at[b.r * cols + b.c] = 0; }   // more than the level allows: left out, the cell free
+    let raw = base.def == null ? [] : base.def;
+    if (!Array.isArray(raw)) {
+      if (typeof raw !== 'object') fail('defences');
+      const list = [];
+      for (const key of Object.keys(raw)) {
+        const m = /^(\d{1,3}),(\d{1,3})$/.exec(key), v = raw[key];
+        if (!m || !v || typeof v !== 'object') fail('defence key');
+        list.push({ id: v.id, r: Number(m[1]), c: Number(m[2]), lvl: v.lvl });
+      }
+      raw = list;
+    }
+    if (raw.length > rows * cols) fail('defences');
+    const pieces = [];
+    for (const d of raw) {
+      if (!d || typeof d !== 'object' || typeof d.id !== 'string' || DEF_IDS.indexOf(d.id) < 0) fail('unknown defence');
+      if (!isInt(d.r) || !isInt(d.c) || d.r < 0 || d.c < 0 || d.r >= rows || d.c >= cols) fail('defence off the grid');
+      const k = d.r * cols + d.c;
+      if (at[k]) fail('a defence on a taken cell');
+      at[k] = 2;
+      pieces.push({ id: d.id, r: d.r, c: d.c, lvl: clampInt(d.lvl, 1, rules.defLevelCap[level - 1], 1) });
+    }
+    pieces.sort((a, b) => a.r - b.r || a.c - b.c);
+    const left = {}, def = [];
+    for (const id of DEF_IDS) left[id] = rules.defCount[id][level - 1];
+    for (const d of pieces) if (left[d.id] > 0) { left[d.id]--; def.push(d); }
+    return { rows, cols, level, buildings, def, fort: 1 };
+  }
+  // The army space a fort's barracks adds (0 for a town, or a fort without one). base: what normalizeBase answered.
+  function fortSpace(base) {
+    if (!base || !(base.fort === 1 || base.fort === true) || !Array.isArray(base.buildings)) return 0;
+    const b = base.buildings.find(x => x && x.id === 'habitat');
+    return b ? rules.fort.barracksSpace[clampInt(b.lvl, 1, 3, 1) - 1] : 0;
+  }
+  // Whether a fort's keep stands behind a closed ring: nobody walking in from outside the grid (in eight directions, as
+  // units walk) reaches a cell beside the keep without passing a building, a wall or another standing piece (a trap does
+  // not block; a gate is open ground). -> { keep, closed, towers }
+  function fortShape(base) {
+    const n = normalizeBase(base), R = n.rows, C = n.cols, block = new Uint8Array(R * C);
+    for (const b of n.buildings) block[b.r * C + b.c] = 1;
+    for (const d of n.def) if (d.id !== 'trap') block[d.r * C + d.c] = 1;
+    const hub = n.buildings.find(b => b.id === 'hub'), seen = new Uint8Array(R * C), q = [];
+    for (let r = 0; r < R; r++) for (let c = 0; c < C; c++) if ((r === 0 || c === 0 || r === R - 1 || c === C - 1) && !block[r * C + c]) { seen[r * C + c] = 1; q.push(r * C + c); }
+    let open = false;
+    for (let i = 0; i < q.length && !open; i++) {
+      const r = Math.floor(q[i] / C), c = q[i] - r * C;
+      if (Math.abs(r - hub.r) <= 1 && Math.abs(c - hub.c) <= 1) open = true;
+      for (let k = 0; k < 8; k++) {
+        const r2 = r + DY[k], c2 = c + DX[k], j = r2 * C + c2;
+        if (r2 < 0 || c2 < 0 || r2 >= R || c2 >= C || seen[j] || block[j]) continue;
+        if (k >= 4 && (block[r * C + c2] || block[r2 * C + c])) continue;      // as units walk: a corner is passed only with both sides open
+        seen[j] = 1; q.push(j);
+      }
+    }
+    // a keep on the edge of the grid is open to the field itself
+    if (hub.r === 0 || hub.c === 0 || hub.r === R - 1 || hub.c === C - 1) open = true;
+    return { keep: !!hub, closed: !open, towers: n.def.filter(d => d.id === 'tower').length, fort: !!n.fort };
+  }
+
   // army = { units:{role:count}, levels:{role:lvl}, heroes:[role..], abilities:{hero:ability} } -> true or why not
-  function validArmy(army, townLevel) {
+  // extra: army space a fort's barracks adds (fortSpace), to rules.fort.maxExtraSpace at most
+  function validArmy(army, townLevel, extra) {
     if (!army || typeof army !== 'object') return 'no army';
     const L = clampInt(townLevel, 1, MAX_TOWN, 1);
     const units = army.units == null ? {} : army.units, levels = army.levels == null ? {} : army.levels;
@@ -235,7 +337,7 @@
       if (!isInt(n) || n < 0 || n > 1000) return 'count of ' + k;
       space += n * ROLES[k].space; any += n;
     }
-    if (space > rules.armySpace[L - 1]) return 'too many units for town level ' + L;
+    if (space > rules.armySpace[L - 1] + clampInt(extra, 0, rules.fort.maxExtraSpace, 0)) return 'too many units for town level ' + L;
     const cap = rules.unitLevelCap[L - 1];
     for (const k of Object.keys(levels)) {
       if (!own(ROLES, k)) return 'unknown role ' + k;
@@ -265,7 +367,7 @@
   function create(opts) {
     if (!opts || typeof opts !== 'object') fail('no battle');
     const base = normalizeBase(opts.base);
-    const ok = validArmy(opts.army, opts.townLevel == null ? MAX_TOWN : opts.townLevel);
+    const ok = validArmy(opts.army, opts.townLevel == null ? MAX_TOWN : opts.townLevel, opts.extraSpace);
     if (ok !== true) fail(ok);
     const army = opts.army, W = base.cols + 2 * BORDER, H = base.rows + 2 * BORDER;
     const b = {
@@ -1062,8 +1164,8 @@
   }
 
   root.BattleCore = {
-    VERSION, ROLES, DEFENCES, ABILITIES, BUILDINGS, rules,
-    buildingHp, normalizeBase, validArmy, create, command, step, result, replay, generateBase,
+    VERSION, REPLAYS, ROLES, DEFENCES, ABILITIES, BUILDINGS, rules,
+    buildingHp, normalizeBase, fortSpace, fortShape, validArmy, create, command, step, result, replay, generateBase,
     trophyChange, league, loot, tierFor, canDrop, cellToPos,
   };
 })(typeof globalThis !== 'undefined' ? globalThis : self);

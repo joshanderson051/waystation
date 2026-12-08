@@ -130,7 +130,7 @@ const BattlePanel = (() => {
   // ---------------------------------------------------------------- the panel
   function panel(host, ctx) {
     M.ui = ctx.ui;
-    const TABS = [['attack', W('attack', 'Attack')], ['army', W('army', 'Army')], ['defences', W('defences', 'Defences')], ['league', W('league', 'League')], ['log', W('log', 'Log')]];
+    const TABS = [['attack', W('attack', 'Attack')], ['army', W('army', 'Army')], ['defences', hasFort() ? Fort.word() : W('defences', 'Defences')], ['league', W('league', 'League')], ['log', W('log', 'Log')]];
     const F = frame(host, { id: 'battle', title: W('battles', 'Battles'), sub: '', tabs: TABS.map(([id, label]) => ({ id, label })), tab: M.tab }, ctx), sig = {};
     host.classList.add('bt-panel');
     if (!host._btShield) { host._btShield = true; host.addEventListener('click', shielded, true); }   // section 17: see cellClick
@@ -306,7 +306,8 @@ const BattlePanel = (() => {
     // ---------------------------------------------------------- Defences (BATTLES.md section 17: building them, guided)
     // From the top: what is going on now (a proposed layout, the piece picked, the piece being placed, or the first
     // placement's three steps), the defence at a glance, then every piece with its Place button. One button leads.
-    const renderDefences = () => {
+    const renderDefences = () => { if (hasFort()) { paint(F.body, fortTab(), sig, 'def'); return; } renderTownDefences(); };
+    const renderTownDefences = () => {
       const counts = Battle.defCounts(), here = Battle.levelOf(), s = ctx.state(), away = Battle.baseSector() !== s.sector;
       const guide = Battle.defGuide(), gl = Battle.defGlance(), sel = M.sel && Battle.pieceAt(M.sel.r, M.sel.c);
       let h = '';
@@ -443,6 +444,8 @@ const BattlePanel = (() => {
       if ((b = t('[data-act]'))) act(b.dataset.act, b);
     });
     const act = (a, btn) => {
+      if (a === 'fort-open' || a === 'fort-test') { openFort(a === 'fort-test' ? { test: true } : {}); return; }
+      if (a === 'fort-skip') { Fort.guideSkip(); render(); return; }
       if (a === 'find' || a === 'next') busy(async () => { const r = await Battle.find({ next: a === 'next' }); if (!r.ok) toast(why(r), 'warn'); else ctx.sound.click(); });
       else if (a === 'attack') { const c = Battle.canAttack(); if (!c.ok) { toast(why(c), 'warn'); if (c.why === 'expired') act('find'); return; } Battle.attack().then(r => { if (!r.ok) toast(why(r), 'warn'); }); }
       else if (a === 'finish') { const r = Battle.finishTraining(); if (!r.ok) toast(r.why === 'am' ? 'Not enough Antimatter' : why(r), 'warn'); else ctx.sound.click(); render(); }
@@ -541,8 +544,46 @@ const BattlePanel = (() => {
     M.placing = id || null; M.sel = null; M.moving = false; M.proposal = null; M.pick = false; M.last = null;
     if (M.ui && M.ui.phone) M.ui.setPeek(!!M.placing);
   }
-  // the Battle panel's first view: the way to the defences, said plainly, with how many stand
+  // ---------------------------------------------------------------- the fort (BATTLES.md section 21; fort.js, ui/fort-editor.js)
+  const hasFort = () => typeof Fort !== 'undefined' && !!Fort && !!Fort.on;
+  function openFort(o) {
+    const ui = M.ui;
+    Fort.open(o || {}).then(r => { if (!r.ok) toast(r.why === 'fighting' ? 'Finish the battle first' : r.why === 'locked' ? `${W('battles', 'Battles')} open at town level ${R.battleFrom}` : 'The ' + Fort.word().toLowerCase() + ' could not be opened. Try again in a moment.', 'warn'); });
+    if (ui && ui.phone && ui.panel === 'battle') ui.setPeek && ui.setPeek(false);
+  }
+  const fortWords = s => (s.none ? `No ${Fort.nameOf('keep').toLowerCase()} yet` : s.word === 'strong' ? 'Strong' : s.word === 'fair' ? 'Fair' : 'Weak');
+  function fortMeter(s) {
+    return `<span class="btf-meter" data-w="${s.none ? 'none' : s.word}"><span class="btf-meter-bar"><i style="width:${s.none ? 0 : Math.max(4, s.score)}%"></i></span><b class="num">${s.none ? '\u2013' : s.score}</b><span>${fortWords(s)}${s.ready || s.none ? '' : '\u2026'}</span></span>`;
+  }
+  // the first view: the way into the fort, with its strength; the steps of the first setup while they are open
   function defendEntry() {
+    if (!hasFort()) return townEntry();
+    const s = Fort.strength(), g = Fort.guide(), fw = Fort.word();
+    const line = s.none ? `Raiders meet your ${esc(fw.toLowerCase())}, never your ${N.town}. Raise its ${esc(Fort.nameOf('keep').toLowerCase())} to begin.` : g && !g.done ? `Step ${Math.min(3, g.step)} of 3: ${g.step === 2 ? `close a ring of ${esc(Fort.nameOf('wall').toLowerCase())}` : g.step === 3 ? `place a ${esc(Fort.nameOf('tower').toLowerCase())}` : 'raise the ' + esc(Fort.nameOf('keep').toLowerCase())}. A shield and an hour of income when it is done.` : s.word === 'weak' ? `A raider of your level wins ${s.stars} star${s.stars === 1 ? '' : 's'}. Strengthen it.` : `Raiders of your level win ${s.stars} star${s.stars === 1 ? '' : 's'} at most.`;
+    return `<button type="button" class="btd-entry btf-entry${s.none || s.word === 'weak' ? ' none' : ''}" data-act="fort-open"><span class="btd-entry-ic">${glyph('shield', 24)}</span>` +
+      `<span class="btd-entry-main"><b>Your ${esc(fw)}</b>${fortMeter(s)}<span>${line}</span></span><span class="btd-entry-n"><i>Open</i></span></button>`;
+  }
+  // the Fort tab: the fort at a glance, the test attack's last word, and the way in
+  function fortTab() {
+    const s = Fort.strength(), g = Fort.guide(), c = Fort.counts(), fw = esc(Fort.word()), T = Fort.lastTest, sp = Fort.armySpace();
+    let h = `<div class="btf-card"><div class="btf-head"><span class="btd-entry-ic">${glyph('shield', 26)}</span><div><b>Your ${fw}</b><span class="micro">Level ${Fort.level()} \u00b7 ${Fort.side()} \u00d7 ${Fort.side()}${sp ? ` \u00b7 +${sp} army room` : ''}</span></div></div>` +
+      `<p class="btf-lead">Raiders attack your ${fw.toLowerCase()}, never your ${N.town}. Nothing is ever taken: a raid you hold off wins you ${esc(W('trophies', 'Trophies').toLowerCase())}${Fort.FORT_PAY.heldMedals ? `, and the first each day ${Fort.FORT_PAY.heldMedals} ${esc(W('medals', 'Medals').toLowerCase())}` : ''}.</p>` +
+      `<div class="btf-strength"><span class="tile-lbl">Strength</span>${fortMeter(s)}<span class="micro">${s.none ? 'Raise the ' + esc(Fort.nameOf('keep').toLowerCase()) + ' first.' : `A raider of your level wins ${s.stars} star${s.stars === 1 ? '' : 's'} and ${s.pct}% at most.`}</span></div>`;
+    if (g && !g.done) {
+      const st = (n, done, text) => `<li class="${done ? 'done' : g.step === n ? 'now' : ''}"><i>${done ? icon('check', 12) : n}</i><span>${text}</span></li>`;
+      h += `<div class="btd-guide"><div class="btd-guide-top"><span class="tile-lbl">Build your ${fw.toLowerCase()} \u00b7 step ${Math.min(3, g.step)} of 3</span><button type="button" class="linkish" data-act="fort-skip">Skip</button></div>` +
+        `<ol class="bt-steps">${st(1, g.keep, `Raise the <b>${esc(Fort.nameOf('keep'))}</b>`)}${st(2, g.closed, `Close a ring of <b>${esc(Fort.nameOf('wall'))}</b> round it`)}${st(3, g.tower, `Place a <b>${esc(Fort.nameOf('tower'))}</b>`)}</ol>` +
+        `<p class="btd-fine micro">When it is done: a shield for ${Fort.FORT_PAY.setupShieldHours} hours and an hour of income.</p></div>`;
+    }
+    h += `<div class="btf-acts"><button type="button" class="btn big primary bt-wide" data-act="fort-open">${glyph('shield', 16)}<span>Open your ${fw.toLowerCase()}</span></button>` +
+      `<button type="button" class="btn big bt-wide" data-act="fort-test"${s.none ? ' aria-disabled="true"' : ''}><span>Test attack</span></button></div>`;
+    h += shelf('What stands', '') + `<div class="btd-kinds btf-kinds">` + ['keep', 'barracks', 'wall', 'tower', 'artillery', 'guard', 'trap', 'watch', 'store', 'gate'].map(id => { const lim = Fort.limit(id); return `<span class="btd-kind${!lim ? ' locked' : c[id] >= lim ? ' full' : !c[id] ? ' none' : ''}"><b class="num">${c[id]}/${lim}</b><small>${esc(Fort.nameOf(id))}</small></span>`; }).join('') + `</div>`;
+    if (Fort.spare.length) h += `<p class="bt-note">${icon('info', 14)}<span>${Fort.spare.length} piece${Fort.spare.length === 1 ? '' : 's'} from your ${N.town} wait to be placed in your ${fw.toLowerCase()}, for nothing.</span></p>`;
+    if (T && T.runs) h += `<p class="btd-fine micro">Last test attack: ${T.runs.map(r => `${r.stars} star${r.stars === 1 ? '' : 's'} ${r.pct}%`).join(', ')}.</p>`;
+    return h;
+  }
+  // (a game without fort.js: the town's own pieces, as before)
+  function townEntry() {
     const gl = Battle.defGlance(), none = !gl.placed, line = !gl.allowed ? `${esc(W('defences', 'Defences'))} open at ${N.town} level 2.` : none ? `Walls and towers fight off raids while you are away. None stand yet.` : weakLine(gl)[1];
     return `<button type="button" class="btd-entry${none ? ' none' : ''}" data-tabgo="defences"><span class="btd-entry-ic">${glyph('shield', 24)}</span>` +
       `<span class="btd-entry-main"><b>Defend your ${N.town}</b><span>${line}</span></span>` +
@@ -695,6 +736,20 @@ const BattlePanel = (() => {
   // each does, how many may stand at this town level, or from which level it opens. A tap goes to placing it.
   function lockLevel(id) { const first = R.defCount[id].findIndex(x => x > 0) + 1; return !Battle.unlocked() ? Math.max(R.battleFrom, first) : Battle.defLimit(id) < 1 ? Math.max(2, first) : 0; }
   function buildShelf() {
+    if (hasFort()) {
+      const open = Battle.unlocked(), c = Fort.counts(), fw = Fort.word();
+      let h = shelf(W('defences', 'Defences'), open ? `in your ${esc(fw.toLowerCase())}` : `${GLYPH.sq} Locked ${MIDDOT} ${N.town} level ${R.battleFrom}`, { cls: 'tier-head btd-shelf' + (open ? '' : ' locked'), tagCls: open ? '' : 'warn' });
+      h += `<p class="btd-build-lead">Defences stand in your ${esc(fw.toLowerCase())}, apart from the ${N.town}: raiders attack it, never the ${N.town} itself. Nothing is ever taken from you.</p>`;
+      h += `<button type="button" class="btn big primary bt-wide btf-open" data-bfort="1"${open ? '' : ' aria-disabled="true"'}>${glyph('shield', 16)}<span>Open your ${esc(fw.toLowerCase())}</span></button>`;
+      for (const id of Battle.DEF_IDS) {
+        const d = defDef(id), lim = open ? Fort.limit(id) : R.defCount[id][R.battleFrom - 1], n = open ? c[id] : 0, lock = !open || lim < 1 ? Math.max(R.battleFrom, R.defCount[id].findIndex(x => x > 0) + 1) : 0, cost = Battle.defCost(id, 1);
+        h += `<div class="card bcard btd-bcard${lock ? ' locked' : ''}" data-bdef="${id}" title="${esc(DEF_TEXT[id])}" role="button" tabindex="0"><i class="spine"></i>${defPortrait(id, 1, 64)}` +
+          `<div class="card-main"><div class="name">${esc(d.name)}${lock ? '' : ` <span class="tag">${n} / ${lim}</span>`}</div>` +
+          `<div class="card-meta">${lock ? `<span class="m lock">${icon('lock', 12)}${N.Town} level ${lock}</span>` : `<span class="m">Built in your ${esc(fw.toLowerCase())}</span>`}</div>` +
+          `<div class="desc">${esc(DEF_TEXT[id])}</div></div><div class="card-side"><div class="cost">${Fmt.n(cost)}</div></div></div>`;
+      }
+      return h;
+    }
     const open = Battle.unlocked(), counts = Battle.defCounts(), s = Sim.state, gl = Battle.defGlance();
     let h = shelf(W('defences', 'Defences'), open ? `${gl.placed} / ${gl.allowed} placed` : `${GLYPH.sq} Locked ${MIDDOT} ${N.town} level ${R.battleFrom}`, { cls: 'tier-head btd-shelf' + (open ? '' : ' locked'), tagCls: open ? '' : 'warn' });
     h += `<p class="btd-build-lead">Guard the ${N.town} against raids by other players. Nothing is ever taken from you: a raid that fails wins you ${esc(W('trophies', 'Trophies').toLowerCase())}.</p>`;
@@ -711,10 +766,21 @@ const BattlePanel = (() => {
   // at the top of the Build menu, once battles are open: the way down to that shelf, with how many stand
   function buildJump() {
     if (!Battle.unlocked()) return '';
+    if (hasFort()) { const s = Fort.strength(); return `<button type="button" class="btd-jump${s.none || s.word === 'weak' ? ' none' : ''}" data-bfort="1">${glyph('shield', 18)}<span><b>Your ${esc(Fort.word().toLowerCase())}</b> ${esc(fortWords(s))}${s.none ? '' : ` ${s.score}`}</span><i>Open</i></button>`; }
     const gl = Battle.defGlance();
     return `<button type="button" class="btd-jump${gl.placed ? '' : ' none'}" data-bjump="1">${glyph('shield', 18)}<span><b>${esc(W('defences', 'Defences'))}</b> ${gl.placed} / ${gl.allowed} placed</span><i>Show</i></button>`;
   }
   function buildClick(e) {
+    if (hasFort()) {
+      const go = e.target.closest('[data-bfort]'), card = e.target.closest('.btd-bcard[data-bdef]');
+      if (!go && !card) return false;
+      if (!Battle.unlocked()) { Sound.error(); M.ui.toast(`${W('battles', 'Battles')} open at ${N.town} level ${R.battleFrom}`, 'warn', { chip: W('defences', 'Defences') }); return true; }
+      if (EngineAdapter.placing()) M.ui.place(null);
+      const id = card ? card.dataset.bdef : null;
+      if (id && Fort.limit(id) < 1) { Sound.error(); M.ui.toast(`${defDef(id).name} opens at a higher ${N.town} level`, 'warn', { chip: W('defences', 'Defences') }); return true; }
+      Sound.click(); openFort(id && Fort.counts()[id] < Fort.limit(id) ? { pick: id } : {});
+      return true;
+    }
     const jump = e.target.closest('[data-bjump]');
     if (jump) { const to = jump.parentNode.querySelector('.btd-shelf'), calm = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches; if (to) to.scrollIntoView({ block: 'start', behavior: calm ? 'auto' : 'smooth' }); Sound.click(); return true; }
     const card = e.target.closest('.btd-bcard[data-bdef]'); if (!card || !M.ui) return false;
@@ -738,9 +804,19 @@ const BattlePanel = (() => {
   }
 
   // ---------------------------------------------------------------- the HUD: the rail button, More, the key, results and promotions
-  function hudBadge() { if (!Battle.unlocked()) return { n: 0, cls: '' }; const n = Battle.rewards().length + Battle.unseen(); return { n: n || 0, cls: 'amber' }; }
+  function hudBadge() { if (!Battle.unlocked()) return { n: 0, cls: '' }; const n = Battle.rewards().length + Battle.unseen(); if (!n && hasFort() && Fort.weak()) return { n: '!', cls: 'rose' }; return { n: n || 0, cls: 'amber' }; }
+  function syncFab(on) {
+    if (!hasFort()) return;
+    let b = $('#fort-fab');
+    if (!b) { document.body.insertAdjacentHTML('beforeend', `<button type="button" id="fort-fab" class="glass" hidden aria-label="Your ${esc(Fort.word().toLowerCase())}">${glyph('shield', 22)}<span class="fort-fab-lbl">${esc(Fort.word())}</span><span class="fort-fab-dot" hidden></span></button>`); b = $('#fort-fab'); b.addEventListener('click', () => { Sound.click(); openFort({}); }); }
+    const weak = on && Fort.weak(), hide = !on || (M.ui && M.ui.panel && M.ui.phone);
+    if (b.hidden !== !!hide) b.hidden = !!hide;
+    const dot = b.querySelector('.fort-fab-dot'); if (dot.hidden !== !weak) dot.hidden = !weak;
+    b.classList.toggle('weak', !!weak);
+  }
   function syncUnlock(ui) {
     const on = Battle.unlocked();
+    syncFab(on);
     if (document.body.hasAttribute('data-battle') !== on) document.body.toggleAttribute('data-battle', on);
     const i = MORE_PANELS.indexOf('battle');
     if (on && i < 0) MORE_PANELS.unshift('battle'); else if (!on && i >= 0) MORE_PANELS.splice(i, 1);
@@ -792,11 +868,14 @@ const BattlePanel = (() => {
       if (!d) return;
       if (d.kind === 'unlocked' && ui.started) { syncUnlock(ui); ui.toast(`${W('battles', 'Battles')} are open: raise an army and raid a rival station`, 'gold', { chip: W('battle', 'Battle'), ms: 9000, action: { label: 'Open', fn: () => ui.openPanel('battle') } }); const b = $('.rail-btn[data-panel="battle"]'); if (b) b.classList.add('pulse'); }
       else if (d.kind === 'result') onResult(ui, d);
+      else if (d.kind === 'raided' && ui.started && hasFort()) { const e = d.entry, fw = Fort.word(); ui.toast(e.stars ? `Your ${fw.toLowerCase()} fell to ${e.name}: ${e.delta} ${W('trophies', 'Trophies').toLowerCase()}. Nothing was taken. Strengthen it.` : `Your ${fw.toLowerCase()} held against ${e.name}: +${e.delta} ${W('trophies', 'Trophies').toLowerCase()}${e.heldMedals ? `, +${e.heldMedals} ${W('medals', 'Medals').toLowerCase()} (the first held raid today)` : ''}`, e.stars ? 'warn' : 'good', { chip: W('battle', 'Battle'), ms: 9000, action: { label: e.stars ? 'Strengthen' : fw, fn: () => openFort({}) } }); }
       else if (d.kind === 'raided' && ui.started) { const e = d.entry; ui.toast(e.stars ? `${e.name} raided your station: ${e.delta} ${W('trophies', 'Trophies').toLowerCase()}. Nothing was taken.` : `Your defences held against ${e.name}: +${e.delta} ${W('trophies', 'Trophies').toLowerCase()}`, e.stars ? 'warn' : 'good', { chip: W('battle', 'Battle'), ms: 8000, action: { label: W('replay', 'Replay'), fn: () => Battle.watch(e) } }); }
+      else if (d.kind === 'fort' && d.what === 'reward' && ui.started && !(window.FortEditor && FortEditor.state && FortEditor.state.view)) ui.toast(`Your ${Fort.word().toLowerCase()} is built: a shield for ${d.shieldHours} hours${d.money ? ` and ${Fmt.n(d.money)}` : ', and a reward on its way'}`, 'gold', { chip: W('battle', 'Battle'), ms: 8000 });
       else if (d.kind === 'away' && ui.started && ui.panel !== 'battle') {
         const T = W('trophies', 'Trophies').toLowerCase(), sign = d.delta > 0 ? '+' : d.delta < 0 ? GLYPH.minus : '';
-        const what = d.n === 1 ? (d.lost ? 'Your station was raided while you were away' : 'Your defences held off a raid while you were away') : `${d.n} raids on your station while you were away: ${d.held} held off`;
-        ui.toast(`${what}. ${sign}${Fmt.n(Math.abs(d.delta))} ${T}. Nothing was taken.${d.revenge ? ' You can take revenge.' : ''}`, d.lost ? 'warn' : 'good', { chip: W('battle', 'Battle'), ms: 10000, action: { label: W('log', 'Log'), fn: () => BattlePanel.open('log') } });
+        const pl = hasFort() ? Fort.word().toLowerCase() : 'station';
+        const what = d.n === 1 ? (d.lost ? `Your ${pl} fell to a raid while you were away` : `Your ${pl} held off a raid while you were away`) : `${d.n} raids on your ${pl} while you were away: ${d.held} held off`;
+        ui.toast(`${what}. ${sign}${Fmt.n(Math.abs(d.delta))} ${T}. Nothing was taken.${d.lost && hasFort() ? ' Strengthen it.' : d.revenge ? ' You can take revenge.' : ''}`, d.lost ? 'warn' : 'good', { chip: W('battle', 'Battle'), ms: 10000, action: d.lost && hasFort() ? { label: 'Strengthen', fn: () => openFort({}) } : { label: W('log', 'Log'), fn: () => BattlePanel.open('log') } });
       }
       else if (d.kind === 'trained' && ui.started && !Battle.queue.length && ui.panel !== 'battle') ui.toast(`Your ${W('army', 'Army').toLowerCase()} is trained and waiting`, 'good', { chip: W('battle', 'Battle'), action: { label: 'Open', fn: () => ui.openPanel('battle') } });
       else if (d.kind === 'spoils' && ui.started) ui.toast(`${W('loot', 'Loot')} from your battle has arrived`, 'good', { chip: W('battle', 'Battle') });

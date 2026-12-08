@@ -1,6 +1,11 @@
 // ============================================================
 // BUILD THE AGES / PORT SOLACE — ui/admin-base.js: the owner's tools behind the admin console (BATTLES.md section 16).
-//   Build the best base   a planner lays out the region's town: every building at level 3 for the most income the game's
+//   Build the best fort   (BATTLES.md section 21) the fort, the battle base apart from the town, as large as the town
+//                         level allows, every building and piece the levels allow at the top level each may reach, laid
+//                         out by fort.js's planner (Fort.planBest: seeded layouts scored by the real battle core against
+//                         three standard raids) and built through Fort.expand, Fort.place and Fort.upgrade. The town is
+//                         not touched. Undo puts the fort back as it was.
+//   (Build the best base  the earlier tool, kept for the code that calls it: a planner lays out the region's town: every building at level 3 for the most income the game's
 //                         own formulas give with power, people and food in balance, and the strongest defence the town
 //                         level allows, picked from seeded candidates by running the real battle core against a set of
 //                         standard attacks. It is then built through the game's own functions (Sim.place, Meta.upgradeModule,
@@ -107,6 +112,7 @@ var AdminBase = (() => {
         battle: { army: clone(b.army), levels: clone(b.levels), queue: clone(b.queue), rest: clone(b.rest), medals: b.medals } };
       if (p.kit !== undefined) A.backup.kit = clone(p.kit);
     }
+    if (b.fort && A.backup.fort === undefined) A.backup.fort = clone(b.fort);   // the fort (BATTLES.md section 21), as it stood
     for (const id of ids) {
       if (A.backup.sectors[id] || !p.sectors[id]) continue;
       A.backup.sectors[id] = clone(p.sectors[id]);
@@ -128,6 +134,7 @@ var AdminBase = (() => {
         if (B.def[id]) b.def[id] = clone(B.def[id]); else delete b.def[id];
       }
       for (const k of ['army', 'levels', 'queue', 'rest']) b[k] = clone(B.battle[k]);
+      if (B.fort !== undefined) b.fort = clone(B.fort);
       b.medals = B.battle.medals;
       p.credits = B.credits; p.am = B.am; p.rank = clone(B.rank); p.stats = clone(B.stats);
       if (B.kit !== undefined) p.kit = clone(B.kit);
@@ -538,7 +545,7 @@ var AdminBase = (() => {
       power: [T.produced, T.used], efficiency: T.efficiency, short: W ? W.short : 0, jobs: W ? W.jobs : 0, residents: s.residents, homes: T.homes,
       amenity: Math.round(Sim.amenity(T, s).score * 100) / 100, rate: Math.round(Meta.totalRate()), kinds: kinds.size, ring: s.plot ? s.plot.ring : 0, rings: Sim.plotRingsOf(s).length };
   }
-  const scoreNow = () => { const n = Battle.normBase(); return n ? scoreBase(n, attackSet(FULL)) : null; };
+  const scoreNow = () => { const n = Battle.defBase ? Battle.defBase() : Battle.normBase(); return n ? scoreBase(n, attackSet(FULL)) : null; };   // the base raiders meet: the fort (section 21)
 
   // o: { all: every region the player owns, onStep(text) }
   async function build(o) {
@@ -582,6 +589,54 @@ var AdminBase = (() => {
       return out;
     } catch (e) {
       try { writeGrants('best-base'); redraw(); Meta.save(); } catch (e2) { /* the town is as far as it got; Undo has the one from before */ }
+      return { ok: false, why: 'error', message: String((e && e.message) || e), undo: hasBackup() };
+    } finally { busy = false; }
+  }
+
+  // ---------------------------------------------------------------- Build the best fort (BATTLES.md section 21)
+  // The fort as large as the town level allows, every building and piece the levels allow at the top level each may
+  // reach, on the planner's best layout. What it costs is granted (and logged), so the wallet ends where it began; the
+  // fort from before is kept for Undo; the town is not touched. -> { ok, placed, score, stars, pct, level, size, town, top, tried }
+  const fortOn = () => typeof Fort !== 'undefined' && !!Fort && !!Fort.on;
+  async function buildFort(o) {
+    o = o || {};
+    if (!allowed()) return { ok: false, why: 'locked' };
+    if (!ready() || !fortOn()) return { ok: false, why: 'not-ready' };
+    if (busy) return { ok: false, why: 'busy' };
+    if (Meta.stoodDown) return { ok: false, why: 'tab' };
+    if (Battle.fighting) return { ok: false, why: 'fighting' };
+    if (!Battle.unlocked()) return { ok: false, why: 'fort-locked' };
+    busy = true;
+    const say = t => { if (typeof o.onStep === 'function') o.onStep(t); };
+    try {
+      backup([]);
+      openPurse();
+      const F = Fort, f = Meta.profile.battle.fort, town = Battle.townLevel();
+      if (!f.guide) { f.guide = 1; f.paid = 1; }                    // an admin build is no first setup: nothing is paid for it
+      quiet(() => { for (let x = F.expandInfo(); !x.max && !x.locked; x = F.expandInfo()) { needCredits(x.money); if (!F.expand().ok) break; } });
+      const want = {}, lvls = {};
+      for (const id of F.ITEMS) { want[id] = F.limit(id); lvls[id] = F.levelCap(id); }
+      const best = await F.planBest(want, lvls, { onStep: (i, n) => say(`Trying layout ${i} of ${n}`), finalists: 4, unitLevel: R().unitLevelCap[town - 1] });   // planned against the strongest raids the town level meets
+      if (!best) return { ok: false, why: 'no-layout' };
+      say('Building');
+      await tick();
+      let placed = 0, fails = 0;
+      quiet(() => {
+        f.at = {}; f.spare = [];                                      // the fort from before is in the backup
+        for (const d of best.layout) {
+          needCredits(F.cost(d.id, 1));
+          if (!F.place(d.id, d.r, d.c).ok) { fails++; continue; }
+          placed++;
+          for (let u = F.upgradeInfo(d.r, d.c); u && !u.max && !u.locked; u = F.upgradeInfo(d.r, d.c)) { needCredits(u.money); if (!F.upgrade(d.r, d.c).ok) break; }
+        }
+      });
+      const t = F.test(), g = writeGrants('best-fort');
+      logAct('best-fort', { placed, fails, score: t ? t.score : null, level: F.level(), size: F.side(), town, granted: g });
+      redraw();
+      Meta.save();
+      return { ok: true, placed, fails, score: t ? t.score : null, stars: t ? t.stars : null, pct: t ? t.pct : null, level: F.level(), size: F.side(), town, top: town >= LEVEL, tried: best.tried, undo: hasBackup(), granted: g };
+    } catch (e) {
+      try { writeGrants('best-fort'); redraw(); Meta.save(); } catch (e2) { /* the fort is as far as it got; Undo has the one from before */ }
       return { ok: false, why: 'error', message: String((e && e.message) || e), undo: hasBackup() };
     } finally { busy = false; }
   }
@@ -693,7 +748,7 @@ var AdminBase = (() => {
   }
   function serverNote(sv) {
     if (!sv || sv.where === 'save') return ' Signed out: kept in this save on this device only.';
-    if (sv.save && sv.base !== false) return sv.base ? ' Saved to your account, and your battle base (the town rivals attack) is updated.' : ' Saved to your account.';
+    if (sv.save && sv.base !== false) return sv.base ? ` Saved to your account, and your battle base (the ${fortOn() ? Fort.word().toLowerCase() : townWord()} rivals attack) is updated.` : ' Saved to your account.';
     const what = !sv.save && sv.base === false ? 'the save and the battle base' : !sv.save ? 'the save' : 'the battle base';
     return ` Done here, but ${what} did not reach your account yet (${sv.why || 'no answer'}); the game sends it again by itself.`;
   }
@@ -712,6 +767,7 @@ var AdminBase = (() => {
     'rate-limited': 'Not set: too many changes in an hour. Try again later. Nothing was changed.',
     offline: 'Not set: the account service could not be reached. Nothing was changed.', 'no-layout': 'No layout fits this region.',
     'signed-out': 'Not set: this page is signed out (the sign-in may have run out). Sign in, then try again. Nothing was changed.',
+    'fort-locked': 'Battles are not open in this town yet (town level 3). Nothing was changed.',
     'sign-in-first': 'Not set: this save\'s trophies are kept by your account, and you are signed out here. Sign in first; a change made signed out would be undone at the next sign-in.',
   };
   const why = r => WHY[r.why] || (r.message ? `It stopped: ${r.message}`
@@ -746,10 +802,10 @@ var AdminBase = (() => {
     const html = `<div class="${TOOLS_ID}">
 <div class="sheet-kicker">Admin &middot; owner tools</div><h2 class="sheet-title">Best base and league</h2>
 <p class="fine">Each of these is written into the save as an admin action. Players never see this sheet.</p>
-<div class="adm-sec"><h3>${esc(town)}</h3>
-<button type="button" class="btn big primary" data-at="build">Build the best base here</button>
-<button type="button" class="btn big" data-at="build-all">Build the best base in every region I own</button>
-<button type="button" class="btn big" data-at="undo">Undo (restore my ${esc(town)} from before)</button></div>
+<div class="adm-sec"><h3>${esc(fortOn() ? Fort.word() : town)}</h3>
+${fortOn() ? `<button type="button" class="btn big primary" data-at="fort">Build the best ${esc(Fort.word().toLowerCase())}</button>` : `<button type="button" class="btn big primary" data-at="build">Build the best base here</button>
+<button type="button" class="btn big" data-at="build-all">Build the best base in every region I own</button>`}
+<button type="button" class="btn big" data-at="undo">Undo (restore what was there before)</button></div>
 <div class="adm-sec"><h3>Army</h3><button type="button" class="btn big" data-at="army">Max my army</button></div>
 <div class="adm-sec"><h3>League</h3>
 <div class="adm-row"><label>League<select class="input" id="adm-league" aria-label="League">${opt}</select></label>
@@ -786,7 +842,19 @@ ${signed ? '<button type="button" class="btn big ghost" data-at="key">Copy the s
       const at = btn.dataset.at, name = (Sim.state && Sim.state.name) || `this ${town}`;
       if (at === 'no') { pending = null; askBox.hidden = true; return; }
       if (at === 'yes') { const fn = pending; pending = null; if (fn) run(fn); return; }
-      if (at === 'build' || at === 'build-all') {
+      if (at === 'fort') {
+        const fw = Fort.word().toLowerCase();
+        ask(`Build the best ${fw}? It is made as large as your town level allows and everything is placed at the top level, on the layout that holds best against three standard raids. Your ${town} is not touched. The ${fw} you have now is kept, and Undo brings it back.`, 'Yes, build it',
+          async () => {
+            say('Working…');
+            const r = await buildFort({ onStep: t => say(t + '…') });
+            if (!r.ok) { say(why(r), 'bad'); return; }
+            const t = `Built your ${fw}: ${r.size} × ${r.size}, ${nf(r.placed)} pieces and buildings at the top level. Strength ${r.score}/100 (a raid of your level wins ${r.stars} star${r.stars === 1 ? '' : 's'}, ${r.pct}%).${r.top ? '' : ` Town level ${r.town}: a larger ${town} allows a larger ${fw}.`}${r.fails ? ` ${r.fails} could not be placed.` : ''} Undo available.`;
+            say(t + ' Sending it to your account…', r.fails ? 'warn' : 'good');
+            const sv = await toServer({ base: true, onWait: secs => say(t + ` The account service takes one upload a minute: sending your ${fw} in ${secs} s…`, '') });
+            say(t + serverNote(sv), sv.where === 'account' && !(sv.save && sv.base) ? 'warn' : r.fails ? 'warn' : 'good');
+          });
+      } else if (at === 'build' || at === 'build-all') {
         const all = at === 'build-all';
         ask(`${all ? `Rebuild every region you own` : `Rebuild ${name}`}? The ${town} that stands now is taken down and the best base is built in its place: every building at level 3, the strongest defences. Your ${town} is kept first, and Undo brings it back.`, 'Yes, build it',
           async () => {
@@ -842,5 +910,5 @@ ${signed ? '<button type="button" class="btn big ghost" data-at="key">Copy the s
     return true;
   }
 
-  return { open, build, undo, maxArmy, setLeague, toServer, verify, scoreNow, rivalScores, leagues, hasBackup, plan, get busy() { return busy; }, LEVEL, TROPHY_MAX };
+  return { open, build, buildFort, undo, maxArmy, setLeague, toServer, verify, scoreNow, rivalScores, leagues, hasBackup, plan, get busy() { return busy; }, LEVEL, TROPHY_MAX };
 })();

@@ -56,7 +56,7 @@ function makeWorld(opts = {}) {
   const ctx = vm.createContext({ console, localStorage: storage, PORTSOLACE_TUNING: tuning });
   vm.runInContext('Date', ctx).now = () => clock.now;
   if (opts.seed != null) vm.runInContext('Math', ctx).random = mulberry32(opts.seed);
-  for (const { f, code } of SOURCES) vm.runInContext(code, ctx, { filename: f });
+  for (const { f, code } of SOURCES.concat(opts.extra || [])) vm.runInContext(code, ctx, { filename: f });
   const G = name => vm.runInContext(name, ctx);
   const W = { ctx, G, storage, clock, Sim: G('Sim'), Meta: G('Meta'), MODULES: G('MODULES'), SECTORS: G('SECTORS'), TIMERS: G('TIMERS'), ECON: G('ECON'),
     MISSIONS: G('MISSIONS'), COLLECTION: G('COLLECTION'), RANKS: G('RANKS'), STORE_CATALOG: G('STORE_CATALOG'), EXPEDITIONS: G('EXPEDITIONS'), DAILY_REWARDS: G('DAILY_REWARDS'),
@@ -1506,10 +1506,196 @@ async function testTreasuryStore() {
   check('restore signed out: applied here as before', r.ok && r.applied.length === 2 && W.M.profile.am === 10 + 140 + 50 && !deposits(W).length, r);
 }
 
+// Port Solace: its own copies of the battle core, its content and the game's battle.js (no build step)
+const BATTLE_SRC = (() => {
+  const files = ['battle-core.js', 'battle-data.js', 'battle.js'].map(x => path.join(ROOT, x));
+  if (!files.every(x => fs.existsSync(x))) return null;
+  return files.map(x => ({ f: path.basename(x), code: fs.readFileSync(x, 'utf8') }));
+})();
+// ============================================================ the fort (BATTLES.md section 21; js/fort.js)
+// A battle base of its own: raiders meet the fort, never the town. Saves from before are taken over once (a fresh player,
+// a mid player with defences, a late player with two towns of them): the town is unchanged to the byte, the fort inherits
+// every piece. Then the fort's own rules, the guided setup and its reward, the strength from the battle core, the
+// layouts, the barracks' army space, raids on the fort, and an older game loading a save that has one.
+const FORT_SRC = (() => {
+  const f = path.join(ROOT, 'fort.js');
+  return BATTLE_SRC && fs.existsSync(f) ? BATTLE_SRC.concat([{ f: 'fort.js', code: fs.readFileSync(f, 'utf8') }]) : null;
+})();
+async function testFort() {
+  sec('The fort: taking over saves from before, the town untouched');
+  if (!FORT_SRC) { console.log('  (no fort.js here: skipped)'); return; }
+  const townOf = W => { const o = JSON.parse(JSON.stringify(W.Meta.profile.sectors)); for (const id in o) for (const k in o[id].cells) delete o[id].cells[k].at; return JSON.stringify(o); };
+  // a town grown to a level: buildings of the lower tiers, upgrades, land claimed as needed
+  const growTo = (W, L) => {
+    const s = W.Sim.state; s.credits = 5e7; s.rep = 5; const T = W.G('Battle');
+    const ids = Object.keys(W.MODULES).filter(id => W.MODULES[id].tier >= 1 && W.MODULES[id].tier <= 2 && id !== 'hub');
+    for (let n = 0; n < 400 && s.level < L; n++) {
+      let done = false;
+      for (let i = 0; i < ids.length && !done; i++) { const id = ids[(n + i) % ids.length]; for (let r = s.plot.r0; r <= s.plot.r1 && !done; r++) for (let c = s.plot.c0; c <= s.plot.c1 && !done; c++) if (W.Sim.canPlace(id, r, c).ok) done = W.Sim.place(id, r, c); }
+      if (!done) { for (const x of W.Sim.cells()) { const k = x.r + ',' + x.c; if (s.cells[k] && (s.cells[k].lvl || 1) < 3) { s.cells[k].lvl = (s.cells[k].lvl || 1) + 1; done = true; break; } } }
+      if (!done) { const ring = s.plot.ring; s.plot = W.Sim.plotAt(s, ring + 1); if (s.plot.ring === ring) break; }
+      for (const k in s.cells) { s.cells[k].readyAt = null; delete s.cells[k].totalMs; delete s.cells[k].startedAt; }
+      W.Sim.recomputeLevel();
+    }
+    W.Meta.tick(W.clock.now); W.Sim.emit('levelup', {});
+    return T.levelOf();
+  };
+  // a save from before the fort: a game with battles but no fort.js, pieces placed in the town
+  const before = (seed, L, fill) => {
+    const storage = makeStorage(), clock = { now: START };
+    const W = makeWorld({ storage, clock, extra: BATTLE_SRC, seed }); W.Meta.init();
+    const lvl = L > 1 ? growTo(W, L) : 1;
+    if (fill) fill(W);
+    W.Meta.save();
+    return { storage, clock, W, lvl };
+  };
+  const control = o => { const copy = makeStorage(); for (const [k, v] of o.storage._map) copy.setItem(k, v); const C = makeWorld({ storage: copy, clock: { now: o.clock.now }, extra: BATTLE_SRC }); C.Meta.init(); return townOf(C); };
+  const placeAround = (W, want) => {   // pieces on free land round the town, as a player would have
+    const T = W.G('Battle'), s = W.Sim.state, free = []; for (let r = s.plot.r0; r <= s.plot.r1; r++) for (let c = s.plot.c0; c <= s.plot.c1; c++) if (!s.grid[r][c]) free.push({ r, c, d: Math.abs(r - s.hub.r) + Math.abs(c - s.hub.c) });
+    free.sort((a, b) => a.d - b.d || a.r - b.r || a.c - b.c);
+    let i = 0, n = 0;
+    for (const [id, k] of want) for (let j = 0; j < k && i < free.length; j++) { if (T.placeDef(id, free[i].r, free[i].c).ok) n++; i++; }
+    for (const p of T.pieces()) if (p.id !== 'wall' && T.defUpgradeInfo(p.r, p.c) && !T.defUpgradeInfo(p.r, p.c).locked) T.upgradeDef(p.r, p.c);
+    return n;
+  };
+
+  // 1. a fresh player: nothing to take over; a fort with no keep yet
+  {
+    const o = before(21, 1), town0 = townOf(o.W);
+    const W = makeWorld({ storage: o.storage, clock: o.clock, extra: FORT_SRC }); W.Meta.init();
+    const F = W.G('Fort'), f = W.Meta.profile.battle.fort;
+    check('a fresh player gets an empty fort at level 1 (9 x 9), no keep yet', !!f && f.lvl === 1 && F.side() === 9 && F.items().length === 0 && f.from === 'new' && !F.ready() && F.base() === null, f);
+    check('and the town is the town it was', townOf(W) === town0 && JSON.stringify(W.Meta.profile.battle.def) === '{}');
+  }
+  // 2. a mid player with defences (town level 3)
+  let mid = null;
+  {
+    let placed = 0;
+    const o = before(22, 3, W => { placed = placeAround(W, [['tower', 4], ['wall', 18], ['artillery', 1], ['trap', 2], ['guard', 1]]); });
+    const T0 = o.W.G('Battle'), pieces0 = T0.pieces().map(p => ({ id: p.id, lvl: p.lvl, dr: p.r - o.W.Sim.state.hub.r, dc: p.c - o.W.Sim.state.hub.c })), town0 = control(o), level0 = T0.townLevel();
+    const W = makeWorld({ storage: o.storage, clock: o.clock, extra: FORT_SRC }); W.Meta.init(); W.record('battle');
+    const F = W.G('Fort'), T = W.G('Battle'), b = W.Meta.profile.battle, f = b.fort, n = F.side(), m = n >> 1;
+    check('a mid player (town level 3, ' + placed + ' pieces) is taken over at fort level 3', o.lvl === 3 && level0 === 3 && placed >= 20 && f.from === 'migrated' && f.lvl === 3 && n === 12, { lvl: o.lvl, placed, fort: f.lvl });
+    check('the town is unchanged to the byte, and shows no pieces any more', townOf(W) === town0 && JSON.stringify(b.def) === '{}' && T.pieces().length === 0 && T.townLevel() === level0);
+    check('the land under the old pieces is free for buildings again', pieces0.every(p => { const r = W.Sim.state.hub.r + p.dr, c = W.Sim.state.hub.c + p.dc; return !T.blocks(r, c, W.Sim.state); }));
+    check('the town\'s pieces are kept aside, never drawn', !!b.defTown && Object.values(b.defTown).reduce((k, x) => k + Object.keys(x).length, 0) === placed);
+    const all = F.items().filter(d => F.PIECES.includes(d.id)).concat(F.spare);
+    check('the fort inherits every piece with its level (placed or waiting as spare)', all.length === placed && ['wall', 'tower', 'artillery', 'trap', 'guard'].every(id => all.filter(d => d.id === id).length === pieces0.filter(p => p.id === id).length) && JSON.stringify(all.map(d => d.lvl).sort()) === JSON.stringify(pieces0.map(p => p.lvl).sort()));
+    check('round the keep, where they stood round the town centre', F.at(m, m) && F.at(m, m).id === 'keep' && pieces0.filter(p => Math.abs(p.dr) <= m && Math.abs(p.dc) <= m).every(p => { const d = F.at(m + p.dr, m + p.dc); return d && d.id === p.id; }));
+    check('the town\'s near buildings become a barracks and storehouses', F.counts().barracks === 1 && F.counts().store >= 1 && F.counts().store <= F.limit('store'));
+    const nb = F.norm();
+    check('the fort is what the core gets: fort 1, the town level, a fixed point', !!nb && nb.fort === 1 && nb.level === 3 && nb.rows === 12 && JSON.stringify(W.G('BattleCore').normalizeBase(JSON.parse(JSON.stringify(nb)))) === JSON.stringify(nb) && JSON.stringify(T.defBase()) === JSON.stringify(nb));
+    W.Meta.save();
+    const town1 = control(o);
+    const again = makeWorld({ storage: o.storage, clock: o.clock, extra: FORT_SRC }); again.Meta.init();
+    check('taken over once: loading again changes nothing', JSON.stringify(again.Meta.profile.battle.fort.at) === JSON.stringify(f.at) && JSON.stringify(again.Meta.profile.battle.fort.spare) === JSON.stringify(f.spare) && townOf(again) === town1, { at: JSON.stringify(again.Meta.profile.battle.fort.at) === JSON.stringify(f.at), spare: again.Meta.profile.battle.fort.spare.length + '/' + f.spare.length, town: townOf(again) === town1 });
+    const older = makeWorld({ storage: o.storage, clock: o.clock, extra: BATTLE_SRC }); older.Meta.init();
+    check('an older game (no fort.js) loads the save, keeps the fort, and finds an empty town', !older.Meta.recovered && !!older.Meta.profile.battle.fort && older.G('Battle').pieces().length === 0 && townOf(older) === town1);
+    { const os = older.Sim.state; let put = false; for (let r = os.plot.r0; r <= os.plot.r1 && !put; r++) for (let c = os.plot.c0; c <= os.plot.c1 && !put; c++) if (!os.grid[r][c]) put = older.G('Battle').placeDef('wall', r, c).ok; older.Meta.save(); }
+    const back = makeWorld({ storage: o.storage, clock: o.clock, extra: FORT_SRC }); back.Meta.init();
+    check('a piece an older game put in the town since goes to the fort\'s spare', back.G('Battle').pieces().length === 0 && back.Meta.profile.battle.fort.spare.length === f.spare.length + 1);
+    mid = { W, F, T, o };
+  }
+  // 3. a late player: town level 5, pieces in two towns
+  {
+    let placed = 0, other = 0;
+    const o = before(23, 5, W => {
+      placed = placeAround(W, [['tower', 7], ['wall', 44], ['artillery', 2], ['trap', 4], ['guard', 2]]);
+      // a second town that also had pieces (a save may hold them in more than one region)
+      W.Meta._addSector('sable'); W.Meta.switchSector('sable');
+      const s = W.Sim.state, d = W.Meta.profile.battle.def; d.sable = {}; for (let c = s.plot.c0; c <= s.plot.c1 && other < 3; c++) if (!s.grid[s.plot.r0][c]) { d.sable[s.plot.r0 + ',' + c] = { id: 'wall', lvl: 1 }; other++; }
+      W.Meta.switchSector('home');
+    });
+    const town0 = control(o);
+    const W = makeWorld({ storage: o.storage, clock: o.clock, extra: FORT_SRC }); W.Meta.init();
+    const F = W.G('Fort'), f = W.Meta.profile.battle.fort, all = F.items().filter(d => F.PIECES.includes(d.id)).concat(F.spare);
+    check('a late player (town level 5, ' + placed + ' + ' + other + ' pieces in two towns) gets a fort of level 5, 15 x 15', o.lvl === 5 && f.lvl === 5 && F.side() === 15 && placed >= 20 && other === 3, { lvl: o.lvl, placed, other });
+    check('every piece of both towns is the fort\'s, and both towns are unchanged', all.length === placed + other && townOf(W) === town0 && f.migratedFrom === 'home');
+    check('a watch post and storehouses up to the level', F.counts().store <= F.limit('store') && F.counts().watch <= F.limit('watch') && F.norm().level === 5);
+  }
+
+  sec('The fort: its own rules');
+  {
+    const { W, F, T } = mid, s = W.Sim.state, K = W.G('BattleCore'), n = F.side();
+    W.Meta.addCredits(5e6, 'test'); W.Meta.tick(W.clock.now); W.Meta._syncWallet();
+    const sh = F.shape(), fp = W.Meta.profile.battle.fort;
+    check('a taken-over fort that already stands walled in with a tower is paid the setup reward on its first look', !(sh.closed && sh.towers) || (fp.guide === 1 && fp.paid === 1), { shape: sh, guide: fp.guide, paid: fp.paid });
+    const free = []; for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (!F.at(r, c)) free.push({ r, c });
+    const a = free[0], c0 = s.credits;
+    const wallsNow = F.counts().wall;
+    const spareWall = F.spareOf('wall');
+    const p1 = F.place('wall', a.r, a.c);
+    check('a piece goes on an empty square of the fort, a spare one for nothing', p1.ok && F.at(a.r, a.c).id === 'wall' && (spareWall ? p1.free && s.credits === c0 : s.credits === c0 - F.cost('wall', 1)), { p1, spareWall, c0, now: s.credits });
+    check('not on a taken square, not off the fort', F.canPlace('tower', a.r, a.c).why === 'taken' && F.canPlace('tower', -1, 0).why === 'off' && F.canPlace('tower', n, 0).why === 'off');
+    check('the pieces follow the town level; the fort\'s buildings the fort level', F.limit('tower') === K.rules.defCount.tower[2] && F.limit('store') === Math.min(F.LIMITS.store[2], K.rules.fort.buildings.warehouse[2]) && F.limit('keep') === 1);
+    const keep = F.items().find(d => d.id === 'keep');
+    check('the keep and the barracks stay: moved or raised, never removed', F.remove(keep.r, keep.c).why === 'permanent' && F.canPlace('keep', free[1].r, free[1].c).why === 'count');
+    const up = F.upgrade(keep.r, keep.c), up2 = F.upgrade(keep.r, keep.c);
+    check('a fort building is raised as far as the fort level (and 3)', up.ok && up.lvl === 2 && up2.ok && up2.lvl === 3 && F.upgrade(keep.r, keep.c).why === 'max');
+    const bar = F.items().find(d => d.id === 'barracks');
+    while (F.at(bar.r, bar.c).lvl < 3) F.upgrade(bar.r, bar.c);
+    check('the barracks adds army room to the town level\'s own', F.armySpace() === K.rules.fort.barracksSpace[2] && T.armyCap() === K.rules.armySpace[2] + K.rules.fort.barracksSpace[2]);
+    const bm = F.move(a.r, a.c, free[2].r, free[2].c);
+    check('a piece moves for nothing', bm.ok && !F.at(a.r, a.c) && F.at(free[2].r, free[2].c).id === 'wall');
+    const g0 = s.credits, w = F.at(free[2].r, free[2].c), back = F.refundOf(w), gt = F.place('gate', free[2].r, free[2].c);
+    check('a gate opens a length of wall: the wall\'s half price back, open ground to the core', gt.ok && F.at(free[2].r, free[2].c).id === 'gate' && s.credits === g0 + back && !F.norm().def.some(d => d.r === free[2].r && d.c === free[2].c));
+    check('removing a gate closes nothing and costs nothing back', F.remove(free[2].r, free[2].c).ok && !F.at(free[2].r, free[2].c));
+    const before = JSON.stringify(F.items().sort((x, y) => x.r - y.r || x.c - y.c));
+    F.turn(); F.turn(); F.turn(); F.turn();
+    check('four quarter turns bring the fort back', JSON.stringify(F.items().sort((x, y) => x.r - y.r || x.c - y.c)) === before);
+    F.turn(); const k2 = F.items().find(d => d.id === 'keep');
+    check('a turn moves every square a quarter round', k2.r === keep.c && k2.c === n - 1 - keep.r);
+    const ex = F.expandInfo();
+    check('the fort cannot grow past the town level', ex.locked === 4 || ex.max === true || (F.level() < 3), ex);
+  }
+
+  sec('The fort: the guided setup, its reward, the strength from the battle core');
+  {
+    const W = makeWorld({ extra: FORT_SRC, seed: 31 }); W.Meta.init(); W.record('battle');
+    growTo(W, 3);
+    const F = W.G('Fort'), T = W.G('Battle'), s = W.Sim.state, f = W.Meta.profile.battle.fort; s.credits = 5e6;
+    check('battles open: the guide starts at its first step', T.unlocked() && F.guide().step === 1 && !F.guide().keep);
+    const m = F.side() >> 1;
+    check('step one: the keep in the middle, for nothing', F.place('keep', m, m).ok && F.guide().step === 2 && F.cost('keep', 1) === 0 && F.ready());
+    for (let r = m - 1; r <= m + 1; r++) for (let c = m - 1; c <= m + 1; c++) if (r !== m || c !== m) F.place('wall', r, c);
+    check('step two: a ring of eight lengths of wall closes it', F.shape().closed && F.guide().step === 3);
+    const shield0 = W.Meta.profile.battle.shieldUntil, c0 = s.credits;
+    F.place('tower', m + 2, m);
+    check('step three: a tower; the guide is done and pays a shield and an hour of income, once', f.guide === 1 && f.paid === 1 && W.Meta.profile.battle.shieldUntil >= W.clock.now + 8 * 3600e3 - 1000 && s.credits > c0 - F.cost('tower', 1) && F.guide() === null && W.events.some(e => e.data.kind === 'fort' && e.data.what === 'reward'), { guide: f.guide, paid: f.paid });
+    const c1 = s.credits; F.place('wall', m + 3, m + 3);
+    check('and never again', s.credits === c1 - F.cost('wall', 1) && W.events.filter(e => e.data.kind === 'fort' && e.data.what === 'reward').length === 1);
+    const t1 = F.test(), t2 = F.test();
+    check('the test attack: three raids of the player\'s own level through the core, the same answer each time', !!t1 && t1.runs.length === 3 && t1 === t2 && t1.score >= 0 && t1.score <= 100 && t1.runs.every(r => r.stars >= 0 && r.stars <= 3), t1 && t1.runs.map(r => [r.stars, r.pct]));
+    check('each raid replays to what it reported', t1.runs.every(r => { const x = W.G('BattleCore').replay({ base: F.norm(), army: r.army, seed: r.seed, commands: r.commands, townLevel: F.norm().level }); return x.stars === r.stars && x.pct === r.pct && x.refused === 0; }));
+    const st = F.strength();
+    check('the strength meter shows the test\'s score, and a small fort is weak', st.ready && st.score === t1.score && st.word === 'weak' && F.weak(), st);
+    check('the best score is an achievement\'s count', W.Meta.lifetimeStats().fortBest === f.best && f.best === t1.score && W.ACHIEVEMENTS.some(a => a.id === 'fortress'));
+    // Auto-arrange and the best layout
+    const p1 = F.arrange(), p2 = F.arrange();
+    check('Auto-arrange: the same proposal twice, nothing moved, new pieces on free squares within the limits', JSON.stringify(p1) === JSON.stringify(p2) && p1.moves === 0 && p1.adds > 0 && p1.layout.filter(d => d.state === 'new').every(d => !F.at(d.r, d.c) && d.r >= 0 && d.r < F.side()), { adds: p1.adds, cost: p1.cost });
+    const counts0 = F.counts(), a1 = F.apply(p1);
+    check('Accept places them at their ordinary price', a1.ok && a1.placed + a1.short === p1.adds && Object.keys(counts0).every(id => F.counts()[id] <= F.limit(id)), a1);
+    check('a proposal made before a change is refused as stale', F.apply(p1).why === 'stale');
+    const sc0 = F.test().score, rec = await F.recommend({}), rec2 = await F.recommend({});
+    check('the best layout: everything re-laid, nothing bought, the same each time', !!rec && JSON.stringify(rec.layout) === JSON.stringify(rec2.layout) && rec.cost === 0 && rec.layout.filter(d => d.state === 'new').every(d => d.free), { moves: rec.moves, score: rec.score });
+    const ar = F.apply(rec);
+    check('accepted, the fort scores what the planner said', ar.ok && F.test().score === rec.score && F.counts().keep === 1, { was: sc0, now: F.test().score, said: rec.score });
+    check('the planner found a layout at least as strong as the one it replaced', rec.score >= sc0, { was: sc0, now: rec.score });
+    // a raid on the fort, signed out: the town loses nothing; the first held raid of a day pays medals
+    const town0 = townOf(W), b = W.Meta.profile.battle; b.raidAt = W.clock.now - 1; b.shieldUntil = 0;
+    let raid = null; for (let i = 0; i < 6 && (!raid || raid.stars > 0); i++) { b.raidAt = W.clock.now - 1; b.shieldUntil = 0; raid = T._localRaid(W.clock.now); }
+    check('a raid meets the fort, not the town', !!raid && raid.replay.base.fort === 1 && townOf(W) === town0, raid && raid.replay.base.fort);
+    if (raid && raid.stars === 0) check('the first raid it holds off today pays medals, once', f.heldDay !== '' && W.events.filter(e => e.data.kind === 'fort' && e.data.what === 'held').length === 1);
+    // an exported save carries the fort
+    const json = W.Meta.export(), imp = makeWorld({ extra: FORT_SRC }); imp.Meta.init();
+    check('an exported save brings the fort', imp.Meta.import(json).ok && JSON.stringify(imp.Meta.profile.battle.fort.at) === JSON.stringify(f.at) && imp.G('Fort').norm() && JSON.stringify(imp.G('Fort').norm()) === JSON.stringify(F.norm()));
+  }
+}
+
 // ============================================================ run
 (async function main() {
   console.log(`Port Solace v2 sim-test  (${FILES.join(', ')})`);
-  const tests = [testNewProfileAndTutorial, testHoppers, testOffline, testExpeditions, testMissions, testDaily, testRanks, testSectors, testExportImportAndReset, testMigration, testV1Sim, testStore, testConvoyAndMisc, testShippedPreset, testPlots, testAchievements, testLiveries, testMigrateScript, testImportPage, testGifts, testTreasuryStore];
+  const tests = [testNewProfileAndTutorial, testHoppers, testOffline, testExpeditions, testMissions, testDaily, testRanks, testSectors, testExportImportAndReset, testMigration, testV1Sim, testStore, testConvoyAndMisc, testShippedPreset, testPlots, testAchievements, testLiveries, testMigrateScript, testImportPage, testGifts, testTreasuryStore, testFort];
   for (const t of tests) {
     try { await t(); } catch (e) { results.fail++; results.failures.push(`${t.name}: threw ${e && e.stack}`); console.log(`  THREW ${e && e.stack}`); }
   }
