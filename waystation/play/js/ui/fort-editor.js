@@ -28,8 +28,15 @@ const FortEditor = (() => {
   // a fort building wears its module picture (or the world's choice, BATTLE.fort.pictures); a piece its battle picture or
   // the drawn stand-in (BattleTown.cardUrl); a gate a small drawing
   const GATE_SVG = '<svg viewBox="0 0 48 48" class="fe-gate" aria-hidden="true"><path d="M6 42V16l6-6h4v32M42 42V16l-6-6h-4v32M16 18h16M12 42h24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round"/><path d="M19 42V27a5 5 0 0110 0v15" fill="none" stroke="currentColor" stroke-width="3.2"/></svg>';
+  // a gate's card: the gateway the fort draws (both posts and the lintel, BattlePieces.gate), in the world's wall look
+  const gateCards = new Map();
+  function gateUrl(lvl) {
+    const v = E.view, n = Math.max(1, Math.min(3, lvl | 0 || 1)), k = n + ':' + (v ? v.wallVer | 0 : 'x'); let u = gateCards.get(k);
+    if (u == null) { try { const a = v && v.wallArgs ? v.wallArgs(n) : { lvl: n, scale: 3 }; u = BattlePieces.gateCard(a, 160).toDataURL(); } catch (e) { u = ''; } if (u) gateCards.set(k, u); }
+    return u || '';
+  }
   function picUrl(id, lvl) {
-    if (id === 'gate') return '';
+    if (id === 'gate') return typeof BattlePieces !== 'undefined' && BattlePieces.gateCard ? gateUrl(lvl) : '';
     if (Fort.CORE[id]) { const pic = Fort.pictureOf(id); try { if (typeof Art !== 'undefined' && Art.has('modules', pic)) return Art.url('modules', pic, 64) || ''; } catch (e) { /* none */ } return ''; }
     try { if (typeof Art !== 'undefined' && Art.has('battle', id + '@' + (lvl || 1))) return Art.url('battle', id + '@' + (lvl || 1), 64) || ''; } catch (e) { /* the stand-in */ }
     try { return typeof BattleTown !== 'undefined' && BattleTown.cardUrl ? BattleTown.cardUrl(id, lvl || 1) : ''; } catch (e) { return ''; }
@@ -41,7 +48,7 @@ const FortEditor = (() => {
     if (typeof BattleView === 'undefined' || typeof Fort === 'undefined' || !Fort.on) return false;
     E.placing = null; E.sel = null; E.moving = false; E.prop = null; E.results = null; E.more = false; E.busy = '';
     const ok = BattleView.open({ mode: 'edit', base: Fort.display(), world: typeof BATTLE !== 'undefined' ? BATTLE : {}, title: Fort.word(), kicker: 'Your battle base', subtitle: subLine(),
-      onReady(v) { E.view = v; build(); if (o && o.pick) startPlacing(o.pick); if (o && o.test) runTest(); refresh(); },
+      onReady(v) { E.view = v; build(); if (o && o.pick) startPlacing(o.pick); if (o && o.test) runTest(); refresh(); barHome(); },
       onTap: cellTap,
       onEscape() { if (E.prop || E.results || E.sel || E.placing || E.more) { reset(); refresh(); return true; } return false; },
       onClose() { E.view = null; clearTimeout(E.toastT); if (typeof o.onClose === 'function') o.onClose(); } });
@@ -73,6 +80,8 @@ const FortEditor = (() => {
     const sub = v.root.querySelector('.bv-sub'); if (sub) sub.textContent = subLine();
     v.measure();
   }
+  // the build bar back at its start, the first card whole (on opening, and once a layout is taken or put away)
+  function barHome() { const b = E.view && E.view.el.edit.querySelector('.fe-bar'); if (b) b.scrollLeft = 0; }
   function redraw() { if (E.view) E.view.setBase(E.prop ? proposedBase() : Fort.display()); refresh(); }
 
   function meterHtml() {
@@ -115,7 +124,7 @@ const FortEditor = (() => {
     if (el._h !== h) { el._h = h; el.innerHTML = h; el.dataset.kind = kind; }
   }
   function actsHtml() {
-    return `<div class="fe-acts"><button type="button" class="bv-btn" data-fe="arrange"><span>Auto-arrange</span></button>` +
+    return `<div class="fe-acts"><button type="button" class="bv-btn" data-fe="arrange" aria-label="Auto-arrange"><span>Arrange</span></button>` +
       `<button type="button" class="bv-btn" data-fe="recommend"><span>Best layout</span></button>` +
       `<button type="button" class="bv-btn bv-primary" data-fe="test"><span>Test attack</span></button>` +
       `<button type="button" class="bv-btn bv-ghost" data-fe="more" aria-label="More: expand or turn the ${esc(Fort.word().toLowerCase())}"><span>More</span></button></div>`;
@@ -256,13 +265,14 @@ const FortEditor = (() => {
       E.busy = ''; if (!E.view) return;
       E.prop = p; redraw(); return;
     }
-    if (a === 'prop-no') { E.prop = null; redraw(); return; }
+    if (a === 'prop-no') { E.prop = null; redraw(); barHome(); return; }
     if (a === 'prop-yes' && E.prop) {
       const r = Fort.apply(E.prop);
       if (!r.ok) { say(why(r), 'warn'); E.prop = null; redraw(); return; }
       E.prop = null; sound('click');
       say([r.placed ? `${r.placed} placed` : '', r.moved ? `${r.moved} moved` : '', r.short ? `${r.short} left out: not enough money` : ''].filter(Boolean).join(' · ') || 'Nothing changed', r.short ? 'warn' : 'good', 3500);
-      redraw(); return;
+      redraw(); barHome(); if (E.view && E.view.recentre) E.view.recentre();   // framed again on the fort as it now stands
+      return;
     }
     if (a === 'test') { runTest(); return; }
     if (a === 'test-close') { E.results = null; redraw(); return; }

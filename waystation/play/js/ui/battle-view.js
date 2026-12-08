@@ -1560,11 +1560,22 @@ const BattleView = (() => {
       const mw = (b.W + b.H) * HW, mh = (b.W + b.H) * HH + 40, TALL = 46;
       // the town itself (what stands), and the ground no one may be sent onto round it
       let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
-      if (this.mode === 'edit') { const BR = this.B.rules.BORDER; for (const [gx, gy] of [[BR, BR], [BR + b.cols, BR], [BR, BR + b.rows], [BR + b.cols, BR + b.rows]]) { const px = (gx - gy) * HW, py = (gx + gy) * HH; x0 = Math.min(x0, px); x1 = Math.max(x1, px); y0 = Math.min(y0, py); y1 = Math.max(y1, py); } }
+      // The fort's editor is framed on what stands in the fort, most of a cell round it, and never less than its
+      // middle five cells, so the pieces fill the width; the whole grid stays in reach by panning and pinching.
+      let grid = null;
+      if (this.mode === 'edit') {
+        const BR = this.B.rules.BORDER, g = { x0: 1e9, x1: -1e9, y0: 1e9, y1: -1e9 };
+        for (const [gx, gy] of [[BR, BR], [BR + b.cols, BR], [BR, BR + b.rows], [BR + b.cols, BR + b.rows]]) { const px = (gx - gy) * HW, py = (gx + gy) * HH; g.x0 = Math.min(g.x0, px); g.x1 = Math.max(g.x1, px); g.y0 = Math.min(g.y0, py); g.y1 = Math.max(g.y1, py); }
+        grid = g;
+        const stand = b.S;                                   // walls included: they are the fort's edge
+        const cells = stand.map(s => [s.x / FX, s.y / FX, 0.9]).concat([[BR + b.cols / 2, BR + b.rows / 2, 2.5]]);   // and never less than the middle five cells
+        for (const [gx, gy, pad] of cells) for (const [dx, dy] of [[-pad, -pad], [pad, -pad], [-pad, pad], [pad, pad]]) { const px = (gx + dx - gy - dy) * HW, py = (gx + dx + gy + dy) * HH; x0 = Math.min(x0, px); x1 = Math.max(x1, px); y0 = Math.min(y0, py); y1 = Math.max(y1, py); }
+        x0 = Math.max(x0, g.x0); x1 = Math.min(x1, g.x1); y0 = Math.max(y0, g.y0); y1 = Math.min(y1, g.y1);
+      }
       else for (const s of b.S) { if (s.kind === 4) continue; const gx = s.x / FX, gy = s.y / FX, px = (gx - gy) * HW, py = (gx + gy) * HH; x0 = Math.min(x0, px - HW * 0.92); x1 = Math.max(x1, px + HW * 0.92); y0 = Math.min(y0, py - HH); y1 = Math.max(y1, py + HH); }
       if (x1 < x0) { x0 = 0; x1 = HW * 2; y0 = 0; y1 = HH * 2; }
       const tw = x1 - x0, th = y1 - y0 + TALL;
-      this.townBox = { x0, x1, y0: y0 - TALL, y1 };
+      this.townBox = grid ? { x0: grid.x0, x1: grid.x1, y0: grid.y0 - TALL, y1: grid.y1 } : { x0, x1, y0: y0 - TALL, y1 };
       // the town fills nine tenths of the width; the lit ground to send the army onto shows above, below and at the sides.
       // A wide screen is held by its height instead, with room for that ground.
       const short = this.vh < 480, byW = aw * 0.9 / tw, byH = ah / (th + (short ? 0.6 : this.vh < 640 ? 0.9 : 2.4) * HH);   // a phone on its side has little height: the town takes nearly all of it

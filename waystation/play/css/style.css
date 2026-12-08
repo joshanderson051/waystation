@@ -2341,7 +2341,8 @@ body:not([data-battle]) .rail-btn[data-panel="battle"] { display: none; }
   body .rail-btn[data-panel="battle"] { display: none; }               /* on a phone the Battle panel is the first row under More */
   /* five tabs share the width, whatever a world calls them: no tab is ever off the side */
   .bt-panel .panel-tabs { overflow: visible; padding-left: 10px; padding-right: 6px; gap: 0; }
-  .bt-panel .ptab { flex: 1 1 0; min-width: 0; padding-left: 2px; padding-right: 2px; font-size: 12px; letter-spacing: .02em; white-space: normal; overflow-wrap: anywhere; line-height: 1.1; text-align: center; justify-content: center; }
+  /* each tab as wide as its word (a long one such as Dispatches never breaks in the middle), the spare width shared out */
+  .bt-panel .ptab { flex: 1 1 auto; min-width: 44px; gap: 3px; padding-left: 3px; padding-right: 3px; font-size: 12px; letter-spacing: .02em; white-space: nowrap; line-height: 1.1; text-align: center; justify-content: center; }
   .bt-crest { padding: 12px; gap: 12px; }
   .bt-crest-name { font-size: 20px; }
   .bt-units { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
@@ -2885,7 +2886,8 @@ body[data-sheet] #fort-fab, body[data-bt-edit] #fort-fab { display: none; }
 .bv-edit { position: absolute; left: 0; right: 0; bottom: 0; z-index: 3; display: grid; gap: 8px; padding: 18px calc(8px + var(--bv-sr)) calc(8px + var(--bv-sb)) calc(8px + var(--bv-sl)); background: linear-gradient(rgba(20, 12, 4, 0), rgba(20, 12, 4, .5) 30%, rgba(20, 12, 4, .74)); }
 .fe-panel { min-width: 0; }
 .fe-acts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
-.fe-acts .bv-btn { min-width: 0; padding: 0 6px; font-size: 15px; white-space: nowrap; }
+.fe-acts .bv-btn { min-width: 0; padding: 3px 8px; font-size: 15px; line-height: 1.02; white-space: normal; text-align: center; overflow-wrap: normal; }
+.fe-acts .bv-btn span { display: block; }
 .fe-mode { display: flex; align-items: center; gap: 10px; padding: 6px 8px 6px 10px; }
 .fe-mode-m { flex: 1; display: grid; gap: 2px; min-width: 0; }
 .fe-mode-m b { font: 700 17px/1.1 var(--font-cond, 'Barlow Condensed', sans-serif); }
@@ -2916,14 +2918,14 @@ body[data-sheet] #fort-fab, body[data-bt-edit] #fort-fab { display: none; }
 .fe-busy { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 12px; font: 600 14px/1.2 var(--font-body, system-ui, sans-serif); }
 .fe-spin { flex: none; width: 20px; height: 20px; border: 3px solid rgba(43, 27, 8, .2); border-top-color: #2B1B08; border-radius: 50%; animation: fe-spin .8s linear infinite; }
 @keyframes fe-spin { to { transform: rotate(360deg); } }
-.fe-bar { display: flex; gap: 6px; overflow-x: auto; overscroll-behavior-x: contain; padding: 2px 1px 3px; scrollbar-width: none; touch-action: pan-x; }
+.fe-bar { display: flex; gap: 6px; overflow-x: auto; overscroll-behavior-x: contain; padding: 2px 1px 3px; scroll-padding-inline: 1px; scrollbar-width: none; touch-action: pan-x; }
 .fe-bar::-webkit-scrollbar { display: none; }
 .fe-card { position: relative; flex: none; display: grid; align-content: start; justify-items: center; gap: 2px; width: 82px; min-height: 92px; padding: 5px 3px 4px; border: 2px solid #2A1C0A; border-radius: 12px; background: linear-gradient(#FFF7E0, #E9D39E); box-shadow: 0 2px 0 rgba(0, 0, 0, .35); color: #2B1B08; font: 700 12px/1.1 var(--font-cond, 'Barlow Condensed', sans-serif); -webkit-text-stroke: 0; text-shadow: none; cursor: pointer; }
 .fe-card.on { background: linear-gradient(#FFE27A, #F5B623); box-shadow: 0 0 0 3px #fff, 0 2px 0 rgba(0, 0, 0, .35); }
 .fe-card.locked { opacity: .6; }
 .fe-card.full .fe-pic, .fe-card.poor .fe-pic { opacity: .66; }
 .fe-c-n { max-width: 100%; text-align: center; overflow-wrap: anywhere; font-size: 13px; line-height: 1.05; }
-.fe-c-k { position: absolute; top: 3px; right: 5px; font-size: 12px; color: #6B4A12; }
+.fe-c-k { position: absolute; top: 3px; right: 4px; z-index: 1; padding: 0 3px; border-radius: 6px; background: rgba(255, 247, 224, .9); font-size: 12px; color: #6B4A12; }
 .fe-c-lock, .fe-c-full, .fe-c-free { font-size: 12px; color: #6B4A12; }
 .fe-c-free { color: #2F7A12; }
 .fe-card .fe-coin { font-size: 13px; }

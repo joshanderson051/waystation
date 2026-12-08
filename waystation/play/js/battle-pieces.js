@@ -289,7 +289,20 @@ const BattlePieces = (() => {
   function card(id, lvl, colour, size) {
     const key = [id, lvl, colour, size].join('|'); let out = cards.get(key);
     if (out) return out;
-    const d = draw(id, lvl, colour, id === 'wall' ? 10 : 0, 3), g0 = d.cv.getContext('2d', { willReadFrequently: true }), W = d.cv.width, H = d.cv.height;
+    out = crop(draw(id, lvl, colour, id === 'wall' ? 10 : 0, 3).cv, size);
+    cards.set(key, out);
+    return out;
+  }
+  // a gate's card: the gateway as the fort stands it (the far post, then the near post with the lintel), cropped the same
+  function gateCard(o, size) {
+    const a = gate(Object.assign({}, o, { axis: 'x', part: 'far' })), b = gate(Object.assign({}, o, { axis: 'x', part: 'near' }));
+    const cv = document.createElement('canvas'); cv.width = a.cv.width; cv.height = a.cv.height;
+    const g = cv.getContext('2d'); g.drawImage(a.cv, 0, 0); g.drawImage(b.cv, 0, 0);
+    return crop(cv, size);
+  }
+  // a picture trimmed to what is drawn on it and set in the middle of a square canvas
+  function crop(cv, size) {
+    const d = { cv }, g0 = d.cv.getContext('2d', { willReadFrequently: true }), W = d.cv.width, H = d.cv.height; let out;
     let x0 = W, y0 = H, x1 = -1, y1 = -1;
     try { const px = g0.getImageData(0, 0, W, H).data; for (let y = 0; y < H; y += 2) for (let x = 0; x < W; x += 2) if (px[(y * W + x) * 4 + 3] > 40) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; } } catch (e) { x1 = -1; }
     if (x1 < 0) { x0 = 0; y0 = 0; x1 = W; y1 = H; }
@@ -297,7 +310,6 @@ const BattlePieces = (() => {
     out = document.createElement('canvas'); out.width = n; out.height = n;
     const g = out.getContext('2d'); g.imageSmoothingQuality = 'high';
     g.drawImage(d.cv, x0 - 2, y0 - 2, bw, bh, (n - bw * k) / 2, (n - bh * k) / 2 + n * 0.02, bw * k, bh * k);
-    cards.set(key, out);
     return out;
   }
 
@@ -586,6 +598,6 @@ const BattlePieces = (() => {
     return { cv: pt.cv, ax: ox / w, ay: oy / h, h: ph, dy: k * c * (ax === 'x' ? 1 : 1) * HH };
   }
 
-  return { draw, card, wall, gate, HW, RATIO };
+  return { draw, card, gateCard, wall, gate, HW, RATIO };
 })();
 if (typeof window !== 'undefined') window.BattlePieces = BattlePieces;
