@@ -49,7 +49,7 @@ const Gate = (() => {
 .bta-ask .bta-box{margin:0;padding:22px 18px 16px;border:1px solid rgba(239,201,111,.38);border-radius:16px;background:${INK};box-shadow:0 18px 60px rgba(0,0,0,.6)}
 .bta-mark{color:${GOLD};line-height:0;margin-bottom:10px}
 .bta-eyebrow{margin:0 0 4px;font:600 12px/1.3 var(--font-cond,Cinzel),Georgia,serif;letter-spacing:.16em;text-transform:uppercase;color:${GOLD}}
-.bta-title{margin:0 0 10px;font:600 26px/1.18 var(--font-display,Cinzel),Georgia,serif;letter-spacing:.04em;color:#FFF6E2;overflow-wrap:anywhere;text-shadow:0 2px 14px rgba(0,0,0,.7)}
+.bta-title{margin:0 0 10px;font:600 26px/1.18 var(--font-display,var(--font-cond,Cinzel)),Georgia,serif;letter-spacing:.04em;color:#FFF6E2;overflow-wrap:anywhere;text-shadow:0 2px 14px rgba(0,0,0,.7)}
 .bta-ask .bta-title{font-size:21px}
 .bta-lede{margin:0 auto 18px;max-width:34ch;font-size:16px;color:#E9DEC8}
 .bta-kept{margin:0 auto 18px;padding:10px 12px;max-width:36ch;border:1px solid rgba(239,201,111,.45);border-radius:10px;background:rgba(239,201,111,.10);font-size:15px;color:#FFF1CF}
