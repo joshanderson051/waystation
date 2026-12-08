@@ -1455,7 +1455,8 @@ const BattleView = (() => {
       this.clampCam();
     }
     // tools and the report: how much of the screen's width the town takes as the camera stands
-    townShare() { const t = this.townBox, c = this.cam; return t ? { share: +((t.x1 - t.x0) * c.z / this.vw).toFixed(3), cell: +(2 * HW * c.z).toFixed(1), zoom: +c.z.toFixed(3), max: +c.max.toFixed(2) } : null; }
+    // share: the town's width over the screen's; fill: its height over the room between the bars (a short screen is held by that)
+    townShare() { const t = this.townBox, c = this.cam; return t ? { share: +((t.x1 - t.x0) * c.z / this.vw).toFixed(3), fill: +((t.y1 - t.y0) * c.z / Math.max(1, this.vh - this.inTop - this.inBottom)).toFixed(3), cell: +(2 * HW * c.z).toFixed(1), zoom: +c.z.toFixed(3), max: +c.max.toFixed(2) } : null; }
     recentre() { this.fit(true); this.setFollow(false); }
     setFollow(on) { this.follow = !!on; const b = this.root && this.root.querySelector('[data-bv="follow"]'); if (b) b.setAttribute('aria-pressed', String(this.follow)); }
     clampCam() { const b = this.battle, c = this.cam, t = this.townBox, r = 3.2 * HW; if (t) { c.x = clamp(c.x, t.x0 - r, t.x1 + r); c.y = clamp(c.y, t.y0 - r * RATIO, t.y1 + r * RATIO); } c.x = clamp(c.x, -b.H * HW, b.W * HW); c.y = clamp(c.y, 0, (b.W + b.H) * HH); }
