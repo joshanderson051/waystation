@@ -244,13 +244,14 @@ const Battle = (() => {
   const defLimit = (id, sid) => R.defCount[id][levelOf(sid || activeId()) - 1];
   const defLevelCap = sid => R.defLevelCap[levelOf(sid || activeId()) - 1];
   const defCost = (id, lvl) => price(BC.DEFENCES[id].cost[(lvl || 1) - 1], activeId());
-  // a row beyond the coast is water (engine/sea.js; Port Solace has none): nothing of the defence stands there
+  // a row beyond the coast is water (engine/sea.js; Port Solace has none): Auto-arrange lays nothing there (by hand a
+  // player still may, as before: on a small plot the water can be the only room left)
   const dryRow = (r, s) => { try { return typeof EngineSpace === 'undefined' || typeof EngineSpace.isDry !== 'function' || EngineSpace.isDry(r, s); } catch (e) { return true; } };
   function cellFree(r, c) {
     const s = Sim.state;
     if (!s || !s.grid[r] || c < 0 || c >= s.grid[r].length) return 'off';
     if (s.grid[r][c]) return 'building';
-    if (!Sim.inPlot(r, c, s) || !dryRow(r, s)) return 'plot';
+    if (!Sim.inPlot(r, c, s)) return 'plot';
     if (pieceAt(r, c)) return 'piece';
     return '';
   }
@@ -322,8 +323,8 @@ const Battle = (() => {
     for (let r = 0; r < s.grid.length; r++) for (let c = 0; c < s.grid[r].length; c++) { if (!s.grid[r][c]) continue; n++; sr += r; sc += c; if (r < r0) r0 = r; if (r > r1) r1 = r; if (c < c0) c0 = c; if (c > c1) c1 = c; }
     if (!n) return null;
     const free = [];
-    for (let r = Math.max(0, pl.r0); r <= pl.r1 && r < s.grid.length; r++) for (let c = Math.max(0, pl.c0); c <= pl.c1 && c < s.grid[r].length; c++) if (!s.grid[r][c] && Sim.inPlot(r, c, s) && dryRow(r, s)) free.push({ r, c });
-    return { box: { r0, c0, r1, c1 }, centre: { x: sc / n + 0.5, y: sr / n + 0.5 }, free, n };
+    for (let r = Math.max(0, pl.r0); r <= pl.r1 && r < s.grid.length; r++) for (let c = Math.max(0, pl.c0); c <= pl.c1 && c < s.grid[r].length; c++) if (!s.grid[r][c] && Sim.inPlot(r, c, s)) free.push({ r, c });
+    return { box: { r0, c0, r1, c1 }, centre: { x: sc / n + 0.5, y: sr / n + 0.5 }, free, dry: free.filter(q => dryRow(q.r, s)), n };
   }
   // the middles of the cells that lie just outside the buildings' box on one side: where an attacker first stands
   function sidePoints(box, side) {
@@ -373,13 +374,13 @@ const Battle = (() => {
     const s = Sim.state, have = pieces().sort((a, b) => b.lvl - a.lvl || a.r - b.r || a.c - b.c), counts = defCounts(), box = T.box;
     const taken = new Set(), cx = T.centre.x, cy = T.centre.y;
     const open = f => !taken.has(key(f.r, f.c));
-    const nearest = (x, y, list) => { let best = null, bd = 1e9; for (const f of list || T.free) { if (!open(f)) continue; const d = Math.hypot(f.c + 0.5 - x, f.r + 0.5 - y); if (d < bd - 1e-9) { bd = d; best = f; } } return best; };
+    const nearest = (x, y, list) => { let best = null, bd = 1e9; for (const f of list || T.dry) { if (!open(f)) continue; const d = Math.hypot(f.c + 0.5 - x, f.r + 0.5 - y); if (d < bd - 1e-9) { bd = d; best = f; } } return best; };
     // how many steps of free land lie between a cell and the nearest building (1: it touches one, corners count)
     const built = (r, c) => !!(s.grid[r] && s.grid[r][c]);
     const stepsOut = f => { for (let k = 1; k <= 3; k++) for (let r = f.r - k; r <= f.r + k; r++) for (let c = f.c - k; c <= f.c + k; c++) if (built(r, c)) return k; return 4; };
     // the free cells at one distance from the town, in order round it
     const band = [[], [], [], [], []];
-    for (const f of T.free) band[stepsOut(f)].push({ r: f.r, c: f.c, a: Math.atan2(f.r + 0.5 - cy, f.c + 0.5 - cx) });
+    for (const f of T.dry) band[stepsOut(f)].push({ r: f.r, c: f.c, a: Math.atan2(f.r + 0.5 - cy, f.c + 0.5 - cx) });
     for (const b of band) b.sort((p, q) => p.a - q.a || p.r - q.r || p.c - q.c);
     // from one cell of a band outward, one to each hand in turn
     const outward = (list, start) => { const n = list.length, o = []; if (!n) return o; o.push(list[start]); for (let i = 1; o.length < n; i++) { o.push(list[(start + i) % n]); if (o.length < n) o.push(list[(start - i + n * 2) % n]); } return o; };
@@ -387,7 +388,7 @@ const Battle = (() => {
     // what to lay out: all that stands, then new pieces while the money lasts, a round at a time so no kind is left
     // out. Walls only as far as one line round the town takes them: a second line is the player's own choice.
     const cap = id => (id === 'wall' ? Math.max(counts.wall, Math.min(defLimit(id), band[2].length)) : defLimit(id));
-    const want = Object.assign({}, counts); let purse = money(), room = T.free.length - have.length;
+    const want = Object.assign({}, counts); let purse = money(), room = T.dry.length - have.filter(d => dryRow(d.r, s)).length;
     for (let bought = true; bought && room > 0;) {
       bought = false;
       for (const id of ['tower', 'guard', 'artillery', 'trap', 'wall']) {
@@ -448,7 +449,7 @@ const Battle = (() => {
   function applyArrange(p) {
     if (!p || !Array.isArray(p.layout)) return { ok: false, why: 'none' };
     const s = Sim.state, m = defMap(), movers = p.layout.filter(d => d.state === 'moved'), from = new Set(movers.map(d => key(d.from.r, d.from.c)));
-    const ground = (r, c) => !!s && !!s.grid[r] && c >= 0 && c < s.grid[r].length && !s.grid[r][c] && Sim.inPlot(r, c, s) && dryRow(r, s);
+    const ground = (r, c) => !!s && !!s.grid[r] && c >= 0 && c < s.grid[r].length && !s.grid[r][c] && Sim.inPlot(r, c, s);
     for (const d of movers) { const o = m[key(d.from.r, d.from.c)]; if (!o || o.id !== d.id || !ground(d.r, d.c) || (m[key(d.r, d.c)] && !from.has(key(d.r, d.c)))) return { ok: false, why: 'stale' }; }
     for (const d of p.layout) if (d.state === 'new' && (!ground(d.r, d.c) || (m[key(d.r, d.c)] && !from.has(key(d.r, d.c))))) return { ok: false, why: 'stale' };
     const held = movers.map(d => { const o = m[key(d.from.r, d.from.c)]; delete m[key(d.from.r, d.from.c)]; return o; });
