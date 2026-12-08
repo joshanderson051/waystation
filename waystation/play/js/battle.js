@@ -524,6 +524,27 @@ const Battle = (() => {
     S.basePushAt = t;
     Net.base(Meta.profile.playerId, name, n).then(r => { if (r.ok) S.basePushed = sig; });
   }
+  // The base sent now, past the minute's limit: the owner's tools (ui/admin-base.js) rebuild a town and want the server's
+  // copy (what rivals attack) to follow at once. The server takes one upload a minute: with o.wait, a refusal for that
+  // reason is waited out once (o.onWait(seconds) is told). -> { ok } | { ok:false, code, status, retryAfter }
+  async function pushBaseNow(o) {
+    o = o || {};
+    if (!signedIn()) return { ok: false, code: 'signed-out' };
+    if (!unlocked()) return { ok: false, code: 'locked' };
+    const id = baseSector(), n = normOf(id); if (!n) return { ok: false, code: 'no-base' };
+    const st = sectorState(id), name = String((st && st.name) || '').slice(0, 40), sig = JSON.stringify([name, n]);
+    S.basePushAt = now();
+    let r = await Net.base(Meta.profile.playerId, name, n);
+    if (!r.ok && r.status === 429 && o.wait) {
+      const secs = Math.min(65, Math.max(1, Number(r.retryAfter) || 60));
+      if (typeof o.onWait === 'function') o.onWait(secs);
+      await new Promise(res => setTimeout(res, secs * 1000 + 300));
+      S.basePushAt = now();
+      r = await Net.base(Meta.profile.playerId, name, n);
+    }
+    if (r.ok) S.basePushed = sig;
+    return r.ok ? { ok: true } : { ok: false, code: r.code || 'offline', status: r.status || 0, retryAfter: r.retryAfter };
+  }
   async function leaderboard() {
     if (!signedIn()) return null;
     if (S.board && now() - S.boardAt < 60e3) return S.board;
@@ -888,7 +909,7 @@ const Battle = (() => {
     // the scout's report, the first battle's steps, wins in a row, raids not yet looked at, revenge (BATTLES.md section 15)
     scout, firstSteps, streak: () => { const b = P(), n = b ? b.streak || 0 : 0; return { n, best: b ? Math.max(b.bestStreak || 0, n) : 0, medals: streakMedals(n + 1), next: streakNext(n) }; },
     unseen, isNew, seenLog, get away() { return S.away; }, canRevenge, revenge, REVENGE_MS,
-    signedIn, refresh, net: Net,
+    signedIn, refresh, pushBaseNow, net: Net,
     // a town name another player typed: whether it can be reported, the name as shown, and the report itself
     canReport: what => !!reportable(what), reportName: what => { const x = reportable(what); return x ? x.entry.name : null; }, report,
     // gifts.js: a battle's spoils have been added to the town (money and medals); the HUD says so

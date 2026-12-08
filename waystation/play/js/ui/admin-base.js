@@ -640,6 +640,9 @@ var AdminBase = (() => {
     const t = Math.floor(Number(trophies));
     if (!Number.isFinite(t) || t < 0 || t > TROPHY_MAX) return { ok: false, why: 'range' };
     const b = Meta.profile.battle, before = b.trophies;
+    // Signed out, but this save's trophies already belong to an account (b.carried): a change here would be put back to
+    // the account's number the moment the page signs in again (Battle.refresh), so it is not made.
+    if (!Battle.signedIn() && b.carried) return { ok: false, why: 'sign-in-first' };
     if (!Battle.signedIn()) {
       b.trophies = t; b.best = Math.max(b.best, t);
       logAct('league', { where: 'save', before, after: t, league: BattleCore.league(t).id });
@@ -653,10 +656,11 @@ var AdminBase = (() => {
     if (!proof || typeof Account === 'undefined' || typeof Account.battleAdminLeague !== 'function') return { ok: false, why: 'unavailable' };
     let r; try { r = await Account.battleAdminLeague({ playerId, trophies: t, ts, proof }); } catch (e) { r = { ok: false }; }
     if (!r || r.ok === false || typeof r.trophies !== 'number') {
-      const code = (r && (r.error || r.code)) || 'offline';
+      let code = (r && (r.error || r.code)) || 'offline';
+      if (r && r.status === 401) code = 'signed-out';                          // the sign-in had run out: the page is signed out now
       logAct('league', { where: 'account', refused: String(code).slice(0, 40), asked: t });
       Meta.save();
-      return { ok: false, why: String(code), retryAfter: r && r.retryAfter };
+      return { ok: false, server: true, why: String(code), status: (r && r.status) || 0, detail: r && typeof r.why === 'string' ? r.why.slice(0, 200) : '', retryAfter: r && r.retryAfter };
     }
     b.trophies = r.trophies; b.best = Math.max(b.best, r.trophies); b.carried = true;
     logAct('league', { where: 'account', before, after: r.trophies, league: BattleCore.league(r.trophies).id });
@@ -666,16 +670,53 @@ var AdminBase = (() => {
     return { ok: true, where: 'account', trophies: r.trophies, league: BattleCore.league(r.trophies) };
   }
 
+  // ---------------------------------------------------------------- to the account, at once
+  // After a tool has changed the town or the army: signed in, the cloud save is sent now (Account.pushNow: the push normal
+  // play makes a few seconds later, never forced, so a newer save from another device is never written over) and, with
+  // o.base, the town the server keeps for battles (what rivals attack) too (Battle.pushBaseNow), instead of within the
+  // minute normal play waits. -> { where: 'save' } signed out | { where: 'account', save, base, why }
+  async function toServer(o) {
+    o = o || {};
+    if (typeof Battle === 'undefined' || !Battle.signedIn()) return { where: 'save' };
+    const out = { where: 'account', save: false, base: o.base ? false : null, why: '' };
+    try {
+      const s = typeof Account !== 'undefined' && Account && typeof Account.pushNow === 'function' ? await Account.pushNow() : null;
+      out.save = !!(s && s.ok); if (!out.save) out.why = String((s && (s.code || s.status)) || 'offline');
+    } catch (e) { out.why = 'offline'; }
+    if (o.base) {
+      try {
+        const r = typeof Battle.pushBaseNow === 'function' ? await Battle.pushBaseNow({ wait: true, onWait: o.onWait }) : null;
+        out.base = !!(r && r.ok); if (!out.base && !out.why) out.why = String((r && r.code) || 'offline');
+      } catch (e) { if (!out.why) out.why = 'offline'; }
+    }
+    return out;
+  }
+  function serverNote(sv) {
+    if (!sv || sv.where === 'save') return ' Signed out: kept in this save on this device only.';
+    if (sv.save && sv.base !== false) return sv.base ? ' Saved to your account, and your battle base (the town rivals attack) is updated.' : ' Saved to your account.';
+    const what = !sv.save && sv.base === false ? 'the save and the battle base' : !sv.save ? 'the save' : 'the battle base';
+    return ` Done here, but ${what} did not reach your account yet (${sv.why || 'no answer'}); the game sends it again by itself.`;
+  }
+
   // ---------------------------------------------------------------- the sheet (big buttons, a question first, one result line)
   const WHY = {
     locked: 'The admin console is locked.', busy: 'Still working on the last thing.', tab: 'Another tab owns this save now. Use that tab.', fighting: 'A battle is on. Finish it first.',
     'not-ready': 'Battles are not part of this game yet.', none: 'There is nothing to undo.', range: `Trophies must be a number from 0 to ${nf(TROPHY_MAX)}.`,
-    passphrase: 'That is not the admin passphrase.', 'need-passphrase': 'Type the admin passphrase to prove this is you.', unavailable: 'The account service is not reachable from this page.',
-    'not-owner': 'The account service refused: this account is not on its owner list (OWNER_EMAILS).', 'admin-not-configured': 'The account service has no admin proof key yet. Copy the server key below and set it once.',
-    'bad-proof': 'The account service did not accept the proof. Lock and unlock the admin console, then try again.', 'not-your-player': 'This save is not linked to the signed-in account yet. Play a moment signed in, then try again.',
-    'rate-limited': 'Too many changes in an hour. Try again later.', offline: 'The account service could not be reached. Nothing was changed.', 'no-layout': 'No layout fits this region.',
+    passphrase: 'Not set: that is not the admin passphrase. Nothing was changed.',
+    'need-passphrase': 'Not set, and nothing was sent: this page has forgotten the admin passphrase (it does after every reload). Type it in the box above, then press Set my league again.',
+    unavailable: 'Not set: the account service is not reachable from this page. Nothing was changed.',
+    'not-owner': 'Not set: the account service says the signed-in account is not on its owner list. The email in OWNER_EMAILS must be the one this game is signed in with (Settings shows it). Nothing was changed.',
+    'admin-not-configured': 'Not set: the account service has no admin proof key yet. Copy the server key below and set it once. Nothing was changed.',
+    'bad-proof': 'Not set: the account service did not accept the proof, so ADMIN_PROOF_KEY is not the key this passphrase makes. Copy the server key below and set it again. Nothing was changed.',
+    'not-your-player': 'Not set: this save is not linked to the signed-in account yet. Play a moment signed in, then try again. Nothing was changed.',
+    'rate-limited': 'Not set: too many changes in an hour. Try again later. Nothing was changed.',
+    offline: 'Not set: the account service could not be reached. Nothing was changed.', 'no-layout': 'No layout fits this region.',
+    'signed-out': 'Not set: this page is signed out (the sign-in may have run out). Sign in, then try again. Nothing was changed.',
+    'sign-in-first': 'Not set: this save\'s trophies are kept by your account, and you are signed out here. Sign in first; a change made signed out would be undone at the next sign-in.',
   };
-  const why = r => WHY[r.why] || (r.message ? `It stopped: ${r.message}` : 'That did not work. Nothing else was changed.');
+  const why = r => WHY[r.why] || (r.message ? `It stopped: ${r.message}`
+    : r.server ? `Not set: the account service answered "${r.why}"${r.status ? ` (${r.status})` : ''}${r.detail ? `: ${r.detail}` : ''}. Nothing was changed.`
+      : r.why ? `That did not work (${r.why}). Nothing else was changed.` : 'That did not work. Nothing else was changed.');
   function styles() {
     if (document.getElementById('adm-tools-style')) return;
     const st = document.createElement('style'); st.id = 'adm-tools-style';
@@ -748,14 +789,32 @@ ${signed ? '<button type="button" class="btn big ghost" data-at="key">Copy the s
       if (at === 'build' || at === 'build-all') {
         const all = at === 'build-all';
         ask(`${all ? `Rebuild every region you own` : `Rebuild ${name}`}? The ${town} that stands now is taken down and the best base is built in its place: every building at level 3, the strongest defences. Your ${town} is kept first, and Undo brings it back.`, 'Yes, build it',
-          async () => { say('Working…'); const r = await build({ all, onStep: t => say(t + '…') }); const [t, k] = buildLine(r); say(t, k); });
+          async () => {
+            say('Working…'); const r = await build({ all, onStep: t => say(t + '…') }); const [t, k] = buildLine(r);
+            if (!r.ok) { say(t, k); return; }
+            say(t + ' Sending it to your account…', k);
+            const sv = await toServer({ base: true, onWait: secs => say(t + ` The account service takes one town a minute: sending your battle base in ${secs} s…`, '') });
+            say(t + serverNote(sv), sv.where === 'account' && !(sv.save && sv.base) ? 'warn' : k);
+          });
       } else if (at === 'undo') {
         const B = Meta.profile.admin && Meta.profile.admin.backup; if (!B) { say(WHY.none, 'bad'); return; }
         ask(`Put back your ${town}, army and wallet as they were on ${when(B.at)}? What was built since then in those regions is removed.`, 'Yes, restore it',
-          async () => { const r = undo(); say(r.ok ? `Restored your ${town} from ${when(r.at)}.` : why(r), r.ok ? 'good' : 'bad'); });
+          async () => {
+            const r = undo(); if (!r.ok) { say(why(r), 'bad'); return; }
+            const t = `Restored your ${town} from ${when(r.at)}.`;
+            say(t + ' Sending it to your account…', 'good');
+            const sv = await toServer({ base: true, onWait: secs => say(t + ` The account service takes one town a minute: sending your battle base in ${secs} s…`, '') });
+            say(t + serverNote(sv), sv.where === 'account' && !(sv.save && sv.base) ? 'warn' : 'good');
+          });
       } else if (at === 'army') {
         ask('Raise every unit and hero to the highest level this town allows and fill the camp?', 'Yes, max it',
-          async () => { const r = maxArmy(); say(r.ok ? `Army ready: units at level ${r.cap}${r.top ? '' : ` (town level ${r.town}; build the best base for level ${R().maxUnitLevel})`}, camp ${r.space} of ${r.room}.` : why(r), r.ok ? (r.top ? 'good' : 'warn') : 'bad'); });
+          async () => {
+            const r = maxArmy(); if (!r.ok) { say(why(r), 'bad'); return; }
+            const t = `Army ready: units at level ${r.cap}${r.top ? '' : ` (town level ${r.town}; build the best base for level ${R().maxUnitLevel})`}, camp ${r.space} of ${r.room}.`;
+            say(t + ' Sending it to your account…', r.top ? 'good' : 'warn');
+            const sv = await toServer({ base: false });
+            say(t + serverNote(sv), sv.where === 'account' && !sv.save ? 'warn' : r.top ? 'good' : 'warn');
+          });
       } else if (at === 'league') {
         const t = Math.floor(Number(num.value)), L = Number.isFinite(t) && t >= 0 ? BattleCore.league(Math.min(t, TROPHY_MAX)) : null;
         if (!L || t > TROPHY_MAX) { say(WHY.range, 'bad'); return; }
@@ -765,6 +824,7 @@ ${signed ? '<button type="button" class="btn big ghost" data-at="key">Copy the s
           const r = await setLeague(t, { pass: passEl && !Admin.hasProof() ? passEl.value : '' });
           if (passEl) passEl.value = '';
           const row = root.querySelector('#adm-pass-row'); if (row) row.hidden = Admin.hasProof();
+          if (!r.ok && (r.why === 'need-passphrase' || r.why === 'passphrase') && passEl) { try { passEl.focus({ preventScroll: true }); row.scrollIntoView({ block: 'nearest' }); } catch (e) { /* no focus: fine */ } }
           say(r.ok ? `You are in ${r.league.name} with ${nf(r.trophies)} trophies${r.where === 'account' ? ' (set on your account)' : ' (set in this save)'}.` : why(r), r.ok ? 'good' : 'bad');
         });
       } else if (at === 'key') {
@@ -782,5 +842,5 @@ ${signed ? '<button type="button" class="btn big ghost" data-at="key">Copy the s
     return true;
   }
 
-  return { open, build, undo, maxArmy, setLeague, verify, scoreNow, rivalScores, leagues, hasBackup, plan, get busy() { return busy; }, LEVEL, TROPHY_MAX };
+  return { open, build, undo, maxArmy, setLeague, toServer, verify, scoreNow, rivalScores, leagues, hasBackup, plan, get busy() { return busy; }, LEVEL, TROPHY_MAX };
 })();
