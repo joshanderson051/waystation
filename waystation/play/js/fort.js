@@ -374,10 +374,10 @@ const Fort = (() => {
     });
   }
   const scoreOf = runs => Math.round(runs.reduce((n, x) => n + (3 - x.stars) / 3 * 60 + (100 - x.pct) * 0.4, 0) / Math.max(1, runs.length));
-  function attackBase(b, set, L) {
+  function attackBase(b, set, L, from) {
     const runs = [];
     for (let i = 0; i < set.length; i++) {
-      const a = set[i], seed = SEEDS[i % SEEDS.length];
+      const a = set[i], seed = SEEDS[(i + (from || 0)) % SEEDS.length];
       let commands = [], res = { stars: 3, pct: 100 };
       try { commands = Battle.autoCommands(b, a.army, seed, L); res = BC.replay({ base: b, army: a.army, seed, commands, townLevel: L }); } catch (e) { /* a fort the core will not take: the worst */ }
       runs.push({ name: a.name, stars: res.stars, pct: res.pct, hubDown: !!res.hubDown, seed, army: a.army, commands });
@@ -389,7 +389,24 @@ const Fort = (() => {
     const n = norm(); if (!n) return null;
     const sig = JSON.stringify(n) + '|' + raidLevel(n.level);
     if (S.last && S.last.sig === sig) return S.last;
-    const runs = attackBase(n, armies(n.level), n.level), score = scoreOf(runs);
+    return keepTest(n, sig, attackBase(n, armies(n.level), n.level));
+  }
+  // The same, a raid at a time between frames (the meter after a change: three whole battles at once would hold a slow
+  // phone's screen still for most of a second). Resolves to what test() gives, or null when the fort changed meanwhile.
+  async function testSoon() {
+    const n = norm(); if (!n) return null;
+    const sig = JSON.stringify(n) + '|' + raidLevel(n.level);
+    if (S.last && S.last.sig === sig) return S.last;
+    const set = armies(n.level), runs = [];
+    for (let i = 0; i < set.length; i++) {
+      await yieldNow();
+      const now = norm(); if (!now || JSON.stringify(now) + '|' + raidLevel(now.level) !== sig) return null;
+      runs.push(attackBase(n, [set[i]], n.level, i)[0]);
+    }
+    return keepTest(n, sig, runs);
+  }
+  function keepTest(n, sig, runs) {
+    const score = scoreOf(runs);
     const out = { sig, score, stars: Math.max.apply(null, runs.map(x => x.stars)), pct: Math.max.apply(null, runs.map(x => x.pct)), runs, word: wordOf(score), level: n.level, unitLevel: raidLevel(n.level) };
     S.last = out;
     const f = P(); f.test = { sig, score: out.score, stars: out.stars, pct: out.pct, at: now() }; f.best = Math.max(f.best || 0, score);
@@ -406,7 +423,7 @@ const Fort = (() => {
     scheduleTest(true);
     return f.test ? { score: f.test.score, word: wordOf(f.test.score), stars: f.test.stars, pct: f.test.pct, ready: false, stale: true } : { score: 0, word: 'none', stars: 3, pct: 100, ready: false };
   }
-  function scheduleTest(keep) { if (typeof setTimeout !== 'function' || (keep && S.testT)) return; clearTimeout(S.testT); S.testT = setTimeout(() => { S.testT = 0; try { if (norm()) test(); } catch (e) { /* the meter waits for the next change */ } }, 700); }
+  function scheduleTest(keep) { if (typeof setTimeout !== 'function' || (keep && S.testT)) return; clearTimeout(S.testT); S.testT = setTimeout(() => { S.testT = 0; try { if (norm()) testSoon().catch(() => {}); } catch (e) { /* the meter waits for the next change */ } }, 900); }
   const weak = () => { if (!Battle.unlocked()) return false; const s = strength(); return s.none || (s.ready && s.word === 'weak'); };
 
   // ---------------------------------------------------------------- layouts: a recommended one, and Auto-arrange

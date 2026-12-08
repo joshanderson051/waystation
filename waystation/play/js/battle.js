@@ -691,7 +691,7 @@ const Battle = (() => {
     const name = defName(), sig = JSON.stringify([name, n]);
     if (sig === S.basePushed) return;
     S.basePushAt = t;
-    Net.base(Meta.profile.playerId, name, n).then(r => { if (r.ok) S.basePushed = sig; });
+    Net.base(Meta.profile.playerId, name, n).then(r => { if (r.ok && !(r.base && r.base.level < n.level)) S.basePushed = sig; });   // a fort held below its level (the city's presence lagged) goes again
   }
   // The base sent now, past the minute's limit: the owner's tools (ui/admin-base.js) rebuild a town and want the server's
   // copy (what rivals attack) to follow at once. The server takes one upload a minute: with o.wait, a refusal for that
@@ -711,7 +711,7 @@ const Battle = (() => {
       S.basePushAt = now();
       r = await Net.base(Meta.profile.playerId, name, n);
     }
-    if (r.ok) S.basePushed = sig;
+    if (r.ok && !(r.base && r.base.level < n.level)) S.basePushed = sig;
     return r.ok ? { ok: true } : { ok: false, code: r.code || 'offline', status: r.status || 0, retryAfter: r.retryAfter };
   }
   async function leaderboard() {
@@ -856,6 +856,8 @@ const Battle = (() => {
     const m = S.match, army = armyNow();
     S.fighting = true; emit('fight');
     if (m.server && !m.started) {
+      // the server counts the barracks of the fort it holds: a fort changed since its last upload goes first (BATTLES.md 21)
+      if (hasFort() && fortSpace() > 0) { const n = defNorm(); if (n && JSON.stringify([defName(), n]) !== S.basePushed) { try { await pushBaseNow({}); } catch (e) { /* sent with the next minute's push */ } } }
       let r = await Net.start(m.matchId);
       if (!r.ok && r.open) { await Net.result(r.open, army, [{ t: 0, kind: 'end' }]); r = await Net.start(m.matchId); }   // an earlier fight was left open: it is ended as it stands, then this one begins
       if (r.ok || r.missing) m.started = r.ok;                                  // (a Worker without /battle/start: the match is fought as before)
