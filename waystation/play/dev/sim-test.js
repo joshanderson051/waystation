@@ -1708,10 +1708,99 @@ async function testFort() {
   }
 }
 
+// ============================================================ a way back and recruiting (2026-12-08, tools/doom-check.js in Build the Ages)
+// A shortage hurts but never traps a station: the loyal core stays, those who left come home quickly once the cause is
+// fixed, reputation never drifts under its floor, relief pays for the fix when the treasury cannot, and the core's
+// recruit drive fills empty homes (soft currency, cooldown, never past the homes). None of it draws a random number.
+function testRecovery() {
+  sec('A way back from a shortage, and recruiting');
+  const W = makeWorld({ seed: 23, tuning: FILE_DEFAULT }), S = W.Sim, M = W.Meta; M.init();
+  const s = S.state; s.level = 3; s.credits = 5e6; s.plot = S.plotAt(s, 99);
+  const finish = () => { for (const k in s.cells) { const c = s.cells[k]; if (c.readyAt != null) { c.readyAt = null; c.up = null; } } S.touch(); };
+  const has = id => W.MODULES[id] && S.tierUnlocked(W.MODULES[id].tier);
+  for (const id of ['dock', 'solar', 'cantina', 'quarters', 'habitat', 'habitat', 'rec', 'clinic', 'hydro', 'reactor']) if (has(id)) W.placeNear(id);
+  finish();
+  // enough food and fun for a full town before the shortage
+  const full = () => { const T1 = S.totals(), keep = s.residents; s.residents = T1.homes; const A1 = S.amenity(T1); s.residents = keep; return A1; };   // quality of life with every home taken
+  for (let i = 0; i < 12; i++) { const A = full(); if (A.score >= 0.75) break; W.placeNear(A.food < A.fun ? 'hydro' : 'rec'); finish(); }
+  let T = S.totals(); s.residents = T.homes; s.rep = 2;
+  const A0 = S.amenity(S.totals());
+  check('the test station is a good place to live before the shortage', A0.score > 0.55 && T.efficiency === 1, { qol: A0.score, eff: T.efficiency });
+  // sanitize gives an old save the new fields
+  const old = JSON.parse(JSON.stringify(s)); for (const k of ['away', 'fresh', 'trickle', 'exodus', 'recruitDay', 'recruitHeat', 'recruitDrive', 'reliefDay']) delete old[k];
+  const fixed = S.sanitize(old);
+  check('an older save gets nobody away, no drive and no relief taken', fixed.away === 0 && fixed.fresh === 0 && Array.isArray(fixed.exodus) && fixed.recruitDay === null && fixed.recruitDrive === null && fixed.reliefDay === null);
+  // the shortage: power-hungry homes, then no power module but the core's own
+  const homes0 = T.homes;
+  for (let i = 0; i < 40 && S.totals().efficiency > 0.3; i++) { W.placeNear('habitat'); finish(); }
+  for (const { r, c, m } of S.cells()) if (m.id === 'solar' || m.id === 'reactor') { s.grid[r][c] = null; delete s.cells[`${r},${c}`]; }
+  S.touch(); T = S.totals(); s.residents = T.homes;
+  const loyal = Math.ceil(T.homes * 0.2);
+  const c0 = S.condition();
+  check('the banner names the cause: power, with a power module to build', c0.cause === 'power' && c0.fix && W.MODULES[c0.fix.id].power > 0 && c0.fix.n >= 1, c0 && { cause: c0.cause, fix: c0.fix });
+  let rnd = 0; const R0 = W.G('Math').random; W.G('Math').random = () => { rnd++; return R0(); };
+  S.condition(); S.recruitInfo(); S.fixFor('power', S.totals());
+  W.G('Math').random = R0;
+  check('the banner, the fix and the recruit offer draw no random number', rnd === 0, rnd);
+  let low = s.residents, repLow = s.rep, leftLog = 0;
+  for (let d = 0; d < 80; d++) { s.credits = 5e6; S.dailyTick(); low = Math.min(low, s.residents); repLow = Math.min(repLow, s.rep); leftLog += s.exodus[0] || 0; }
+  check('80 days short of power: most leave, the loyal fifth stays (never below it)', low >= loyal && s.residents <= T.homes / 2, { low, loyal, now: s.residents, homes: T.homes });
+  check('people left, and the station remembers who', leftLog > 0 && s.away >= 1, { leftLog, away: s.away });
+  check('reputation never drifts under the floor of 0.5', repLow >= 0.5 - 1e-9, repLow);
+  const c1 = S.condition();
+  check('still short of power: the condition says so', c1.cause === 'power' && !c1.recovering, c1.cause);
+  // relief: the treasury cannot pay for the fix
+  s.credits = 0;
+  const ri = S.reliefInfo(s, S.condition().fix, 'power');
+  check('with no money, relief covers the fix', ri && ri.ok && ri.amount >= S.condition().fix.cost - 10, ri);
+  const rel = S.relief();
+  check('relief pays once', rel.ok && s.credits >= S.condition().fix.cost - 10 && !S.relief().ok, { rel, credits: s.credits });
+  // the fix: power modules until there is enough
+  s.credits = 5e6;
+  for (let i = 0; i < 20 && S.totals().efficiency < 1; i++) { const f = S.condition().fix || { id: 'solar' }; if (!W.placeNear(f.id)) break; finish(); }
+  // food and fun for the bigger station, as a player following the sheets would
+  for (let i = 0; i < 30; i++) { const A2 = full(); if (A2.score >= 0.7) break; W.placeNear(A2.food < A2.fun ? 'hydro' : 'rec'); finish(); }
+  for (let i = 0; i < 20 && S.totals().efficiency < 1; i++) { W.placeNear('reactor') || W.placeNear('solar'); finish(); }
+  T = S.totals();
+  check('power fixed', T.efficiency === 1, { used: T.used, produced: T.produced });
+  const away0 = s.away, res0 = s.residents, rep0 = s.rep;
+  const recov = S.condition();
+  check('fixed: the banner says Recovering', recov.recovering && !recov.cause, { recovering: recov.recovering, cause: recov.cause });
+  let days = 0; for (; days < 30 && s.residents < Math.min(T.homes, res0 + away0) * 0.9; days++) S.dailyTick();
+  check('those who left come home within 2 weeks (recovery faster than the decline)', days <= 14, { days, residents: s.residents, homes: T.homes, away0 });
+  check('reputation climbs back', s.rep > rep0, { rep0, now: s.rep });
+  // recruiting
+  for (let i = 0; i < 4; i++) { W.placeNear('habitat'); finish(); }
+  for (let i = 0; i < 4; i++) { W.placeNear('solar'); finish(); }
+  T = S.totals(); s.away = 0; s.residents = Math.min(s.residents, T.homes - 30); s.recruitDay = null; s.recruitHeat = 0;
+  s.credits = 1e6;
+  const i1 = S.recruitInfo();
+  check('recruitInfo: a batch for the empty homes at a soft-currency price', i1.ok && i1.n > 0 && i1.n <= i1.free && i1.cost > 0, i1);
+  const r0 = s.residents, cr0 = s.credits, r1 = S.recruit();
+  check('recruit(): pays and a third arrive at once', r1.ok && s.credits === cr0 - i1.cost && s.residents === r0 + Math.ceil(i1.n / 3), { r1, got: s.residents - r0 });
+  check('a drive cannot run again at once (cooldown)', S.recruitInfo().why === 'busy' || S.recruitInfo().why === 'cooldown');
+  for (let d = 0; d < 3; d++) { s.day++; S.dailyTick(); }
+  check('the rest arrive over the next days', s.residents >= r0 + i1.n && !s.recruitDrive, { got: s.residents - r0, n: i1.n });
+  for (let d = 0; d < 8; d++) { s.day++; S.dailyTick(); }
+  const i2 = S.recruitInfo();
+  check('after the cooldown it is offered again, and costs more soon after the last', i2.why !== 'cooldown' && (i2.n === 0 || i2.cost / Math.max(1, i2.n) > i1.cost / i1.n), { i1: i1.cost / i1.n, i2: i2.n ? i2.cost / i2.n : null, why: i2.why });
+  s.residents = S.totals().homes; s.recruitDay = null;
+  check('no drive past the homes', S.recruitInfo().why === 'full' && !S.recruit().ok);
+  // recruits into a station still short: they leave first
+  s.residents = Math.max(loyal, S.totals().homes - 30); s.recruitDay = null; s.credits = 1e6;
+  for (const { r, c, m } of S.cells()) if (W.MODULES[m.id].power > 0 && m.id !== 'hub') { s.grid[r][c] = null; delete s.cells[`${r},${c}`]; }
+  S.touch();
+  const before = s.residents, rr = S.recruit();
+  for (let d = 0; d < 4; d++) S.dailyTick();
+  check('recruits who came to a station short of power leave first', rr.ok && s.fresh < rr.now && s.residents < before + rr.n, { fresh: s.fresh, residents: s.residents, before, n: rr.n });
+  // the loyal core even with no homes left standing: residents never above homes
+  check('residents never exceed homes after all this', s.residents <= S.totals().homes);
+}
+
 // ============================================================ run
 (async function main() {
   console.log(`Port Solace v2 sim-test  (${FILES.join(', ')})`);
-  const tests = [testNewProfileAndTutorial, testHoppers, testOffline, testExpeditions, testMissions, testDaily, testRanks, testSectors, testExportImportAndReset, testMigration, testV1Sim, testStore, testConvoyAndMisc, testShippedPreset, testPlots, testAchievements, testLiveries, testMigrateScript, testImportPage, testGifts, testTreasuryStore, testFort];
+  const tests = [testNewProfileAndTutorial, testHoppers, testOffline, testExpeditions, testMissions, testDaily, testRanks, testSectors, testExportImportAndReset, testMigration, testV1Sim, testStore, testConvoyAndMisc, testShippedPreset, testPlots, testAchievements, testLiveries, testMigrateScript, testImportPage, testGifts, testTreasuryStore, testRecovery, testFort];
   for (const t of tests) {
     try { await t(); } catch (e) { results.fail++; results.failures.push(`${t.name}: threw ${e && e.stack}`); console.log(`  THREW ${e && e.stack}`); }
   }
