@@ -138,7 +138,7 @@ const BATTLE = {
       'Captain Rafe Okoro', 'Overseer Selma Kade', 'Commander Anton Marek', 'Captain Lina Bakker', 'Station Master Cyrus Vale', 'Commander Esme Dray'],
   },
   words: {
-    marching: 'Launching at', rivalThe: 'the rival station', tooClose: 'Too close to the station. Send them in outside the red line',
+    marching: 'Launching at', rivalThe: 'the rival station', tooClose: 'Too close to the station. Send them in outside the red line', place: 'station', ground: 'deck', building: 'module',
     battle: 'Battle', battles: 'Battles', attack: 'Launch', findRival: 'Scan for a Rival', next: 'Next Station',
     scout: 'Scan', deploy: 'Deploy', surrender: 'Retreat',
     army: 'Strike Force', units: 'Troops', heroes: 'Officers', train: 'Muster', camp: 'Hangar',

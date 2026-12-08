@@ -301,6 +301,291 @@ const BattlePieces = (() => {
     return out;
   }
 
-  return { draw, card, HW, RATIO };
+  // ---------------------------------------------------------------- walls as textured geometry (BATTLES.md 20)
+  // BattlePieces.wall({ tex, img, box, lvl, mask, gate, colour, scale, state, base }) -> { cv, ax, ay, h }
+  // One cell of a wall, built here as geometry and clothed in the world's wall TEXTURES (art pack group `battle`, ids
+  // wt_<level>_<kind>; tools/walltex-briefs.mjs): the long faces from `face`, tiled along the run by the cell's own
+  // coordinates (the texture repeats a whole number of times in a cell, so courses and joints carry on across cells);
+  // the walk from `top`; the battlement or the stake tips cut from `crown` along both edges of the walk; a post from
+  // `post` where a line ends, turns or meets another; `rubble` when it has fallen. Whatever is missing is made from
+  // what there is: without `face`, the material of the world's wall picture (`img`, `box`), and without that the
+  // level's plain colours; without `crown`, built merlons (stakes at level 1). So a world is right at every stage of
+  // its pictures arriving.
+  //   mask   which neighbouring cells hold wall: 1 the row above (north, -y), 2 the column after (east, +x), 4 the row
+  //          below (south, +y), 8 the column before (west, -x). gate: the same bits for a neighbouring GATE cell (an
+  //          open cell between two ends of a line): the wall runs on to that edge too.
+  //   state  'ok' | 'crack' (cracks, merlons missing) | 'half' (broken down to half its height) | 'ruin' (a stump and
+  //          its rubble, so the line still reads). 'hurt' is read as 'half'.
+  // One sun for the whole scene, upper left: the face to the lower left is lit, the face to the lower right is in
+  // shade, and the shadow falls along +x (to the lower right) with a length that follows the height. Shadow and the
+  // dark at the foot stop exactly at a cell edge the wall runs through, so along a run they are one strip.
+  // BattlePieces.gate({ tex, img, box, lvl, axis, part, colour, scale }) -> the same: the gateway in the open cell,
+  // axis 'x' | 'y' (the line it stands in), part 'far' (the post behind) | 'near' (the post in front and the lintel).
+  const TRUE = HW * Math.SQRT2, UP = Math.sqrt(1 - RATIO * RATIO);   // a cell's edge in px before the camera; what a px of height keeps
+  const WALL_T = [0.13, 0.16, 0.19], WALL_H = [19, 25, 31], WALL_PER = [0.5, 1, 1], EPS = 0.02;
+  const mats = new WeakMap(), plainMat = new Map();
+  function avgOf(c) {
+    try { const k = document.createElement('canvas'); k.width = k.height = 4; const x = k.getContext('2d', { willReadFrequently: true }); x.drawImage(c, 0, 0, 4, 4); const d = x.getImageData(0, 0, 4, 4).data; let r = 0, g = 0, b = 0, n = 0; for (let i = 0; i < d.length; i += 4) { if (d[i + 3] < 128) continue; r += d[i]; g += d[i + 1]; b += d[i + 2]; n++; } return n ? hex(r / n, g / n, b / n) : '#8A8172'; } catch (e) { return '#8A8172'; }
+  }
+  const sizeOf = c => ({ w: c.naturalWidth || c.width, h: c.naturalHeight || c.height });
+  // the face made from the world's wall picture (its heart, mirrored into a tile, courses or timber gaps drawn over)
+  function madeFace(img, box, lvl) {
+    const n = 128, c = document.createElement('canvas'); c.width = c.height = n; const g = c.getContext('2d');
+    let ok = false;
+    if (img) {
+      try {
+        const W = img.naturalWidth || img.width, H = img.naturalHeight || img.height, b = box || { x0: 0, y0: 0, x1: W, y1: H }, bw = b.x1 - b.x0, bh = b.y1 - b.y0;
+        const sx = b.x0 + bw * 0.34, sy = b.y0 + bh * 0.42, sw = bw * 0.3, sh = bh * 0.3;
+        for (const [fx, fy] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) { g.save(); g.translate(fx < 0 ? n : 0, fy < 0 ? n : 0); g.scale(fx, fy); g.drawImage(img, sx, sy, sw, sh, 0, 0, n / 2, n / 2); g.restore(); }
+        const t = document.createElement('canvas'); t.width = t.height = 8; const x = t.getContext('2d', { willReadFrequently: true }); x.drawImage(c, 0, 0, 8, 8); const d = x.getImageData(0, 0, 8, 8).data; let k = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 200) k++;
+        ok = k > 40;
+      } catch (e) { ok = false; }
+    }
+    if (!ok) { g.clearRect(0, 0, n, n); g.fillStyle = MAT[lvl - 1].left; g.fillRect(0, 0, n, n); }
+    g.lineWidth = 1.5; g.strokeStyle = 'rgba(24,14,4,.24)'; g.beginPath();
+    if (lvl === 1) for (let x = 0; x <= n; x += n / 8) { g.moveTo(x, 0); g.lineTo(x, n); }
+    else { const st = n / 6; for (let y = 0, row = 0; y <= n; y += st, row++) { g.moveTo(0, y); g.lineTo(n, y); for (let x = (row % 2) * st; x <= n; x += st * 2) { g.moveTo(x, y); g.lineTo(x, y + st); } } }
+    g.stroke();
+    return c;
+  }
+  // what the painter needs to know about one picture, worked out once
+  function matOf(c, kind) {
+    if (!c) return null;
+    let m = mats.get(c); if (m) return m;
+    const z = sizeOf(c); m = { c, w: z.w, h: z.h, avg: avgOf(c) };
+    { const q = rgb(m.avg); m.lum = q[0] * 0.3 + q[1] * 0.59 + q[2] * 0.11; m.lift = clamp((120 - m.lum) / 120 * 0.3, 0, 0.26); }   // a dark material (tarred oak, armour plate) is lifted a little, or its detail is lost at a phone's size
+    if (kind === 'crown') {
+      // the outline: from the first row with anything in it down to the first row that is solid from edge to edge (and a little more: a coping is more than its tips)
+      try {
+        const n = 128, k = document.createElement('canvas'); k.width = k.height = n; const x = k.getContext('2d', { willReadFrequently: true }); x.drawImage(c, 0, 0, n, n);
+        const d = x.getImageData(0, 0, n, n).data; let top = -1, base = -1;
+        for (let y = 0; y < n; y++) { let a = 0; for (let px = 0; px < n; px++) if (d[(y * n + px) * 4 + 3] > 128) a++; if (top < 0 && a > n * 0.04) top = y; if (top >= 0 && a >= n * 0.97) { base = y; break; } }
+        if (top < 2 || base < 0) m = null;                // (a flat top is an outline too)
+        else {
+          m.y0 = Math.max(0, (top - 1) / n) * z.h; m.y1 = Math.min(1, Math.max((base + 3) / n, top / n + 0.24)) * z.h;   // the outline and a hand of what carries it
+          const dk = document.createElement('canvas'); dk.width = z.w; dk.height = z.h; const q = dk.getContext('2d'); q.drawImage(c, 0, 0); q.globalCompositeOperation = 'source-atop'; q.fillStyle = 'rgba(14,8,2,.36)'; q.fillRect(0, 0, z.w, z.h); m.dark = dk;
+        }
+      } catch (e) { m = null; }
+    }
+    if (m) mats.set(c, m);
+    return m;
+  }
+  function topFrom(face) {                                   // a walk for a world with no `top` picture: the face, paler
+    if (face.top) return face.top;
+    const n = 64, c = document.createElement('canvas'); c.width = c.height = n; const g = c.getContext('2d');
+    g.drawImage(face.c, 0, 0, face.w, face.h * 0.5, 0, 0, n, n); g.fillStyle = 'rgba(255,248,228,.3)'; g.fillRect(0, 0, n, n);
+    return (face.top = matOf(c));
+  }
+  function wallSet(o, lvl) {
+    const t = o.tex || {};
+    let face = matOf(t.face);
+    if (!face) { const key = o.img || lvl; let c = (o.img ? mats.get(o.img) : plainMat.get(key)); if (!c) { c = matOf(madeFace(o.img, o.box, lvl)); c.made = true; if (o.img) mats.set(o.img, c); else plainMat.set(key, c); } face = c; }
+    return { face, top: matOf(t.top) || topFrom(face), crown: matOf(t.crown, 'crown'), post: matOf(t.post) || face, rubble: matOf(t.rubble), made: !!face.made };
+  }
+  function rng(seed) { let st = (seed >>> 0) || 7; return () => { st ^= st << 13; st >>>= 0; st ^= st >>> 17; st ^= st << 5; st >>>= 0; return st / 4294967296; }; }
+
+  // the painter: boxes in grid units from the cell's centre, z in world px, drawn back to front
+  function WallPaint(w, h, ox, oy, s, lvl, set, state, colour) {
+    const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+    const g = cv.getContext('2d'), Hf = WALL_H[lvl - 1], per = WALL_PER[lvl - 1];
+    const P = (x, y, z) => [ox + (x - y) * HW * s, oy + (x + y) * HH * s - (z || 0) * s];
+    const poly = (c, pts) => { c.beginPath(); pts.forEach((p, i) => (i ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1]))); c.closePath(); };
+    // a picture's rectangle onto a parallelogram: p0 its top left, pu its top right, pv its bottom left
+    const quad = (img, sx, sy, sw, sh, p0, pu, pv) => {
+      if (sw <= 0 || sh <= 0) return;
+      g.save(); g.transform((pu[0] - p0[0]) / sw, (pu[1] - p0[1]) / sw, (pv[0] - p0[0]) / sh, (pv[1] - p0[1]) / sh, p0[0], p0[1]);
+      g.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh); g.restore();
+    };
+    // A strip of a tiling picture along one side: `at(a, z)` gives the screen point, a runs a0..a1, u(a) is the place
+    // along the run in tiles. v0..v1: the rows of the picture (fractions) between zhi and zlo.
+    const strip = (m, img, at, a0, a1, u, zlo, zhi, v0, v1) => {
+      let ua = u(a0), ub = u(a1), aa = a0, ab = a1; if (ua > ub) { const t = ua; ua = ub; ub = t; aa = a1; ab = a0; }
+      const span = ub - ua; if (span <= 1e-6) return;
+      for (let k = Math.floor(ua + 1e-6); k < ub - 1e-6; k++) {
+        const s0 = Math.max(ua, k), s1 = Math.min(ub, k + 1), e = 0.004;
+        const A = aa + (s0 - ua) / span * (ab - aa), B = aa + (s1 - ua) / span * (ab - aa), dA = (ab - aa) * e / span;
+        quad(img, (s0 - k) * m.w, v0 * m.h, (s1 - s0) * m.w, (v1 - v0) * m.h, at(A - dA, zhi), at(B + dA, zhi), at(A - dA, zlo));
+      }
+    };
+    const uX = a => (a + 0.5) / per, uY = a => (0.5 - a) / per;
+    const R = rng(lvl * 7919 + 13);
+    const api = {
+      cv, g, P, poly, quad,
+      // one upright side of a box. side 'L' is the plane y = y1 (to the lower left, lit), 'R' the plane x = x1 (to the
+      // lower right, in shade). mode: 'tile' (the wall's face), 'post' (the post picture, whole), 'core' (broken stone)
+      side(b, side, mode, m) {
+        const L = side === 'L', a0 = L ? b.x0 : b.y0, a1 = L ? b.x1 : b.y1, at = L ? (a, z) => P(a, b.y1, z) : (a, z) => P(b.x1, a, z);
+        const pts = [at(a0, b.z1), at(a1, b.z1), at(a1, b.z0), at(a0, b.z0)];
+        g.save(); poly(g, pts); g.clip();
+        g.fillStyle = m.avg; g.fillRect(0, 0, w, h);
+        if (mode === 'post') { const A = L ? a0 : a1, Bq = L ? a1 : a0; quad(m.c, 0, 0, m.w, m.h, at(A, b.z1), at(Bq, b.z1), at(A, b.z0)); }
+        else {
+          // the picture's full height is the wall's full height: a lower wall shows its lower rows, a merlon the top rows
+          const full = b.full || Hf, v1 = b.z0 >= full ? Math.min(1, (b.z1 - b.z0) / full) : 1 - b.z0 / full, v0 = b.z0 >= full ? 0 : Math.max(0, 1 - b.z1 / full);
+          strip(m, m.c, at, a0, a1, L ? uX : uY, b.z0, b.z1, v0, v1);
+        }
+        if (mode === 'core') { g.fillStyle = 'rgba(30,20,10,.34)'; g.fillRect(0, 0, w, h); }
+        if (m.lift) { g.fillStyle = 'rgba(255,236,200,' + m.lift.toFixed(3) + ')'; g.fillRect(0, 0, w, h); }
+        if (!L) { g.fillStyle = 'rgba(16,10,4,' + (0.34 - m.lift * 0.4).toFixed(3) + ')'; g.fillRect(0, 0, w, h); } else { g.fillStyle = 'rgba(255,238,200,.07)'; g.fillRect(0, 0, w, h); }
+        if (b.band) {                                        // the owner's colour, a band under the battlements
+          g.fillStyle = L ? colour : darken(colour, 0.32); poly(g, [at(a0, b.z1 - 4.6), at(a1, b.z1 - 4.6), at(a1, b.z1 - 7.6), at(a0, b.z1 - 7.6)]); g.fill();
+          g.strokeStyle = 'rgba(20,12,4,.35)'; g.lineWidth = Math.max(1, 0.3 * s); g.stroke();
+        }
+        if (b.z0 === 0) {                                    // the dark where it meets the ground
+          const y1 = Math.max(pts[2][1], pts[3][1]), y0 = Math.min(pts[2][1], pts[3][1]) - 6.5 * s, gr = g.createLinearGradient(0, y0, 0, y1);
+          gr.addColorStop(0, 'rgba(10,6,0,0)'); gr.addColorStop(1, 'rgba(10,6,0,.42)'); g.fillStyle = gr; g.fillRect(0, 0, w, h);
+        }
+        if (b.cracks && mode !== 'post' ? Math.abs(a1 - a0) > 0.2 : b.cracks) {   // cracks from the top down
+          const n = Math.abs(a1 - a0) > 0.6 ? 2 : 1; g.lineJoin = 'round'; g.lineCap = 'round';
+          for (let i = 0; i < n; i++) {
+            let a = a0 + (a1 - a0) * (0.18 + 0.64 * R()), z = b.z1; const pth = [at(a, z)], len = (b.z1 - b.z0) * (0.45 + 0.4 * R());
+            while (b.z1 - z < len) { z -= 2 + 3 * R(); a += (R() - 0.5) * 0.07; pth.push(at(a, Math.max(b.z0, z))); }
+            g.beginPath(); pth.forEach((p, j) => (j ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])));
+            g.strokeStyle = 'rgba(12,7,2,.7)'; g.lineWidth = Math.max(1, 0.62 * s); g.stroke();
+            g.beginPath(); pth.forEach((p, j) => (j ? g.lineTo(p[0] + 0.5 * s, p[1]) : g.moveTo(p[0] + 0.5 * s, p[1]))); g.strokeStyle = 'rgba(255,240,210,.2)'; g.lineWidth = Math.max(1, 0.3 * s); g.stroke();
+          }
+        }
+        g.restore();
+        g.beginPath(); g.moveTo(...pts[L ? 1 : 0]); g.lineTo(...pts[L ? 2 : 3]); g.strokeStyle = 'rgba(12,7,2,.22)'; g.lineWidth = Math.max(1, 0.35 * s); g.stroke();   // the corner between lit and shaded
+      },
+      // the top of a box: the walk along the run (axis 'x' | 'y'), or a post's own top
+      lid(b, m, mode) {
+        const tp = [P(b.x0, b.y0, b.z1), P(b.x1, b.y0, b.z1), P(b.x1, b.y1, b.z1), P(b.x0, b.y1, b.z1)];
+        g.save(); poly(g, tp); g.clip(); g.fillStyle = m.avg; g.fillRect(0, 0, w, h);
+        if (b.axis === 'y') { const th = (b.x1 - b.x0) / per, v0 = Math.max(0, 0.5 - th / 2), v1 = Math.min(1, 0.5 + th / 2); strip(m, m.c, (a, z) => P(z, a, b.z1), b.y0, b.y1, uY, b.x0, b.x1, v0, v1); }
+        else if (b.axis === 'x') { const th = (b.y1 - b.y0) / per, v0 = Math.max(0, 0.5 - th / 2), v1 = Math.min(1, 0.5 + th / 2); strip(m, m.c, (a, z) => P(a, z, b.z1), b.x0, b.x1, uX, b.y1, b.y0, v0, v1); }
+        else { const k = Math.min(1, (b.x1 - b.x0) / per), q = (1 - k) / 2; quad(m.c, q * m.w, q * m.h, k * m.w, k * m.h, tp[0], tp[1], tp[3]); }
+        if (mode === 'core') { g.fillStyle = 'rgba(26,16,8,.42)'; g.fillRect(0, 0, w, h); } else { g.fillStyle = 'rgba(255,246,222,' + (0.1 + (m.lift || 0)).toFixed(3) + ')'; g.fillRect(0, 0, w, h); }
+        g.restore();
+        if (mode !== 'core') {
+          poly(g, tp); g.lineWidth = Math.max(1, 0.35 * s); g.strokeStyle = 'rgba(20,12,4,.3)'; g.stroke();
+          g.beginPath(); g.moveTo(...tp[0]); g.lineTo(...tp[3]); g.moveTo(...tp[0]); g.lineTo(...tp[1]); g.strokeStyle = 'rgba(255,246,220,.3)'; g.stroke();   // the edges that catch the sun
+        }
+      },
+      // the crown along one edge of a box's top: plane 'L' (y = yy) or 'R' (x = xx), from a0 to a1; gaps where merlons fell
+      crown(m, plane, fixed, a0, a1, z, ch, dark, gaps) {
+        const at = plane === 'L' ? (a, zz) => P(a, fixed, zz) : (a, zz) => P(fixed, a, zz);
+        g.save();
+        if (gaps && gaps.length) { g.beginPath(); let a = Math.min(a0, a1); const end = Math.max(a0, a1); for (const [ga, gb] of gaps.concat([[end, end]])) { if (ga > a) { const q = [at(a, z + ch + 2), at(ga, z + ch + 2), at(ga, z - 1), at(a, z - 1)]; g.moveTo(...q[0]); g.lineTo(...q[1]); g.lineTo(...q[2]); g.lineTo(...q[3]); g.closePath(); } a = Math.max(a, gb); } g.clip(); }
+        strip(m, dark ? m.dark : m.c, at, a0, a1, plane === 'L' ? uX : uY, z, z + ch, m.y0 / m.h, m.y1 / m.h);
+        g.restore();
+      },
+    };
+    return api;
+  }
+  // the crown's height on the screen, from the picture's own proportions
+  const crownH = (m, lvl) => clamp((m.y1 - m.y0) / m.w * WALL_PER[lvl - 1] * TRUE * UP * 1.8, 4, 9.5);   // a little taller than life: it has to read at a phone's size
+
+  // shadow and the dark at the foot, for a set of boxes; `open` = the sides (mask bits) the wall runs out through
+  function wallGround(pt, boxes, open, base, lvl) {
+    const { g, P, poly, cv } = pt, w = cv.width, h = cv.height, q = 5, lw = Math.ceil(w / q), lh = Math.ceil(h / q);
+    const lim = { x0: open & 8 ? -0.5 : -3, x1: open & 2 ? 0.5 : 3, y0: open & 1 ? -0.5 : -3, y1: open & 4 ? 0.5 : 3 };
+    const ext = b => ({ x0: b.x0 <= -0.5 ? -0.9 : b.x0, x1: b.x1 >= 0.5 ? 0.9 : b.x1, y0: b.y0 <= -0.5 ? -0.9 : b.y0, y1: b.y1 >= 0.5 ? 0.9 : b.y1 });
+    const soft = (draw, alpha) => {                          // drawn small and scaled up: a blur that every browser has
+      const c = document.createElement('canvas'); c.width = lw; c.height = lh; const x = c.getContext('2d'); x.scale(1 / q, 1 / q); draw(x);
+      g.save(); poly(g, [P(lim.x0, lim.y0, 0), P(lim.x1, lim.y0, 0), P(lim.x1, lim.y1, 0), P(lim.x0, lim.y1, 0)]); g.clip();
+      g.globalAlpha = alpha; g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high'; g.drawImage(c, 0, 0, lw, lh, 0, 0, lw * q, lh * q); g.restore();
+    };
+    soft(x => { x.fillStyle = '#0C0802'; for (const b of boxes) { if (b.z0 > 0) continue; const e = ext(b), d = 0.017 * b.z1 + 0.03; poly(x, [P(e.x0, e.y0, 0), P(e.x1 + d, e.y0, 0), P(e.x1 + d, e.y1, 0), P(e.x0, e.y1, 0)]); x.fill(); } }, 0.36);
+    soft(x => { x.fillStyle = base || '#1E150A'; for (const b of boxes) { if (b.z0 > 0) continue; const e = ext(b), k = 0.05; poly(x, [P(e.x0 - k, e.y0 - k, 0), P(e.x1 + k, e.y0 - k, 0), P(e.x1 + k, e.y1 + k, 0), P(e.x0 - k, e.y1 + k, 0)]); x.fill(); } }, 0.55);
+    void lvl;
+  }
+  // a small banner in the owner's colour on a post
+  function wallFlag(pt, s, x, y, z, colour, len) {
+    const { g, P } = pt, a = P(x, y, z), b = P(x, y, z + len * 1.5);
+    g.lineCap = 'round'; g.strokeStyle = 'rgba(30,18,6,.85)'; g.lineWidth = 1.1 * s; g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke();
+    g.strokeStyle = '#7A5A34'; g.lineWidth = 0.6 * s; g.stroke();
+    const l = len * s; g.beginPath(); g.moveTo(b[0], b[1]); g.lineTo(b[0] + l, b[1] + l * 0.26); g.lineTo(b[0] + l * 0.2, b[1] + l * 0.56); g.lineTo(b[0], b[1] + l * 0.62); g.closePath();
+    g.fillStyle = colour; g.fill(); g.lineWidth = Math.max(1, 0.35 * s); g.strokeStyle = 'rgba(30,18,6,.7)'; g.stroke();
+    g.beginPath(); g.moveTo(b[0], b[1] + l * 0.3); g.lineTo(b[0] + l * 0.6, b[1] + l * 0.42); g.strokeStyle = 'rgba(255,255,255,.25)'; g.stroke();
+  }
+  function drawBoxes(pt, boxes, set, lvl, state, s) {
+    const T = WALL_T[lvl - 1], ch = set.crown ? crownH(set.crown, lvl) : 0, crowned = !!set.crown && (state === 'ok' || state === 'crack');
+    boxes.sort((a, b) => ((a.x0 + a.x1 + a.y0 + a.y1) - (b.x0 + b.x1 + b.y0 + b.y1)) || (a.z0 - b.z0));
+    const R = rng(lvl * 31 + boxes.length * 977 + (state === 'crack' ? 5 : 1));
+    const gapsFor = (a0, a1) => { if (state !== 'crack') return null; const out = []; for (let a = a0 + 0.06 + R() * 0.2; a < a1 - 0.1; a += 0.22 + R() * 0.3) out.push([a, a + 0.07 + R() * 0.06]); return out; };
+    for (const b of boxes) {
+      const post = b.kind === 'post', core = b.kind === 'core', mer = b.kind === 'mer', m = post ? set.post : set.face, mode = post && set.post !== set.face ? 'post' : core ? 'core' : 'tile';
+      const run = crowned && b.kind === 'run', gaps = run ? gapsFor(b.axis === 'x' ? b.x0 : b.y0, b.axis === 'x' ? b.x1 : b.y1) : null;
+      if (run) { if (b.axis === 'x') pt.crown(set.crown, 'L', b.y0, b.x0, b.x1, b.z1, ch, true, gaps); else pt.crown(set.crown, 'R', b.x0, b.y0, b.y1, b.z1, ch, true, gaps); }   // the far edge's crown, behind the walk
+      if (crowned && post) { pt.crown(set.crown, 'L', b.y0, b.x0, b.x1, b.z1, ch, true); pt.crown(set.crown, 'R', b.x0, b.y0, b.y1, b.z1, ch, true); }
+      pt.side(b, 'L', mode, m); pt.side(b, 'R', mode, m);
+      pt.lid(b, core ? set.face : mer ? set.face : set.top, core ? 'core' : '');
+      if (run) { if (b.axis === 'x') pt.crown(set.crown, 'L', b.y1, b.x0, b.x1, b.z1, ch, false, gaps); else pt.crown(set.crown, 'R', b.x1, b.y0, b.y1, b.z1, ch, true, gaps); }
+      if (crowned && post) { pt.crown(set.crown, 'L', b.y1, b.x0, b.x1, b.z1, ch, false); pt.crown(set.crown, 'R', b.x1, b.y0, b.y1, b.z1, ch, true); }
+      if (b.flag) wallFlag(pt, s, 0, 0, b.z1 + (crowned ? ch * 0.5 : 0), b.flag, 6.5);
+    }
+    void T;
+  }
+  function wall(o) {
+    const lvl = clamp(o.lvl | 0 || 1, 1, 3), mask = (o.mask | 0) & 15, arms = (mask | (o.gate | 0)) & 15, s = o.scale || 3, colour = /^#[0-9a-f]{6}$/i.test(o.colour || '') ? o.colour : '#C8102E';
+    const state = o.state === 'hurt' ? 'half' : o.state || 'ok';
+    const w = Math.ceil((2 * HW + 46) * s), h = Math.ceil(104 * s), ox = (HW + 8) * s, oy = h - (HH + 17) * s;
+    const set = wallSet(o, lvl), pt = WallPaint(w, h, ox, oy, s, lvl, set, state, colour);
+    const T = WALL_T[lvl - 1], H0 = WALL_H[lvl - 1], E = 0.5 + EPS, straight = arms === 5 || arms === 10;
+    const R = rng(arms * 2654435761 + lvl * 97 + (state === 'half' ? 11 : state === 'ruin' ? 23 : 3));
+    const Hw = state === 'ruin' ? 3.4 : state === 'half' ? H0 * 0.52 : H0, whole = state === 'ok' || state === 'crack';
+    const boxes = [], built = whole && !set.crown;
+    // a length of wall along an axis from a to b; broken walls come in uneven pieces
+    const run = (axis, a, b) => {
+      const mk = (p, q, z, kind) => boxes.push(axis === 'x' ? { x0: p, x1: q, y0: -T, y1: T, z0: 0, z1: z, kind, axis, full: H0, cracks: state === 'crack', band: lvl === 3 && whole } : { x0: -T, x1: T, y0: p, y1: q, z0: 0, z1: z, kind, axis, full: H0, cracks: state === 'crack', band: lvl === 3 && whole });
+      if (state === 'half') { const n = Math.max(1, Math.round((b - a) / 0.17)); for (let i = 0; i < n; i++) mk(a + (b - a) * i / n, a + (b - a) * (i + 1) / n, H0 * (0.36 + 0.3 * R()), 'core'); }
+      else mk(a, b, Hw, state === 'ruin' ? 'core' : 'run');
+      if (built) {                                           // no crown picture: merlons along both edges (a row of stakes at level 1)
+        const step = lvl === 1 ? 0.1 : 0.2, hw = lvl === 1 ? 0.027 : 0.055, up = lvl === 1 ? 5.5 : 4.2, th = lvl === 1 ? T * 0.5 : 0.045;
+        for (let k = Math.ceil((a + 0.5) / step - 0.25) * step - 0.5 + step / 2; k + hw <= b + 1e-6; k += step) {
+          if (k - hw < a - 1e-6 || (state === 'crack' && R() < 0.3)) continue;
+          for (const e of lvl === 1 ? [0] : [-T + th, T - th]) boxes.push(axis === 'x' ? { x0: k - hw, x1: k + hw, y0: e - th, y1: e + th, z0: Hw, z1: Hw + up, kind: 'mer', full: H0 } : { x0: e - th, x1: e + th, y0: k - hw, y1: k + hw, z0: Hw, z1: Hw + up, kind: 'mer', full: H0 });
+        }
+      }
+    };
+    let ph = Hw;
+    if (straight) run(arms === 10 ? 'x' : 'y', -E, E);
+    else {
+      const bits = (arms & 1) + (arms >> 1 & 1) + (arms >> 2 & 1) + (arms >> 3 & 1), post = state !== 'ruin';
+      const pt2 = post ? T + 0.055 : T;
+      if (arms & 1) run('y', -E, -pt2); if (arms & 8) run('x', -E, -pt2); if (arms & 2) run('x', pt2, E); if (arms & 4) run('y', pt2, E);
+      if (!arms) { run('x', -0.36, -pt2); run('x', pt2, 0.36); }
+      ph = !post ? Hw : state === 'half' ? H0 * 0.7 : H0 + (bits <= 1 ? 7 : 5);
+      boxes.push({ x0: -pt2, x1: pt2, y0: -pt2, y1: pt2, z0: 0, z1: ph, kind: post ? (state === 'half' ? 'core' : 'post') : 'core', full: post && state !== 'half' ? ph : H0, cracks: state === 'crack', band: lvl === 3 && whole, flag: whole && lvl >= 2 && bits <= 2 ? colour : null });
+    }
+    wallGround(pt, boxes.filter(b => b.kind !== 'mer'), arms, o.base, lvl);
+    drawBoxes(pt, boxes, set, lvl, state, s);
+    if (state === 'ruin' || state === 'half') {              // what fell: the rubble picture along the line, or broken stone
+      const g = pt.g, spots = [[0, 0]]; const k = state === 'ruin' ? 1 : 0.6;
+      if (arms & 1) spots.push([0, -0.32]); if (arms & 8) spots.push([-0.32, 0]); if (arms & 2) spots.push([0.32, 0]); if (arms & 4) spots.push([0, 0.32]); if (!arms) spots.push([-0.25, 0], [0.25, 0]);
+      spots.sort((a, b) => (a[0] + a[1]) - (b[0] + b[1]));
+      for (const [x, y] of spots) {
+        const q = pt.P(x + (state === 'half' ? 0.1 : 0), y + (state === 'half' ? 0.1 : 0), 0);
+        if (set.rubble) {
+          const m = set.rubble, dw = 2 * HW * s * 0.44 * (state === 'ruin' ? 1 : 0.62) * (0.9 + R() * 0.25), dh = dw * m.h / m.w, flip = R() < 0.5;
+          if (!m.dim) { const dk = document.createElement('canvas'); dk.width = m.w; dk.height = m.h; const x = dk.getContext('2d'); x.drawImage(m.c, 0, 0); x.globalCompositeOperation = 'source-atop'; x.fillStyle = 'rgba(30,20,10,.22)'; x.fillRect(0, 0, m.w, m.h); m.dim = dk; }   // out of the studio's light, into the scene's
+          g.fillStyle = 'rgba(12,8,2,.3)'; g.beginPath(); g.ellipse(q[0] + dw * 0.06, q[1] + dh * 0.1, dw * 0.5, dw * 0.2, 0, 0, TAU); g.fill();
+          g.save(); g.translate(q[0], q[1] + dh * 0.16); if (flip) g.scale(-1, 1); g.drawImage(m.dim, -dw / 2, -dh * 0.62, dw, dh); g.restore();
+        } else {
+          for (let i = 0; i < (state === 'ruin' ? 6 : 3); i++) { const px = q[0] + (R() - 0.5) * 15 * s, py = q[1] + (R() - 0.5) * 8 * s - 2.2 * s * k, rr = (1.5 + R() * 2.3) * s; g.fillStyle = 'rgba(14,8,2,.32)'; g.beginPath(); g.ellipse(px + 0.6 * s, py + 0.6 * s, rr, rr * 0.6, 0, 0, TAU); g.fill(); g.fillStyle = mix(set.face.avg, R() < 0.5 ? '#ffffff' : '#000000', 0.1 + R() * 0.2); g.beginPath(); g.ellipse(px, py - 0.8 * s, rr, rr * 0.62, R() * 3, 0, TAU); g.fill(); }
+        }
+      }
+    }
+    return { cv: pt.cv, ax: ox / w, ay: oy / h, h: ph + (whole ? 4 : 0) };
+  }
+  function gate(o) {
+    const lvl = clamp(o.lvl | 0 || 1, 1, 3), s = o.scale || 3, colour = /^#[0-9a-f]{6}$/i.test(o.colour || '') ? o.colour : '#C8102E', ax = o.axis === 'y' ? 'y' : 'x', near = o.part !== 'far';
+    const w = Math.ceil((2 * HW + 46) * s), h = Math.ceil(104 * s), ox = (HW + 8) * s, oy = h - (HH + 17) * s;
+    const set = wallSet(o, lvl), pt = WallPaint(w, h, ox, oy, s, lvl, set, 'ok', colour);
+    const T = WALL_T[lvl - 1], H0 = WALL_H[lvl - 1], p = T + 0.05, c = 0.5 - p + EPS, ph = H0 + 8, k = near ? 1 : -1;
+    const boxes = [ax === 'x' ? { x0: k * c - p, x1: k * c + p, y0: -p, y1: p, z0: 0, z1: ph, kind: 'post', full: ph, band: lvl === 3, flag: near ? colour : null } : { x0: -p, x1: p, y0: k * c - p, y1: k * c + p, z0: 0, z1: ph, kind: 'post', full: ph, band: lvl === 3, flag: near ? colour : null }];
+    wallGround(pt, boxes, 0, o.base, lvl);
+    if (near) {                                              // the lintel, from post to post over the way through
+      const t = T * 0.62, z0 = Math.max(H0 - 1, 20), z1 = z0 + 4.5;
+      boxes.push(ax === 'x' ? { x0: -c, x1: c, y0: -t, y1: t, z0, z1, kind: 'run', axis: 'x', full: H0 } : { x0: -t, x1: t, y0: -c, y1: c, z0, z1, kind: 'run', axis: 'y', full: H0 });
+    }
+    const flagged = boxes[0].flag; boxes[0].flag = null;
+    drawBoxes(pt, boxes, Object.assign({}, set, near ? {} : { crown: set.crown }), lvl, 'ok', s);
+    if (flagged) { const b = boxes.find(q => q.kind === 'post'); wallFlag(pt, s, (b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, b.z1 + 2, flagged, 7); }
+    return { cv: pt.cv, ax: ox / w, ay: oy / h, h: ph, dy: k * c * (ax === 'x' ? 1 : 1) * HH };
+  }
+
+  return { draw, card, wall, gate, HW, RATIO };
 })();
 if (typeof window !== 'undefined') window.BattlePieces = BattlePieces;

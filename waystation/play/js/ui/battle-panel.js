@@ -12,14 +12,14 @@
 // Port Solace has no lexicon: this copy's plain strings were rewritten once in its own words (a station and its modules,
 // not a town and its buildings). Other changes, marked /*ps*/: sign-in opens the game's own account sheet, and the
 // rival's thumbnail stands on the sector's nebula.
-// Exports (global): BattlePanel { installHud(ui), cellClick(d), open(tab), badge() }
+// Exports (global): BattlePanel { installHud(ui), cellClick(d), open(tab), badge(), buildShelf(), buildJump(), buildClick(e), place(id) }
 // ============================================================
 'use strict';
 
 const BattlePanel = (() => {
-  if (typeof Battle === 'undefined' || !Battle.on) return { installHud() { }, cellClick() { return false; }, open() { }, badge() { return { n: 0, cls: '' }; } };
+  if (typeof Battle === 'undefined' || !Battle.on) return { installHud() { }, cellClick() { return false; }, open() { }, badge() { return { n: 0, cls: '' }; }, buildShelf() { return ''; }, buildJump() { return ''; }, buildClick() { return false; }, place() { } };
   const BC = BattleCore, R = BC.rules, W = Battle.word, MIDDOT = GLYPH.mid;
-  const M = { tab: 'attack', placing: null, sel: null, moving: false, busy: false, board: null, boardAsked: 0, thumbs: new Map(), ui: null };
+  const M = { tab: 'attack', placing: null, sel: null, moving: false, busy: false, board: null, boardAsked: 0, thumbs: new Map(), ui: null, proposal: null, pick: false, last: null, whyNot: null, shown: null };
 
   // ---------------------------------------------------------------- pictures: the pack's when it has them, a drawn mark until then
   const G = {
@@ -125,6 +125,7 @@ const BattlePanel = (() => {
     const TABS = [['attack', W('attack', 'Attack')], ['army', W('army', 'Army')], ['defences', W('defences', 'Defences')], ['league', W('league', 'League')], ['log', W('log', 'Log')]];
     const F = frame(host, { id: 'battle', title: W('battles', 'Battles'), sub: '', tabs: TABS.map(([id, label]) => ({ id, label })), tab: M.tab }, ctx), sig = {};
     host.classList.add('bt-panel');
+    if (!host._btShield) { host._btShield = true; host.addEventListener('click', shielded, true); }   // section 17: see cellClick
     const setTab = id => { if (M.tab === 'log' && id !== 'log') Battle.seenLog(); M.tab = TABS.some(t => t[0] === id) ? id : 'attack'; if (M.tab !== 'defences') endEdit(); F.setTab(M.tab); F.body.scrollTop = 0; render(); syncMode(); if (M.tab === 'league') askBoard(); };
 
     const head = () => {
@@ -154,7 +155,7 @@ const BattlePanel = (() => {
       return `<ol class="bt-steps" aria-label="Your first battle">` +
         step(1, f.army, !f.army, f.army ? 'Your army is in camp' : f.training ? 'Your army is training' : `<button type="button" class="linkish" data-tabgo="army">${esc(W('train', 'Train'))} an army</button>`) +
         step(2, f.match, f.army && !f.match, 'Find a rival and look the station over') +
-        step(3, false, f.army && f.match, 'Attack: tap outside the red line to send your army in') + `</ol>`;
+        step(3, false, f.army && f.match, 'Attack: tap the glowing deck at the station’s edge to send your fleet in') + `</ol>`;
     };
     // the scout's report on the rival on the card: what defends the station and what a plain attack would come to
     const ODDS = { easy: ['An easy target', 'good'], good: ['A good chance', 'good'], even: ['An even fight', 'warn'], hard: ['A hard fight', 'bad'], veryhard: ['Very hard', 'bad'] };
@@ -176,7 +177,7 @@ const BattlePanel = (() => {
     };
     const renderAttack = () => {
       const m = Battle.match, can = Battle.canAttack(), shield = Battle.shieldUntil, pend = Battle.pending;
-      let h = crest();
+      let h = crest() + defendEntry();                        // the way to the defences, on the first view (section 17)
       if (pend) h += `<p class="bt-note warn">${icon('warn', 14)}<span>${pend === 1 ? 'A result is' : `${pend} results are`} still to reach the service. ${pend === 1 ? 'It is' : 'They are'} kept and sent again.</span></p>`;
       if (shield) h += `<p class="bt-note">${glyph('shield', 14)}<span>${esc(W('truce', 'Shield'))}: nobody can attack this station for ${countdown(shield)}. Attacking ends it.</span></p>`;
       h += stepsCard();
@@ -187,13 +188,13 @@ const BattlePanel = (() => {
       } else {
         const o = m.opponent, lg = BC.league(o.trophies);
         h += `<div class="bt-rival"><div class="bt-thumb" data-thumb="${esc(m.id)}"></div>` +
-          `<div class="bt-rival-head">${badge(lg, 40)}<div class="bt-rival-main"><div class="bt-rival-name">${esc(o.name)}</div>${m.revenge ? `<span class="bt-rev-mark">${glyph('revenge', 12)}Revenge</span>` : ''}<div class="bt-rival-sub micro">${esc(o.league || lg.name)} ${MIDDOT} ${esc(W('townCentre', 'Station'))} level ${m.base.level}</div></div>${Battle.canReport({ kind: 'rival' }) ? flag('rival') : ''}${troph(o.trophies)}</div>` +
+          `<div class="bt-rival-head">${badge(lg, 40)}<div class="bt-rival-main"><span class="bt-rival-kind micro">${o.real ? 'Another player\u2019s station' : 'Rival station'}</span><div class="bt-rival-name">${esc(o.name)}</div>${m.revenge ? `<span class="bt-rev-mark">${glyph('revenge', 12)}Revenge</span>` : ''}<div class="bt-rival-sub micro">${esc(o.league || lg.name)} ${MIDDOT} ${esc(W('townCentre', 'Station'))} level ${m.base.level}</div></div>${Battle.canReport({ kind: 'rival' }) ? flag('rival') : ''}${troph(o.trophies)}</div>` +
           `<div class="bt-pays"><div class="bt-pays-row head"><span class="tile-lbl">${esc(W('victory', 'Victory'))} pays</span></div>` +
           m.loot.map((l, i) => `<div class="bt-pays-row">${stars(i + 1, 14)}<span class="bt-pays-loot">${troph(l.trophies != null ? l.trophies : m.win, true)}${coin(l.money)}${medal(l.medals)}</span></div>`).join('') +
           `<div class="bt-pays-row foot"><span class="tile-lbl">${esc(W('defeat', 'Defeat'))}</span>${troph(m.lose, true)}</div></div>` + scoutCard(m) +
           `<div class="bt-actions"><button type="button" class="btn big" data-act="next"${M.busy ? ' disabled' : ''}><span>${esc(W('next', 'Next'))}</span>${coin(Battle.nextFee())}</button>` +
-          `<button type="button" class="btn big primary bt-go" data-act="attack"${M.busy || Battle.fighting ? ' disabled' : ''}>${glyph('battle', 18)}<span>${esc(W('attack', 'Attack'))}</span></button></div>` +
-          (can.ok ? '' : `<p class="bt-note warn">${icon('warn', 14)}<span>${esc(why(can))}${can.why === 'empty' ? `. <button type="button" class="linkish" data-tabgo="army">${esc(W('train', 'Train'))}</button>` : ''}</span></p>`) + `</div>`;
+          (can.ok || can.why !== 'empty' ? `<button type="button" class="btn big primary bt-go" data-act="attack"${M.busy || Battle.fighting ? ' disabled' : ''}>${glyph('battle', 18)}<span>${esc(W('attack', 'Attack'))}</span></button>` : `<button type="button" class="btn big primary bt-go bt-train-first" data-tabgo="army"><span>${esc(W('train', 'Train'))} an army</span></button>`) + `</div>` +
+          (can.ok ? '' : `<p class="bt-note warn">${icon('warn', 14)}<span>${can.why === 'empty' ? 'You have no ' + esc(String(W('units', 'troops')).toLowerCase()) + ' yet. Train an army in the ' + esc(W('army', 'Army')) + ' tab, then come back to attack this station.' : esc(why(can))}</span></p>`) + `</div>`;
       }
       h += shelf(W('army', 'Army'), null) + campLine() + armyStrip();
       paint(F.body, h, sig, 'attack');
@@ -294,37 +295,52 @@ const BattlePanel = (() => {
     // "Learn more": the history note and where it comes from
     const learn = d => (d.note ? `<details class="bt-learn"><summary>Learn more</summary><p>${esc(d.note)}</p>${/^https?:\/\//.test(d.source || '') ? `<a class="linkish" href="${esc(d.source)}" target="_blank" rel="noopener noreferrer">Source: ${esc(new URL(d.source).hostname.replace(/^www\./, ''))}</a>` : ''}</details>` : '');
 
-    // ---------------------------------------------------------- Defences
+    // ---------------------------------------------------------- Defences (BATTLES.md section 17: building them, guided)
+    // From the top: what is going on now (a proposed layout, the piece picked, the piece being placed, or the first
+    // placement's three steps), the defence at a glance, then every piece with its Place button. One button leads.
     const renderDefences = () => {
       const counts = Battle.defCounts(), here = Battle.levelOf(), s = ctx.state(), away = Battle.baseSector() !== s.sector;
+      const guide = Battle.defGuide(), gl = Battle.defGlance(), sel = M.sel && Battle.pieceAt(M.sel.r, M.sel.c);
       let h = '';
-      if (here < 2) h += `<p class="bt-note">${icon('info', 14)}<span>Defences open at station level 2. This station is level ${here}.</span></p>`;
-      else if (away) h += `<p class="bt-note">${icon('info', 14)}<span>Rivals meet your largest station. What you place here guards this one when it has grown to level ${R.battleFrom}.</span></p>`;
-      const sel = M.sel && Battle.pieceAt(M.sel.r, M.sel.c);
-      if (sel) h += pieceCard(sel);
-      else if (M.placing) h += `<div class="bt-mode"><span class="bt-mode-ic">${defPortrait(M.placing, 1, 40)}</span><div class="bt-mode-main"><b>${esc(defDef(M.placing).name)}</b><span class="micro">Tap a lit cell in the station. ${Math.max(0, Battle.defLimit(M.placing) - counts[M.placing])} left.</span></div><button type="button" class="btn" data-act="done"><span>Done</span></button></div>`;
-      else h += `<p class="bt-hint micro">Pick a piece, then tap an open cell of your plot. Tap a piece that stands in the station to move, raise or remove it.</p>`;
-      h += `<div class="bt-defs">`;
+      // a short fade when what leads the tab changes (style.css asks prefers-reduced-motion)
+      const kind = M.proposal ? 'prop' : sel ? 'piece' : M.placing ? 'place' : M.pick ? 'pick' : guide ? 'guide' : '';
+      if (kind !== M.kind || sig.__last !== 'def') { M.kind = kind; F.body.dataset.btdNew = '1'; clearTimeout(M.kindT); M.kindT = setTimeout(() => { delete F.body.dataset.btdNew; }, 320); }
+      if (here < 2) h += `<div class="btd-empty">${glyph('shield', 34)}<b>${esc(W('defences', 'Defences'))} open at ${N.town} level 2</b><p>This ${N.town} is level ${here}. Keep building: the level rises as the ${N.town} grows.</p><button type="button" class="btn primary" data-act="go-build">${icon('build', 14)}<span>Open Build</span></button></div>`;
+      else {
+        if (away) h += `<p class="bt-note">${icon('info', 14)}<span>Rivals meet your largest ${N.town}. What you place here guards this one when it has grown to level ${R.battleFrom}.</span></p>`;
+        if (M.proposal) h += `<div class="btd-prop">${proposalHtml()}</div>`;
+        else if (sel) h += pieceCard(sel);
+        else if (M.placing) h += `<div class="bt-mode"><span class="bt-mode-ic">${defPortrait(M.placing, 1, 40)}</span><div class="bt-mode-main"><b>${esc(defDef(M.placing).name)}</b><span class="micro">${M.ui.phone ? 'Tap' : 'Click'} a lit cell in the ${N.town}. ${Math.max(0, Battle.defLimit(M.placing) - counts[M.placing])} left. ${esc(reachLine(M.placing))}</span></div><button type="button" class="btn" data-act="done"><span>Done</span></button></div>`;
+        else if (M.pick) h += `<div class="bt-mode"><span class="bt-mode-ic">${glyph('shield', 26)}</span><div class="bt-mode-main"><b>${M.ui.phone ? 'Tap' : 'Click'} a piece in the ${N.town}</b><span class="micro">A card opens to upgrade, move or remove it.</span></div><button type="button" class="btn" data-act="done"><span>Done</span></button></div>`;
+        else if (guide) h += guideCard(guide);
+        if (!M.proposal) h += glanceCard(gl, !guide && !sel && !M.placing && !M.pick);
+      }
+      h += shelf(W('defences', 'Defences'), `${gl.placed} / ${gl.allowed} placed`) + `<div class="bt-defs">`;
       for (const id of Battle.DEF_IDS) {
-        const d = defDef(id), n = counts[id], lim = Battle.defLimit(id), cost = Battle.defCost(id, 1), left = lim - n, on = M.placing === id;
-        const from = left <= 0 && lim === 0 ? R.defCount[id].findIndex(x => x > 0) + 1 : 0;
+        const d = defDef(id), n = counts[id], lim = Battle.defLimit(id), cost = Battle.defCost(id, 1), left = lim - n, on = M.placing === id, poor = left > 0 && s.credits < cost;
+        const from = lim === 0 ? Math.max(2, R.defCount[id].findIndex(x => x > 0) + 1) : 0;
         h += `<div class="bt-def${on ? ' on' : ''}${lim ? '' : ' locked'}" data-def="${id}"><button type="button" class="bt-unit-top" data-definfo="${id}" aria-label="${esc(d.name)}: more">${defPortrait(id, Math.min(3, Battle.defLevelCap()), 60)}</button>` +
-          `<div class="bt-def-main"><div class="bt-unit-name">${esc(d.name)} <span class="bt-def-count num${left <= 0 ? ' full' : ''}">${n} / ${lim}</span></div><div class="bt-def-text micro">${esc(DEF_TEXT[id])}</div></div>` +
-          (lim ? `<button type="button" class="btn${on ? ' active' : left > 0 ? ' primary' : ''} bt-place" data-place="${id}"${left > 0 ? '' : ' aria-disabled="true"'}><span>${on ? 'Placing' : 'Place'}</span>${coin(cost)}</button>` : `<span class="chip" data-shape="sq">${icon('lock', 12)} Station level ${from}</span>`) + `</div>`;
+          `<div class="bt-def-main"><div class="bt-unit-name">${esc(d.name)} <span class="bt-def-count num${left <= 0 ? ' full' : ''}">${n} / ${lim}</span></div><div class="bt-def-text micro">${esc(DEF_TEXT[id])}</div>` +
+          (lim && left <= 0 ? `<div class="btd-why micro">All ${lim} placed. More at a higher ${N.town} level.</div>` : poor ? `<div class="btd-why micro">Need ${Fmt.n(cost - s.credits)} more.</div>` : '') + `</div>` +
+          (lim ? `<button type="button" class="btn${on ? ' active' : ''} bt-place" data-place="${id}"${left > 0 && !poor ? '' : ` aria-disabled="true" data-why="${left > 0 ? 'money' : 'count'}"`}><span>${on ? 'Placing' : 'Place'}</span>${coin(cost)}</button>` : `<span class="chip" data-shape="sq">${icon('lock', 12)} ${N.Town} level ${from}</span>`) + `</div>`;
       }
       h += `</div>`;
       paint(F.body, h, sig, 'def');
     };
-    const pieceCard = d => {
-      const def = defDef(d.id), up = Battle.defUpgradeInfo(M.sel.r, M.sel.c), D = BC.DEFENCES[d.id], i = d.lvl - 1;
-      const facts = [D.hp ? `Health ${Fmt.n(D.hp[i])}` : '', D.dmg ? `Damage ${Fmt.n(D.dmg[i])}` : '', D.range ? `Reach ${rangeWord(D.range)}` : '', D.n ? `${D.n[i]} defenders` : ''].filter(Boolean).join(` ${MIDDOT} `);
-      return `<div class="bt-piece"><div class="bt-piece-top">${defPortrait(d.id, d.lvl, 64)}<div class="bt-def-main"><div class="bt-unit-name">${esc(def.name)} ${lvlPill(d.lvl, R.maxDefLevel)}</div><div class="bt-def-text micro">${esc(facts)}</div>` +
-        `<div class="bt-def-text micro">${M.moving ? 'Tap a lit cell to move it there.' : esc(DEF_TEXT[d.id])}</div></div></div>` +
-        `<div class="bt-actions three">${up.max ? `<span class="chip">Top level</span>` : up.locked ? `<span class="chip" data-shape="sq">${icon('lock', 12)} Level ${up.next} at station level ${up.locked}</span>` : `<button type="button" class="btn primary" data-act="up-def"><span>Level ${up.next}</span>${coin(up.money)}</button>`}` +
-        `<button type="button" class="btn${M.moving ? ' active' : ''}" data-act="move-def"><span>${M.moving ? 'Moving' : 'Move'}</span></button>` +
-        `<button type="button" class="btn danger" data-act="remove-def"><span>Remove</span>${coin(Battle.defRefund(d))}</button>` +
-        `<button type="button" class="btn ghost" data-act="done"><span>Done</span></button></div></div>`;
+    // the first placement, three steps: a tower, some wall, then a tap on a piece. One button, and a way out.
+    const guideCard = g => {
+      const tower = esc(defDef('tower').name), wall = esc(defDef('wall').name);
+      const step = (n, done, text) => `<li class="${done ? 'done' : g.step === n ? 'now' : ''}"><i>${done ? icon('check', 12) : n}</i><span>${text}</span></li>`;
+      const go = g.step === 1 ? `Place the first ${tower}` : g.step === 2 ? `Place ${wall}` : `Show my ${N.town}`;
+      return `<div class="btd-guide"><div class="btd-guide-top"><span class="tile-lbl">Your first defences ${MIDDOT} step ${g.step} of 3</span><button type="button" class="linkish" data-act="guide-skip">Skip</button></div>` +
+        `<ol class="bt-steps" aria-label="Your first defences">` +
+        step(1, g.tower, `<b>${tower}</b>: place one. It shoots raiders from far off.`) +
+        step(2, g.tower && g.wallsDone, `<b>${wall}</b>: place ${g.walls} to block the way${g.step === 2 ? ` <span class="num">(${g.wallsHave} / ${g.walls})</span>` : ''}.`) +
+        step(3, false, `${M.ui.phone ? 'Tap' : 'Click'} a piece in the ${N.town} to upgrade, move or remove it.`) + `</ol>` +
+        `<button type="button" class="btn big primary bt-wide" data-act="guide-go"><span>${go}</span></button></div>`;
     };
+    // the piece picked in the town: what it is and does, and Upgrade, Move, Remove
+    const pieceCard = d => `<div class="bt-piece btd-piece">${pieceHtml(d, false)}</div>`;
     const defSheet = id => {
       const d = defDef(id), D = BC.DEFENCES[id], row = (a, b) => `<span>${a}</span><span class="num">${b}</span>`, lv = k => D[k].map(v => Fmt.n(v)).join(' / ');
       const html = `<div class="bt-info"><div class="sheet-kicker">${esc(W('defences', 'Defences'))}</div><h2 class="sheet-title">${esc(d.name)}</h2>` +
@@ -411,7 +427,7 @@ const BattlePanel = (() => {
       if ((b = t('[data-definfo]'))) { defSheet(b.dataset.definfo); return; }
       if ((b = t('[data-train]'))) { const r = Battle.train(b.dataset.train, e.shiftKey ? 5 : 1); if (r.ok) ctx.sound.click(); else { toast(why(r), 'warn'); ctx.sound.error(); } render(); return; }
       if ((b = t('[data-up]'))) { const r = Battle.upgradeUnit(b.dataset.up); if (r.ok) { ctx.sound.click(); toast(`${unitDef(b.dataset.up).name} is now level ${r.lvl}`, 'good'); } else toast(why(r), 'warn'); render(); return; }
-      if ((b = t('[data-place]'))) { const id = b.dataset.place; if (b.getAttribute('aria-disabled')) { toast(why({ why: 'count' }), 'warn'); return; } M.placing = M.placing === id ? null : id; M.sel = null; M.moving = false; ctx.sound.click(); syncMode(); if (M.placing && ctx.ui.phone) ctx.ui.setPeek(true); render(); return; }
+      if ((b = t('[data-place]'))) { const id = b.dataset.place; if (b.getAttribute('aria-disabled')) { toast(why({ why: b.dataset.why || 'count' }), 'warn'); return; } if (M.placing === id) startPlacing(null); else if (!tryPlacing(id)) return; ctx.sound.click(); syncMode(); render(); return; }
       if ((b = t('[data-claim]'))) { claim(b.dataset.claim, b); return; }
       if ((b = t('[data-report]'))) { askReport(b.dataset.report, b.dataset.id); return; }
       if ((b = t('[data-revenge]'))) { askRevenge(b.dataset.revenge); return; }
@@ -471,70 +487,246 @@ const BattlePanel = (() => {
   }
 
   // ---------------------------------------------------------------- defences on the town: the mode, the taps, the strip
+  // (BATTLES.md section 17.) The words of this game for the place itself: a station and its modules; its sides are named as they lie on the screen.
+  const N = { town: 'station', Town: 'Station', building: 'module', land: 'plot space', claim: 'Expand the plot' };
+  const SIDE = { ne: 'upper right', se: 'lower right', sw: 'lower left', nw: 'upper left' };
   const editing = () => !!M.ui && M.ui.panel === 'battle' && M.tab === 'defences' && !!M.render;
-  function endEdit() { M.placing = null; M.sel = null; M.moving = false; }
+  const busyEdit = () => !!(M.placing || M.sel || M.proposal || M.pick);
+  function endEdit() { M.placing = null; M.sel = null; M.moving = false; M.proposal = null; M.pick = false; M.last = null; M.whyNot = null; }
   function syncMode(off) {
     const on = !off && editing();
-    if (typeof BattleTown !== 'undefined') BattleTown.setMode(on ? { id: M.placing, sel: M.sel, moving: M.moving } : null);
-    document.body.toggleAttribute('data-bt-edit', on && !!(M.placing || M.sel));
+    if (typeof BattleTown !== 'undefined') {
+      BattleTown.setMode(on ? { id: M.placing, sel: M.sel, moving: M.moving } : null);
+      const want = on && M.proposal ? M.proposal.layout : null;
+      if (BattleTown.setProposal && want !== (M.shown || null)) { M.shown = want; BattleTown.setProposal(want); }
+    }
+    document.body.toggleAttribute('data-bt-edit', on && busyEdit());
+    syncRing();
     strip();
   }
+  // the reach of the piece picked, or of the one being placed (where the pointer is, or where the last one went);
+  // while placing, the pieces of that kind that already stand show theirs faintly, so a gap can be seen
+  function syncRing(h) {
+    if (typeof BattleTown === 'undefined' || !BattleTown.setRing) return;
+    if (!editing() || M.proposal) { BattleTown.setRing(null); return; }
+    const sel = M.sel && Battle.pieceAt(M.sel.r, M.sel.c), last = !h && !sel && M.last && Battle.pieceAt(M.last.r, M.last.c) && Battle.defReach(M.last.id) ? M.last : null;
+    const id = last ? last.id : M.placing || (sel && sel.id), Rr = id ? Battle.defReach(id) : null;
+    if (!Rr) { BattleTown.setRing(null); return; }
+    const at = h || last || (sel && !M.placing ? M.sel : null);
+    const also = M.placing === id ? Battle.pieces().filter(d => d.id === id && !(at && d.r === at.r && d.c === at.c)).map(d => ({ r: d.r, c: d.c, max: Rr.max })) : [];
+    BattleTown.setRing({ r: at ? at.r : -1, c: at ? at.c : -1, max: at ? Rr.max : 0, min: Rr.min, ok: h ? h.ok !== false : true, also });
+  }
+  const cells = v => String(Math.round(v * 10) / 10);
+  function reachLine(id) {
+    const Rr = Battle.defReach(id); if (!Rr) return '';
+    return Rr.kind === 'shot' ? `The ring shows its reach: ${cells(Rr.max)} cells${Rr.min ? `, and nothing nearer than ${cells(Rr.min)}` : ''}.` : Rr.kind === 'sight' ? `The ring shows how far it sees: ${cells(Rr.max)} cells.` : `The ring shows how near someone must come.`;
+  }
+  const plusCoin = n => coin(n).replace('<b class="num">', '<b class="num">+');
+  // a short word on the cell that was refused, in the strip for a moment (the toast says it too)
+  function say(text) { toast(text, 'warn'); M.whyNot = { text, until: Date.now() + 2600 }; setTimeout(() => { if (M.whyNot && M.whyNot.until <= Date.now()) { M.whyNot = null; strip(); } }, 2700); }
+  // a town that has filled its land has nowhere for a piece: say so before anything else
+  function tryPlacing(id) {
+    if (id && !Battle.defRoom()) { toast(`No free ${N.land} is left for a defence. ${N.claim} first.`, 'warn', { ms: 7000 }); Sound.error(); return false; }
+    startPlacing(id); return true;
+  }
+  function startPlacing(id) {
+    M.placing = id || null; M.sel = null; M.moving = false; M.proposal = null; M.pick = false; M.last = null;
+    if (M.ui && M.ui.phone) M.ui.setPeek(!!M.placing);
+  }
+  // the Battle panel's first view: the way to the defences, said plainly, with how many stand
+  function defendEntry() {
+    const gl = Battle.defGlance(), none = !gl.placed, line = !gl.allowed ? `${esc(W('defences', 'Defences'))} open at ${N.town} level 2.` : none ? `Walls and towers fight off raids while you are away. None stand yet.` : weakLine(gl)[1];
+    return `<button type="button" class="btd-entry${none ? ' none' : ''}" data-tabgo="defences"><span class="btd-entry-ic">${glyph('shield', 24)}</span>` +
+      `<span class="btd-entry-main"><b>Defend your ${N.town}</b><span>${line}</span></span>` +
+      `<span class="btd-entry-n"><b class="num">${gl.placed}<small> / ${gl.allowed}</small></b><i>${none ? 'Build' : 'Placed'}</i></span></button>`;
+  }
+  // the piece picked: its picture, name and level, what it does, then Upgrade (the price, or why not), Move, Remove
+  function pieceHtml(d, small) {
+    const def = defDef(d.id), up = Battle.defUpgradeInfo(M.sel.r, M.sel.c), D = BC.DEFENCES[d.id], i = d.lvl - 1, s = Sim.state;
+    const facts = [D.hp ? `Health ${Fmt.n(D.hp[i])}` : '', D.dmg ? `Damage ${Fmt.n(D.dmg[i])}` : '', D.range ? `Reach ${rangeWord(D.range)}` : '', D.n ? `${D.n[i]} defenders` : ''].filter(Boolean).join(` ${MIDDOT} `);
+    const poor = !up.max && !up.locked && s.credits < up.money;
+    const upBit = up.max ? `<span class="btd-cant">${icon('check', 12)} Top level</span>`
+      : up.locked ? `<span class="btd-cant">${icon('lock', 12)} Level ${up.next} at ${N.town} level ${up.locked}</span>`
+      : `<button type="button" class="btn${poor ? '' : ' primary'}" data-act="up-def"${poor ? ' aria-disabled="true"' : ''}><span>Upgrade</span>${coin(up.money)}</button>`;
+    return `<div class="btd-piece-top">${defPortrait(d.id, d.lvl, small ? 44 : 64)}<div class="bt-def-main"><div class="bt-unit-name">${esc(def.name)} ${lvlPill(d.lvl, R.maxDefLevel)}</div>` +
+      `<div class="bt-def-text micro">${M.moving ? `${M.ui && M.ui.phone ? 'Tap' : 'Click'} a lit cell to move it there. Moving is free.` : esc(DEF_TEXT[d.id])}</div>${small ? '' : `<div class="bt-def-text micro">${esc(facts)}</div>`}` +
+      (poor ? `<div class="btd-why micro">Level ${up.next} needs ${Fmt.n(up.money - s.credits)} more.</div>` : '') + `</div>` +
+      `<button type="button" class="btn ghost btd-x" data-act="done" aria-label="Done">${icon('close', 14)}</button></div>` +
+      `<div class="btd-piece-acts">${upBit}<button type="button" class="btn${M.moving ? ' active' : ''}" data-act="move-def"><span>${M.moving ? 'Moving' : 'Move'}</span></button>` +
+      `<button type="button" class="btn danger" data-act="remove-def"><span>Remove</span>${plusCoin(Battle.defRefund(d))}</button></div>`;
+  }
+  // "Your defence at a glance": each kind placed and allowed, and the side an attacker would choose
+  function weakLine(gl) {
+    const tower = esc(defDef('tower').name.toLowerCase()), side = SIDE[gl.weakest] || '';
+    if (!gl.room && gl.placed < gl.allowed && gl.state !== 'good') return ['warn', `${gl.state === 'none' ? `Nothing defends this ${N.town} yet` : `The ${side} side is out of reach`}, and no free ${N.land} is left. ${N.claim} first.`];
+    if (gl.state === 'none') return ['warn', `Nothing defends this ${N.town} yet. Place a ${tower} first, or let Auto-arrange lay out what you can afford.`];
+    if (gl.state === 'open') return ['warn', gl.kinds.some(k => (k.id === 'tower' || k.id === 'artillery') && k.n) ? `The ${side} side has no ${tower} in reach.` : `Nothing here can shoot. Add a ${tower}.`];
+    if (gl.state === 'part') return ['warn', `Part of the ${side} side is out of reach of every ${tower}.`];
+    return ['good', `Every side is in reach of a ${tower}.${gl.placed >= gl.allowed ? '' : gl.room ? ` You may still place ${gl.allowed - gl.placed} more.` : ` No free ${N.land} is left for more.`}`];
+  }
+  function glanceCard(gl, lead) {
+    const [tone, line] = weakLine(gl), more = gl.state !== 'good' || (gl.room > 0 && gl.kinds.some(k => k.id !== 'wall' && k.n < k.limit));   // something Auto-arrange would add
+    return `<div class="btd-glance"><div class="btd-glance-top"><span class="tile-lbl">Your defence at a glance</span><span class="num">${gl.placed} / ${gl.allowed}</span></div>` +
+      `<div class="btd-kinds">${gl.kinds.map(k => `<span class="btd-kind${!k.limit ? ' locked' : k.n >= k.limit ? ' full' : !k.n ? ' none' : ''}" title="${esc(defDef(k.id).name)}">${defPortrait(k.id, 1, 32)}<b class="num">${k.n}/${k.limit}</b><small>${esc(defDef(k.id).name)}</small></span>`).join('')}</div>` +
+      `<p class="btd-weak ${tone}">${tone === 'good' ? icon('check', 14) : icon('warn', 14)}<span>${line}</span></p>` +
+      `<button type="button" class="btn big${lead && more ? ' primary' : ''} bt-wide" data-act="arrange">${glyph('shield', 16)}<span>Auto-arrange</span></button>` +
+      `<p class="btd-fine micro">Shows a layout on the ${N.town} first. Nothing is spent until you accept.</p></div>`;
+  }
+  // a proposed layout: what it adds and moves, what it costs, Accept or Cancel; or why there is nothing to change
+  function proposalHtml() {
+    const p = M.proposal;
+    if (p.same) {
+      const gl = Battle.defGlance(), cheap = Math.min.apply(null, gl.kinds.filter(k => k.n < k.limit).map(k => Battle.defCost(k.id, 1)));
+      const whyNot = gl.placed < gl.allowed && !gl.room ? `No free ${N.land} is left for another piece. ${N.claim}, or upgrade the pieces that stand.` : gl.placed >= gl.allowed ? `Every piece this ${N.town} level allows already stands where it would be put. Upgrade your pieces to make them stronger.` : Sim.state.credits < cheap ? `Your pieces already stand where they would be put, and the purse does not reach another: the cheapest costs ${Fmt.n(cheap)}.` : `Your pieces already stand where they would be put. Auto-arrange lays one line of ${esc(defDef('wall').name.toLowerCase())} round the ${N.town} and no more: place the rest yourself wherever you want them.`;
+      return `<div class="btd-prop-main"><b>Nothing to change</b><span class="micro">${whyNot}</span></div><div class="btd-prop-acts"><button type="button" class="btn primary" data-act="arrange-no"><span>OK</span></button></div>`;
+    }
+    return `<div class="btd-prop-main"><b>Proposed layout</b><span class="micro">${p.adds ? `<i class="btd-key new"></i>${p.adds} new` : ''}${p.adds && p.moves ? ` ${MIDDOT} ` : ''}${p.moves ? `<i class="btd-key moved"></i>${p.moves} moved, free` : ''}${p.cost > Sim.state.credits ? ` ${MIDDOT} not enough money for all` : ''}</span></div>` +
+      `<div class="btd-prop-acts"><button type="button" class="btn primary" data-act="arrange-yes"><span>Accept</span>${p.cost ? coin(p.cost) : ''}</button><button type="button" class="btn" data-act="arrange-no"><span>Cancel</span></button></div>`;
+  }
+  // the first placement moves on by itself: after the tower the wall is in hand, after the wall a piece is to be tapped
+  function guideAdvance(g0) {
+    const g = Battle.defGuide(); if (!g0 || !g) return;
+    if (g.step === 3 && M.sel && Battle.pieceAt(M.sel.r, M.sel.c)) { Battle.defGuideDone(false); toast(`Your ${N.town} is defended. Auto-arrange can place the rest for you.`, 'good', { ms: 7000 }); return; }
+    if (g.step === g0.step) return;
+    if (g.step === 2) { M.placing = Sim.state.credits >= Battle.defCost('wall', 1) ? 'wall' : null; }
+    else if (g.step === 3) { M.placing = null; M.sel = null; M.pick = true; }
+  }
   function defAct(a) {
-    const s = M.sel;
-    if (a === 'done') { const peek = M.ui && M.ui.phone; endEdit(); if (peek) M.ui.setPeek(false); }
+    const s = M.sel, ui = M.ui, phone = !!ui && ui.phone;
+    if (a === 'done') { endEdit(); if (phone) ui.setPeek(false); }
+    else if (a === 'go-build') { if (ui) ui.openPanel('build'); return; }
+    else if (a === 'guide-skip') { Battle.defGuideDone(true); }
+    else if (a === 'guide-go') {
+      const g = Battle.defGuide(); if (!g) return;
+      if (g.step === 3) { endEdit(); M.pick = true; if (phone) ui.setPeek(true); }
+      else { const id = g.step === 1 ? 'tower' : 'wall', can = Battle.defCounts()[id] < Battle.defLimit(id) && Sim.state.credits >= Battle.defCost(id, 1); if (!can) { toast(why({ why: 'money' }), 'warn'); return; } if (!tryPlacing(id)) return; Sound.click(); }
+    }
+    else if (a === 'arrange') { const p = Battle.defArrange(); if (!p) return; endEdit(); M.proposal = p; Sound.click(); if (phone) ui.setPeek(!p.same); }
+    else if (a === 'arrange-no') { endEdit(); if (phone) ui.setPeek(false); }
+    else if (a === 'arrange-yes') {
+      const p = M.proposal; if (!p) return;
+      const r = Battle.applyArrange(p);
+      if (!r.ok) { const q = Battle.defArrange(); M.proposal = q; toast(`The ${N.town} has changed. Here is a new layout.`, 'warn'); }
+      else {
+        Sound.click(); endEdit(); if (phone) ui.setPeek(false);
+        toast([r.placed ? `${r.placed} placed` : '', r.moved ? `${r.moved} moved` : '', r.short ? `${r.short} left out: not enough money` : ''].filter(Boolean).join(` ${MIDDOT} `) || 'Nothing changed', r.short ? 'warn' : 'good');
+        const g = Battle.defGuide(); if (g && g.step === 3) Battle.defGuideDone(false);       // the layout is in: the first placement is over
+      }
+    }
     else if (!s) return;
-    else if (a === 'up-def') { const r = Battle.upgradeDef(s.r, s.c); if (r.ok) { Sound.click(); EngineAdapter.fx('pulse', s.r, s.c, 'ivory'); } else toast(why(r), 'warn'); }
+    else if (a === 'up-def') { const r = Battle.upgradeDef(s.r, s.c); if (r.ok) { Sound.click(); EngineAdapter.fx('pulse', s.r, s.c, 'ivory'); } else toast(r.why === 'money' && r.need ? `Need ${Fmt.n(r.need)} more` : why(r), 'warn'); }
     else if (a === 'move-def') M.moving = !M.moving;
-    else if (a === 'remove-def') { const r = Battle.removeDef(s.r, s.c); if (r.ok) { Sound.click(); M.sel = null; M.moving = false; } }
+    else if (a === 'remove-def') { const r = Battle.removeDef(s.r, s.c); if (r.ok) { Sound.click(); M.sel = null; M.moving = false; if (phone) ui.setPeek(false); } }
     syncMode(); if (M.render) M.render();
   }
   // hud.js hands every tap on a cell here first. True when the tap was about a defence piece.
   function cellClick(d) {
     if (!d || !Battle.unlocked() || typeof BattleTown === 'undefined') return false;
-    const cell = BattleTown.cellAtScreen(d.x, d.y), ui = M.ui;
+    const took = cellTap(d);
+    if (took) M.shield = Date.now() + 450;      // the click that follows a touch must not press what has just appeared under the finger
+    return took;
+  }
+  const shielded = e => { if (Date.now() < (M.shield || 0)) { e.stopPropagation(); e.preventDefault(); return true; } return false; };
+  function cellTap(d) {
+    const cell = BattleTown.cellAtScreen(d.x, d.y), ui = M.ui, g0 = Battle.defGuide();
     if (!editing()) {
       if (!cell || !ui || EngineAdapter.placing() || !Battle.pieceAt(cell.r, cell.c)) return false;
       const s = Sim.state; if (s.grid[d.r] && s.grid[d.r][d.c]) return false;        // a building's picture was tapped: that is a tap on the building
-      M.tab = 'defences'; M.sel = cell; M.placing = null; M.moving = false;
+      M.tab = 'defences'; endEdit(); M.sel = cell;
       if (ui.panel === 'battle' && M.setTab) M.setTab('defences'); else ui.openPanel('battle');
+      M.sel = cell;
+      if (ui.phone) ui.setPeek(true);                                                // the town stays in view; the card sits above the sheet's handle
+      guideAdvance(g0);
       syncMode(); if (M.render) M.render();
       return true;
     }
+    if (M.proposal) return true;                                                     // a proposal waits for Accept or Cancel
     if (!cell) return true;
     const piece = Battle.pieceAt(cell.r, cell.c);
+    M.whyNot = null;
     if (M.moving && M.sel) {
       const r = Battle.moveDef(M.sel.r, M.sel.c, cell.r, cell.c);
-      if (r.ok) { M.sel = cell; M.moving = false; Sound.click(); } else { toast(why(r), 'warn'); Sound.error(); }
-    } else if (piece) { M.sel = cell; M.placing = null; M.moving = false; Sound.click(); }
+      if (r.ok) { M.sel = cell; M.moving = false; Sound.click(); } else { say(why(r)); Sound.error(); }
+    } else if (piece) { M.sel = cell; M.placing = null; M.moving = false; M.pick = false; Sound.click(); }
     else if (M.placing) {
       const id = M.placing, r = Battle.placeDef(id, cell.r, cell.c);
-      if (r.ok) { Sound.click(); EngineAdapter.fx('pulse', cell.r, cell.c, 'ivory'); if (Battle.defCounts()[id] >= Battle.defLimit(id) || Sim.state.credits < Battle.defCost(id, 1)) M.placing = null; }
-      else { toast(why(r), 'warn'); Sound.error(); if (r.why === 'count' || r.why === 'money') M.placing = null; }
-    } else M.sel = null;
-    if (!M.placing && !M.sel && ui && ui.phone) ui.setPeek(false);
+      if (r.ok) { Sound.click(); EngineAdapter.fx('pulse', cell.r, cell.c, 'ivory'); M.last = { r: cell.r, c: cell.c, id }; if (Battle.defCounts()[id] >= Battle.defLimit(id) || Sim.state.credits < Battle.defCost(id, 1)) M.placing = null; }
+      else { say(r.why === 'money' && r.need ? `Need ${Fmt.n(r.need)} more` : why(r)); Sound.error(); if (r.why === 'count' || r.why === 'money') M.placing = null; }
+    } else if (!M.pick) M.sel = null;
+    guideAdvance(g0);
+    if (!busyEdit() && ui && ui.phone) ui.setPeek(false);
     if (typeof BattleTown !== 'undefined' && BattleTown.setHover) BattleTown.setHover(null);   // the cell under the pointer has just changed: the next move draws it afresh
     syncMode(); if (M.render) M.render();
     return true;
   }
   // phones: the sheet drops to its handle while the town is being tapped, so what is going on and the way out sit in
-  // a strip above it
+  // a card above it: the piece being placed, the piece picked (Upgrade, Move, Remove), or a proposed layout
   function strip() {
     const el = $('#bt-strip'); if (!el) return;
-    const on = editing() && !!(M.placing || M.sel) && !!M.ui && M.ui.phone;
+    const on = editing() && busyEdit() && !!M.ui && M.ui.phone;
     if (!on) { if (!el.hidden) el.hidden = true; return; }
-    const sel = M.sel && Battle.pieceAt(M.sel.r, M.sel.c);
-    let h;
-    if (sel) {
-      const up = Battle.defUpgradeInfo(M.sel.r, M.sel.c);
-      h = `<span class="bt-strip-name">${esc(defDef(sel.id).name)} ${lvlPill(sel.lvl, R.maxDefLevel)}</span>` +
-        (up.max || up.locked ? '' : `<button type="button" class="btn primary" data-act="up-def"><span>Lv ${up.next}</span>${coin(up.money)}</button>`) +
-        `<button type="button" class="btn${M.moving ? ' active' : ''}" data-act="move-def"><span>Move</span></button><button type="button" class="btn danger" data-act="remove-def"><span>Remove</span></button><button type="button" class="btn ghost" data-act="done"><span>Done</span></button>`;
+    const sel = M.sel && Battle.pieceAt(M.sel.r, M.sel.c), g = Battle.defGuide(), tag = g ? `<span class="btd-step">Step ${g.step} of 3</span>` : '';
+    let h, kind;
+    if (M.proposal) { kind = 'prop'; h = proposalHtml(); }
+    else if (sel) { kind = 'piece'; h = pieceHtml(sel, true); }
+    else if (M.placing) {
+      const id = M.placing, left = Math.max(0, Battle.defLimit(id) - Battle.defCounts()[id]), no = M.whyNot && M.whyNot.until > Date.now() ? M.whyNot.text : '';
+      kind = 'place';
+      h = `<span class="btd-strip-pic">${defPortrait(id, 1, 40)}</span><span class="btd-strip-main">${tag}<span class="bt-strip-name">${esc(defDef(id).name)} <small>${left} left</small></span>` +
+        `<span class="bt-strip-hint${no ? ' no' : ''}">${no ? esc(no) : `Tap a lit cell ${MIDDOT} ${Fmt.n(Battle.defCost(id, 1))} each`}</span></span><button type="button" class="btn" data-act="done"><span>Done</span></button>`;
     } else {
-      const left = Math.max(0, Battle.defLimit(M.placing) - Battle.defCounts()[M.placing]);
-      h = `<span class="bt-strip-name">${esc(defDef(M.placing).name)} <small>${left} left</small></span><span class="bt-strip-hint">Tap a lit cell</span>${coin(Battle.defCost(M.placing, 1))}<button type="button" class="btn" data-act="done"><span>Done</span></button>`;
+      kind = 'place';
+      h = `<span class="btd-strip-main">${tag}<span class="bt-strip-name">Tap one of your pieces</span><span class="bt-strip-hint">A card opens to upgrade, move or remove it</span></span><button type="button" class="btn" data-act="done"><span>Done</span></button>`;
     }
-    if (el._h !== h) { el._h = h; el.innerHTML = h; }
+    const fresh = el.hidden || el.dataset.kind !== kind;
+    if (el._h !== h) { el._h = h; el.innerHTML = h; el.dataset.kind = kind; }
     el.hidden = false;
+    if (fresh) { el.classList.remove('in'); void el.offsetWidth; el.classList.add('in'); }   // a short rise when it appears or changes kind
+  }
+  // The Build menu's own shelf of defences (ui/panels.js asks, /*bt:build*/): the picture, the price, a line on what
+  // each does, how many may stand at this town level, or from which level it opens. A tap goes to placing it.
+  function lockLevel(id) { const first = R.defCount[id].findIndex(x => x > 0) + 1; return !Battle.unlocked() ? Math.max(R.battleFrom, first) : Battle.defLimit(id) < 1 ? Math.max(2, first) : 0; }
+  function buildShelf() {
+    const open = Battle.unlocked(), counts = Battle.defCounts(), s = Sim.state, gl = Battle.defGlance();
+    let h = shelf(W('defences', 'Defences'), open ? `${gl.placed} / ${gl.allowed} placed` : `${GLYPH.sq} Locked ${MIDDOT} ${N.town} level ${R.battleFrom}`, { cls: 'tier-head btd-shelf' + (open ? '' : ' locked'), tagCls: open ? '' : 'warn' });
+    h += `<p class="btd-build-lead">Guard the ${N.town} against raids by other players. Nothing is ever taken from you: a raid that fails wins you ${esc(W('trophies', 'Trophies').toLowerCase())}.</p>`;
+    for (const id of Battle.DEF_IDS) {
+      const d = defDef(id), lock = lockLevel(id), lim = lock ? R.defCount[id][Math.max(lock, R.battleFrom) - 1] : Battle.defLimit(id), n = counts[id], cost = Battle.defCost(id, 1), full = !lock && n >= lim, poor = !lock && !full && s.credits < cost;
+      h += `<div class="card bcard btd-bcard${lock ? ' locked' : poor ? ' poor' : ''}" data-bdef="${id}" title="${esc(DEF_TEXT[id])}" role="button" tabindex="0"><i class="spine"></i>${defPortrait(id, 1, 64)}` +
+        `<div class="card-main"><div class="name">${esc(d.name)}${lock ? '' : ` <span class="tag">${n} / ${lim}</span>`}</div>` +
+        `<div class="card-meta">${lock ? `<span class="m lock">${icon('lock', 12)}${N.Town} level ${lock} ${MIDDOT} up to ${lim}</span>` : `<span class="m">${full ? 'All placed' : `${lim - n} more may stand`}</span>`}</div>` +
+        `<div class="desc">${esc(DEF_TEXT[id])}</div></div>` +
+        `<div class="card-side"><div class="cost">${Fmt.n(cost)}</div>${poor ? `<div class="need">Need ${Fmt.n(cost - s.credits)}</div>` : ''}</div></div>`;
+    }
+    return h;
+  }
+  // at the top of the Build menu, once battles are open: the way down to that shelf, with how many stand
+  function buildJump() {
+    if (!Battle.unlocked()) return '';
+    const gl = Battle.defGlance();
+    return `<button type="button" class="btd-jump${gl.placed ? '' : ' none'}" data-bjump="1">${glyph('shield', 18)}<span><b>${esc(W('defences', 'Defences'))}</b> ${gl.placed} / ${gl.allowed} placed</span><i>Show</i></button>`;
+  }
+  function buildClick(e) {
+    const jump = e.target.closest('[data-bjump]');
+    if (jump) { const to = jump.parentNode.querySelector('.btd-shelf'), calm = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches; if (to) to.scrollIntoView({ block: 'start', behavior: calm ? 'auto' : 'smooth' }); Sound.click(); return true; }
+    const card = e.target.closest('.btd-bcard[data-bdef]'); if (!card || !M.ui) return false;
+    const id = card.dataset.bdef, lock = lockLevel(id), name = defDef(id).name;
+    if (lock) { Sound.error(); M.ui.toast(`${name} opens at ${N.town} level ${lock}. Keep building: the level rises as the ${N.town} grows.`, 'warn', { chip: W('defences', 'Defences') }); return true; }
+    if (Battle.defCounts()[id] >= Battle.defLimit(id)) { M.ui.toast(`${why({ why: 'count' })}. Tap one in the ${N.town} to upgrade it.`, 'warn', { chip: W('defences', 'Defences') }); placeFromBuild(null); return true; }
+    if (Sim.state.credits < Battle.defCost(id, 1)) { Sound.error(); M.ui.toast(`${name}: need ${Fmt.n(Battle.defCost(id, 1) - Sim.state.credits)} more`, 'warn', { chip: W('defences', 'Defences') }); return true; }
+    if (!Battle.defRoom()) { tryPlacing(id); return true; }
+    Sound.click(); placeFromBuild(id);
+    return true;
+  }
+  // open the Defences tab with a piece in hand (or none: the tab itself)
+  function placeFromBuild(id) {
+    const ui = M.ui; if (!ui) return;
+    if (EngineAdapter.placing()) ui.place(null);
+    M.tab = 'defences';
+    if (ui.panel === 'battle' && M.setTab) M.setTab('defences'); else ui.openPanel('battle');
+    if (M.setTab && M.tab !== 'defences') M.setTab('defences');
+    startPlacing(id);
+    syncMode(); if (M.render) M.render();
   }
 
   // ---------------------------------------------------------------- the HUD: the rail button, More, the key, results and promotions
@@ -566,7 +758,7 @@ const BattlePanel = (() => {
     const def = PANEL_DEFS.find(p => p.id === 'battle');
     if (def && def.key) KEY_PANEL[def.key.toLowerCase()] = 'battle';
     document.body.insertAdjacentHTML('beforeend', '<div id="bt-strip" class="glass" hidden></div>');
-    $('#bt-strip').addEventListener('click', e => { const b = e.target.closest('[data-act]'); if (b) defAct(b.dataset.act); });
+    $('#bt-strip').addEventListener('click', e => { if (shielded(e)) return; const b = e.target.closest('[data-act]'); if (b) defAct(b.dataset.act); });
     // a mouse over the town while a piece is being placed or moved: its ghost on the cell under the pointer
     const world = $('#world');
     if (world && typeof BattleTown !== 'undefined' && BattleTown.setHover) {
@@ -576,9 +768,11 @@ const BattlePanel = (() => {
         if (!cell) { BattleTown.setHover(null); return; }
         const d = M.placing ? { id: M.placing, lvl: 1 } : Battle.pieceAt(M.sel.r, M.sel.c);
         if (!d) { BattleTown.setHover(null); return; }
-        BattleTown.setHover({ r: cell.r, c: cell.c, id: d.id, lvl: d.lvl, ok: M.placing ? Battle.canPlaceDef(M.placing, cell.r, cell.c).ok : Battle.canStandDef(cell.r, cell.c) });
+        const ok = M.placing ? Battle.canPlaceDef(M.placing, cell.r, cell.c).ok : Battle.canStandDef(cell.r, cell.c);
+        BattleTown.setHover({ r: cell.r, c: cell.c, id: d.id, lvl: d.lvl, ok });
+        syncRing({ r: cell.r, c: cell.c, ok });                  // its reach goes with it
       });
-      world.addEventListener('pointerleave', () => BattleTown.setHover(null));
+      world.addEventListener('pointerleave', () => { BattleTown.setHover(null); syncRing(); });
     }
     const badgeFor = ui.badgeFor;
     ui.badgeFor = function (id) { return id === 'battle' ? hudBadge() : badgeFor.call(this, id); };
@@ -603,7 +797,7 @@ const BattlePanel = (() => {
     });
     Sim.on('levelup', () => syncUnlock(ui));
     Sim.on('sector', () => { endEdit(); syncUnlock(ui); syncMode(); });
-    document.addEventListener('keydown', e => { if (e.key === 'Escape' && (M.placing || M.sel || M.moving) && editing() && !Overlays.anyOpen()) { e.stopPropagation(); defAct('done'); } }, true);
+    document.addEventListener('keydown', e => { if (e.key === 'Escape' && (busyEdit() || M.moving) && editing() && !Overlays.anyOpen()) { e.stopPropagation(); defAct('done'); } }, true);
     syncUnlock(ui);
     setInterval(() => syncUnlock(ui), 3000);
   }
@@ -615,5 +809,5 @@ const BattlePanel = (() => {
   Panels.battle = panel;
   if (typeof ICONS !== 'undefined' && ICONS && !ICONS.battle) ICONS.battle = { d: G.battle };
 
-  return { installHud, cellClick, badge: hudBadge, open(tab) { if (!M.ui) return; if (tab) M.tab = tab; M.ui.openPanel('battle'); if (tab && M.setTab) M.setTab(tab); }, get state() { return M; } };
+  return { installHud, cellClick, badge: hudBadge, open(tab) { if (!M.ui) return; if (tab) M.tab = tab; M.ui.openPanel('battle'); if (tab && M.setTab) M.setTab(tab); }, buildShelf, buildJump, buildClick, place: placeFromBuild, get state() { return M; } };
 })();

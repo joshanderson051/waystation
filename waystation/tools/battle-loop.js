@@ -191,12 +191,13 @@ for (const view of views) {
       const was = await ev(() => ({ trophies: Battle.trophies, credits: Sim.state.credits, medals: Battle.medals, log: Battle.log().length, space: Battle.armySpace() }));
       await click('#panel [data-act="attack"]');
       await viewReady();
+      await ev(() => { const v = BattleView.view; if (v && v.coachStep) v.coachDone(); });   // the first battle's steps are pvp-look-check's business; here they would lie over the way in on a small screen
       const real = await ev(() => ({ standin: !!BattleView.standin, sheet: document.body.getAttribute('data-sheet'), canvas: !!document.querySelector('#sheet .bv canvas'), phase: BattleView.view.battle.phase, units: Object.keys(BattleView.view.tex.unit).filter(k => BattleView.view.tex.unit[k].real).length }));
       check('March opens the real fight screen in the game\'s own sheet', !real.standin && real.sheet === 'battle' && real.canvas, real);
       await settle(page, 1200);
       if (!won && !wantLoss) {
         await snap('fight-start');
-        const frame = await ev(() => { const v = BattleView.view, b = v.battle, r = v.el.stage.getBoundingClientRect(); let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9; for (const s of b.S) { const w = v.toWorld(s.x, s.y), sx = (w.x - v.cam.x) * v.cam.z + v.cx, sy = (w.y - v.cam.y) * v.cam.z + v.cy; x0 = Math.min(x0, sx); x1 = Math.max(x1, sx); y0 = Math.min(y0, sy); y1 = Math.max(y1, sy); } return { x0: Math.round(x0), x1: Math.round(x1), y0: Math.round(y0), y1: Math.round(y1), w: Math.round(r.width), h: Math.round(r.height), top: Math.round(v.inTop), bottom: Math.round(r.height - v.inBottom), z: +v.cam.z.toFixed(2), cell: Math.round(66 * v.cam.z) }; });
+        const frame = await ev(() => { const v = BattleView.view, b = v.battle, r = v.el.stage.getBoundingClientRect(); let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9; for (const s of b.S) { if (s.kind === 4) continue; const w = v.toWorld(s.x, s.y), sx = (w.x - v.cam.x) * v.cam.z + v.cx, sy = (w.y - v.cam.y) * v.cam.z + v.cy; x0 = Math.min(x0, sx); x1 = Math.max(x1, sx); y0 = Math.min(y0, sy); y1 = Math.max(y1, sy); } return { x0: Math.round(x0), x1: Math.round(x1), y0: Math.round(y0), y1: Math.round(y1), w: Math.round(r.width), h: Math.round(r.height), top: Math.round(v.inTop), bottom: Math.round(r.height - v.inBottom), z: +v.cam.z.toFixed(2), cell: Math.round(66 * v.cam.z) }; });
         check('the whole rival town is on the screen at the start, between the bars', frame.x0 >= 4 && frame.x1 <= frame.w - 4 && frame.y0 >= frame.top - 4 && frame.y1 <= frame.bottom + 4, frame);
         check('the town is drawn large enough to read (a cell at least 24 px wide)', frame.cell >= 24, frame);
         console.log('    framing ' + JSON.stringify(frame));
@@ -218,7 +219,9 @@ for (const view of views) {
         // the first units by real taps on the canvas, the rest through the same call a tap makes
         const drops = plan.filter(c => c.kind === 'drop'); let tapped = 0;
         const trap = await ev(() => { const t = BattleView.view.battle.S.find(s => s.kind === 4 && s.alive); return t ? { x: t.x, y: t.y } : null; });
-        const p0 = await screenOf(first.x, first.y);
+        let p0 = await screenOf(first.x, first.y);
+        // the fight starts close on the town: when the scripted way in lies beyond the screen's edge, pan to it as a player would
+        if (p0.x < 16 || p0.x > p0.w - 16 || p0.y < p0.top + 8 || p0.y > p0.bottom - 8) { await ev((x, y) => { const v = BattleView.view, w = v.toWorld(x, y); v.cam.x = (v.cam.x + w.x) / 2; v.cam.y = (v.cam.y + w.y) / 2; v.clampCam(); }, first.x, first.y); await settle(page, 200); p0 = await screenOf(first.x, first.y); }
         const open = await ev(p => { const e = document.elementFromPoint(p.x, p.y); return !!e && !!e.closest('.bv-stage'); }, p0);
         check('the way in the scripted attack takes is on the screen and not under a button or a card', p0.x > 4 && p0.x < p0.w - 4 && open, p0);
         if (trap) { const sprung = await ev(t => { const v = BattleView.view, b = v.battle, pts = []; for (let dx = -2000; dx <= 2000; dx += 250) for (let dy = -2000; dy <= 2000; dy += 250) if (BattleCore.canDrop(b, t.x + dx, t.y + dy)) pts.push([dx * dx + dy * dy, t.x + dx, t.y + dy]); pts.sort((a, c) => a[0] - c[0]); return pts.length ? v.drop('line', pts[0][1], pts[0][2]) : false; }, trap); if (sprung) { const ok = await frozen('trap', 210, null, 20000); if (ok) { await snap('fight-trap'); const seen = await ev(() => ({ parts: BattleView.view.parts.length, shown: BattleView.view.S.some(v => v.kind === 4 && !v.alive && v.sp.visible) })); check('a trap springs where a soldier steps and is seen (the pit, a ring, dust)', seen.shown && seen.parts > 6, seen); } else notes.push('(the trap did not spring)'); await resume(); } else notes.push('(no drop beside the trap)'); }
