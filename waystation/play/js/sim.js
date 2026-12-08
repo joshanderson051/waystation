@@ -18,8 +18,24 @@ const irnd = (a, b) => Math.floor(rnd(a, b + 1));
 const pick = arr => arr[Math.floor(Math.random() * arr.length)];
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const fmt = n => Math.round(n).toLocaleString('en-US');
+const aOrAn = w => `${/^[aeiou]/i.test(w) ? 'an' : 'a'} ${w}`;
 
 const NO_BIAS = { goods: {}, events: {}, companies: {}, residents: 1, rent: 1, refinery: 1, fuel: 1, gate: 1, traffic: 1 };
+
+// A way back from a shortage (2026-12-08, tools/doom-check.js). loyal: the share of the homes whose people never leave;
+// leave: the share of the others who go each day the town is under 35%; back: the share of those who left who come home
+// each day once it is above 55% again; forget: what remains of that memory each day; trickle: newcomers a day between
+// 35% and 55% while homes stand empty; repFloor: renown never drifts below it; repUp: how fast renown climbs back while
+// people come home (the usual step is 0.12); reliefEvery: game days between two grants; settle: days a recruit needs to
+// settle. No Math.random anywhere in this: the release gate's pacing bot follows one seeded path.
+const RECOVER = Object.assign({ loyal: 0.2, leave: 0.05, back: 0.25, forget: 0.98, trickle: 0.5, repFloor: 0.5, repUp: 0.3, reliefEvery: 20, settle: 3 },
+  (typeof ECON !== 'undefined' && ECON.recover) || {});
+// Recruiting (the core's own action): base + perLevel x town level people, at most the empty homes, price per head times
+// the region's price step, cooldown in game days, each drive heats the next by heatMul (one step cools every heatDays).
+// A third arrive at once, the rest over the next two days.
+const RECRUIT = Object.assign({ base: 6, perLevel: 4, price: 40, cooldown: 6, heatMul: 0.5, heatDays: 20, now: 1 / 3 },
+  (typeof ECON !== 'undefined' && ECON.recruit) || {});
+const QOL_KEYS = [['food', 0.35], ['fun', 0.25], ['health', 0.2], ['beds', 0.2]];   // amenity()'s weights
 
 const totalsCache = new WeakMap();   // per station: the last totalsOf answer and what it was worked out from
 
@@ -65,7 +81,7 @@ const Sim = {
       name, day: 1, t: 0, credits, speed: 1,
       grid, hub: { r: cr, c: cc }, stock, prices, policy, companies,
       ships: [], nextShipId: 1, shipTimer: 0.4,
-      residents: 0, rep: 0.3, level: 1,
+      residents: 0, rep: 0.3, level: 1, away: 0, fresh: 0, trickle: 0, exodus: [], recruitDay: null, recruitHeat: 0, recruitDrive: null, reliefDay: null,
       fx: { flareUntil: 0, boom: null, glut: null, festivalUntil: 0 },
       pending: null, nextEventDay: irnd(4, 7),
       income: { today: 0, yesterday: 0, breakdown: {} }, recentAway: 0,
@@ -141,6 +157,12 @@ const Sim = {
     s.ships ||= []; s.log ||= []; s.fx ||= { flareUntil: 0, boom: null, glut: null, festivalUntil: 0 };
     s.income ||= { today: 0, yesterday: 0, breakdown: {} };
     s.speed ??= 1; s.level ??= 1; s.residents ??= 0; s.rep ??= 0.3; s.t ??= 0; s.day ??= 1;
+    // a way back and recruiting (2026-12-08): older saves start with nobody away and no drive
+    s.away = Number(s.away) > 0 ? +s.away : 0; s.fresh = Number(s.fresh) > 0 ? Math.floor(s.fresh) : 0; s.trickle = Number(s.trickle) > 0 ? +s.trickle : 0;
+    s.exodus = Array.isArray(s.exodus) ? s.exodus.slice(0, 7).map(n => Math.max(0, Math.floor(Number(n) || 0))) : [];
+    s.recruitDay = typeof s.recruitDay === 'number' && isFinite(s.recruitDay) ? s.recruitDay : null; s.recruitHeat = Number(s.recruitHeat) > 0 ? +s.recruitHeat : 0;
+    s.recruitDrive = s.recruitDrive && Number(s.recruitDrive.left) > 0 ? { total: Math.floor(+s.recruitDrive.total || +s.recruitDrive.left), left: Math.floor(+s.recruitDrive.left) } : null;
+    s.reliefDay = typeof s.reliefDay === 'number' && isFinite(s.reliefDay) ? s.reliefDay : null;
     s.sector = this.sectorDef(s.sector) ? s.sector : 'home';
     s.cells ||= {};
     const now = Date.now();
@@ -343,6 +365,157 @@ const Sim = {
     const health = T.hasClinic ? 1 : (people > 20 ? 0.4 : 0.7);
     const score = (food * 0.35 + beds * 0.2 + fun * 0.25 + health * 0.2) * T.efficiency;
     return { food, beds, fun, health, score };
+  },
+
+  // ---------------------------------------------------------- a way back from a shortage (2026-12-08)
+  // The owner and his dad found Rome stuck: water ran short, quality of life fell under 35% and everyone left at 5% a day
+  // with no floor; with water still short (one more well was not enough) no one came back, so jobs stood empty, banks
+  // idle and renown sank (tools/doom-check.js has the numbers). A shortage still hurts, but a town always has a way back.
+  // What reputation drifts toward, and its parts for the Reputation sheet (the sum is the one dailyTick always used)
+  repTarget(s, T, A) {
+    const variety = Object.keys(T.counts).length / 14, waitPenalty = Math.min(1.2, s.recentAway * 0.25);
+    const raw = A.score * 2.4 + Math.min(1, variety) * 1.0 + (s.residents > 0 ? 0.4 : 0) + Math.min(1, T.repBonus)
+      + (T.galactic ? 0.3 : 0) - waitPenalty - (s.credits < 0 ? 0.8 : 0) - (T.efficiency < 1 ? 0.6 : 0);
+    const parts = [['qol', 'Quality of life', A.score * 2.4], ['variety', 'Variety of modules', Math.min(1, variety)], ['residents', 'People living here', s.residents > 0 ? 0.4 : 0],
+      ['bonus', 'Modules and discoveries', Math.min(1, T.repBonus)]];
+    if (T.galactic) parts.push(['galactic', 'The jump gate', 0.3]);
+    if (waitPenalty) parts.push(['waiting', 'Ships kept waiting', -waitPenalty]);
+    if (s.credits < 0) parts.push(['debt', 'Debt', -0.8]);
+    if (T.efficiency < 1) parts.push(['power', 'Power shortage', -0.6]);
+    return { target: clamp(raw, 0, 5), parts };
+  },
+  // what holds quality of life down most: power (a world's water) first, then the reading that costs the most points
+  causeOf(T, A) {
+    if (T.efficiency < 1) return 'power';
+    let worst = null, lost = 0.02;
+    for (const [k, w] of QOL_KEYS) { if (k === 'beds' && !T.visitors) continue; const d = (1 - A[k]) * w; if (d > lost) { lost = d; worst = k; } }
+    return worst;
+  },
+  causeWords(cause) {
+    const clinic = MODULES.clinic ? MODULES.clinic.name : 'clinic';
+    return { power: 'short of power', food: 'short of food', fun: 'short of entertainment', health: `without a ${clinic}`, beds: 'short of beds for visitors' }[cause] || 'not a pleasant place to live right now';
+  },
+  // one game day of arrivals and departures (dailyTick)
+  residentsDay(s, T, A, B) {
+    const free = () => Math.max(0, Math.floor(T.homes - s.residents));
+    let gone = 0, cameBack = 0;
+    if (B.residents > 0 && T.homes - s.residents > 0 && A.score > 0.55) {
+      const growth = Math.max(1, Math.round(T.visitors * 0.08 * (T.hasSchool ? 2 : 1) * A.score * B.residents));
+      const add = Math.min(T.homes - s.residents, growth);
+      if (add > 0 && Math.random() < 0.7) { s.residents += add; if (s.residents === add) this.logTo(s, 'The first permanent residents move in.', 'good'); }
+      // those who left in a slump come home quickly once the town is good again: recovery is faster than the decline
+      cameBack = Math.min(free(), Math.ceil(s.away * RECOVER.back));
+    } else if (A.score < 0.35 && s.residents > 0) {
+      // recruits who have not settled go first; then a share of the rest, and the loyal core never leaves
+      if (s.fresh > 0) { const f = Math.min(s.fresh, s.residents, Math.ceil(s.fresh * 0.3)); s.residents -= f; s.fresh -= f; gone += f; }
+      const movable = s.residents - Math.min(s.residents, Math.ceil(T.homes * RECOVER.loyal));
+      if (movable > 0) { const n = Math.min(movable, Math.max(1, Math.round(movable * RECOVER.leave))); s.residents -= n; gone += n; }
+      if (gone) this.logTo(s, `${gone} residents leave: the station is ${this.causeWords(this.causeOf(T, A))}.`, 'bad');
+    } else if (B.residents > 0 && free() > 0 && A.score >= 0.35) {
+      // between leaving and arriving: a trickle still comes, twice as fast while people who left are coming home
+      s.trickle += RECOVER.trickle * (s.away >= 1 ? 2 : 1);
+      if (s.trickle >= 1) { const n = Math.min(free(), Math.floor(s.trickle)); s.trickle -= Math.floor(s.trickle); if (s.away >= 1) cameBack = n; else s.residents += n; }
+    }
+    if (cameBack > 0) {
+      s.residents += cameBack; s.away = Math.max(0, s.away - cameBack);
+      this.logTo(s, `${cameBack} former residents come home.${s.away < 1 ? ' Everyone who left is back.' : ''}`, 'good');
+    }
+    // a recruit drive's next arrivals, then the newest recruits settle while the town is not driving people away
+    if (s.recruitDrive) {
+      const d = s.recruitDrive, n = Math.min(free(), d.left, Math.max(1, Math.ceil(d.total / 3)));
+      if (n > 0) { s.residents += n; s.fresh += n; d.left -= n; this.logTo(s, `${n} more ${this.recruitWord(n !== 1)} ${n === 1 ? 'arrives' : 'arrive'}.`, 'good'); }
+      if (d.left <= 0 || free() <= 0) s.recruitDrive = null;
+    }
+    if (s.fresh > 0 && A.score >= 0.35) s.fresh = Math.max(0, s.fresh - Math.ceil(s.fresh / RECOVER.settle));
+    s.fresh = Math.min(s.fresh, s.residents);
+    s.away = Math.min(Math.max(0, T.homes - s.residents), (s.away + gone) * RECOVER.forget);
+    if (s.away < 0.5) s.away = 0;
+    s.exodus.unshift(gone); if (s.exodus.length > 7) s.exodus.length = 7;
+  },
+  // the town's state for the shortage banner and its sheets: the cause, its effect and the next step
+  condition(s = this.state) {
+    if (!s) return null;
+    const T = this.totalsOf(s), A = this.amenity(T, s), lost = (s.exodus || []).reduce((a, n) => a + n, 0);
+    const free = Math.max(0, Math.floor(T.homes - s.residents)), loyal = Math.ceil(T.homes * RECOVER.loyal);
+    const leaving = A.score < 0.35 && (s.residents > loyal || (s.fresh || 0) > 0);
+    const stalled = A.score <= 0.55 && free > 0;
+    const settled = (this.bias(s).residents || 0) > 0;
+    // shown once a town has people (or lost them): a fresh station's opening belongs to the tour
+    const matters = settled && (leaving || lost > 0 || (stalled && (s.residents >= 5 || s.away >= 1)));
+    const cause = matters && (leaving || stalled) ? this.causeOf(T, A) : null;
+    const recovering = !cause && s.away >= 1 && free > 0;
+    const fix = cause ? this.fixFor(cause, T, s) : null;
+    return { cause, words: cause ? this.causeWords(cause) : '', leaving, stalled, recovering, qol: A.score, A, T, lost, away: Math.round(s.away), fresh: s.fresh || 0,
+      residents: s.residents, homes: T.homes, free, fix, relief: this.reliefInfo(s, fix, cause), recruit: this.recruitInfo(s) };
+  },
+  // the building that fixes a cause: open now, best first, with how many it takes and what one costs
+  fixFor(cause, T, s = this.state) {
+    const open = id => MODULES[id] && id !== 'hub' && this.tierUnlocked(MODULES[id].tier) && !(typeof Kit !== 'undefined' && Kit.on && Kit.moduleLock(id));
+    const ids = Object.keys(MODULES).filter(open);
+    const people = T.visitors + s.residents;
+    let list = [], gap = 0, per = id => 0;
+    if (cause === 'power') { per = id => MODULES[id].power; gap = Math.max(1, Math.ceil(T.used - T.produced)); }
+    else if (cause === 'food') { per = id => MODULES[id].food || 0; gap = Math.max(1, Math.ceil(people - T.food)); }
+    else if (cause === 'beds') { per = id => MODULES[id].beds || 0; gap = Math.max(1, Math.ceil(T.visitors - T.beds)); }
+    else if (cause === 'fun') { per = id => (['rec', 'plaza', 'menagerie'].includes(id) ? 40 : 0); gap = Math.max(1, Math.ceil(people - T.funCount * 40)); }
+    else if (cause === 'health') { per = id => (id === 'clinic' ? 1 : 0); gap = 1; }
+    list = ids.filter(id => per(id) > 0).map(id => ({ id, name: MODULES[id].name, each: per(id), cost: this.costOf(id, s), n: Math.max(1, Math.ceil(gap / per(id))) }));
+    if (!list.length) return null;
+    // one that closes the gap alone, cheapest first; else the one that gives the most
+    const alone = list.filter(x => x.n === 1).sort((a, b) => a.cost - b.cost)[0];
+    const best = alone || list.sort((a, b) => b.each - a.each)[0];
+    return Object.assign({ gap }, best, { total: best.cost * best.n });
+  },
+  // the Port Authority's relief: once in RECOVER.reliefEvery game days, when a shortage costs people and the treasury
+  // cannot pay for one of the buildings that fix it. Money never blocks the way out.
+  reliefInfo(s = this.state, fix, cause) {
+    if (!s || !fix) return null;
+    const wait = s.reliefDay == null ? 0 : Math.max(0, s.reliefDay + RECOVER.reliefEvery - s.day);
+    const need = Math.max(0, Math.ceil((fix.cost - Math.max(0, s.credits)) / 10) * 10);
+    return { ok: need > 0 && !wait && (cause === 'power' || (s.exodus || []).some(n => n > 0)), amount: need, wait, id: fix.id, every: RECOVER.reliefEvery };
+  },
+  relief() {
+    const s = this.state, c = this.condition(s), r = c && c.relief;
+    if (!r || !r.ok) return { ok: false, why: !r ? 'Nothing to fix' : r.wait ? `Relief again in ${Math.ceil(r.wait)} days` : 'You can already afford the fix' };
+    s.credits += r.amount; this.earn(r.amount, 'relief'); s.reliefDay = s.day;
+    const M = this.meta(); if (M) { M._syncWallet(); M._dirty(); }
+    this.log(`Relief from the Port Authority: ${fmt(r.amount)} credits toward ${aOrAn(MODULES[r.id].name)}.`, 'good');
+    this.emit('relief', { amount: r.amount, id: r.id }); this.emit('change');
+    return { ok: true, amount: r.amount, id: r.id };
+  },
+
+  // ---------------------------------------------------------- recruiting (2026-12-08): the core's own action
+  // Brings a batch of newcomers into empty homes even while quality of life is low ("recruits come for the promise and
+  // stay if the town is good"): the ones who have not settled leave first if the shortage stays. Soft currency only.
+  recruitWord(plural = true) {
+    const k = typeof KIT !== 'undefined' && KIT && KIT.labels && KIT.labels.recruit;
+    return (k && (plural ? k.noun : k.one)) || (plural ? 'crew' : 'crew member');
+  },
+  recruitHeat(s = this.state) { return Math.max(0, (s.recruitHeat || 0) - (s.recruitDay == null ? 0 : Math.floor(Math.max(0, s.day - s.recruitDay) / RECRUIT.heatDays))); },
+  recruitInfo(s = this.state) {
+    if (!s) return null;
+    const T = this.totalsOf(s), settled = (this.bias(s).residents || 0) > 0;
+    const free = Math.max(0, Math.floor(T.homes - s.residents) - (s.recruitDrive ? s.recruitDrive.left : 0));
+    const n = Math.min(free, RECRUIT.base + RECRUIT.perLevel * (s.level || 1)), heat = this.recruitHeat(s);
+    const v = n * RECRUIT.price * this.priceMul(s) * (1 + RECRUIT.heatMul * heat), cost = v >= 1000 ? Math.round(v / 50) * 50 : Math.round(v / 5) * 5;
+    const wait = s.recruitDay == null ? 0 : Math.max(0, s.recruitDay + RECRUIT.cooldown - (s.day + s.t));
+    const why = !settled ? 'nobody' : s.recruitDrive ? 'busy' : wait > 0 ? 'cooldown' : n <= 0 ? 'full' : s.credits < cost ? 'money' : null;
+    return { ok: !why, why, n, cost, wait, heat, free, cap: RECRUIT.base + RECRUIT.perLevel * (s.level || 1), cooldown: RECRUIT.cooldown };
+  },
+  recruit() {
+    const s = this.state, info = this.recruitInfo(s);
+    if (!info || !info.ok) return Object.assign({ ok: false }, info || {});
+    const heat = info.heat;
+    s.credits -= info.cost; this.earn(-info.cost, 'recruiting');
+    s.recruitDay = s.day + s.t; s.recruitHeat = heat + 1;
+    const now = Math.min(info.n, Math.max(1, Math.ceil(info.n * RECRUIT.now)));
+    s.residents += now; s.fresh += now;
+    s.recruitDrive = info.n > now ? { total: info.n, left: info.n - now } : null;
+    if (s.residents === now) this.log('The first permanent residents move in.', 'good');
+    this.log(`${now} ${this.recruitWord(now !== 1)} ${now === 1 ? 'arrives' : 'arrive'}${info.n > now ? `, ${info.n - now} more on the way` : ''}. They stay if the station is good to live in.`, 'good');
+    const M = this.meta(); if (M) { M._syncWallet(); M._dirty(); }
+    this.emit('recruit', { n: info.n, now, cost: info.cost }); this.emit('change');
+    return { ok: true, n: info.n, now, cost: info.cost };
   },
 
   recomputeLevel(s = this.state) {
@@ -589,15 +762,7 @@ const Sim = {
       if (s.stock.grain >= eat) s.stock.grain -= eat;
       else if (s.stock.fruit >= eat) s.stock.fruit -= eat;
     }
-    const freeHomes = T.homes - s.residents;
-    if (B.residents > 0 && freeHomes > 0 && A.score > 0.55) {
-      const growth = Math.max(1, Math.round(T.visitors * 0.08 * (T.hasSchool ? 2 : 1) * A.score * B.residents));
-      const add = Math.min(freeHomes, growth);
-      if (add > 0 && Math.random() < 0.7) { s.residents += add; if (s.residents === add) this.log('The first permanent residents move in.', 'good'); }
-    } else if (A.score < 0.35 && s.residents > 0) {
-      const leave = Math.max(1, Math.round(s.residents * 0.05)); s.residents -= leave;
-      this.log(`${leave} residents leave: the station is not a pleasant place to live right now.`, 'bad');
-    }
+    this.residentsDay(s, T, A, B);
     // visitors spending
     if (T.visitors) {
       const perHead = 6 * (0.5 + A.food * 0.6 + A.beds * 0.4 + A.fun * 0.9) * (s.day < s.fx.festivalUntil ? 2 : 1) * T.efficiency * LIVE;
@@ -631,16 +796,13 @@ const Sim = {
       const b = GOODS[g].base;
       s.prices[g] = clamp(s.prices[g] + (b - s.prices[g]) * 0.08 + b * rnd(-0.06, 0.06), b * 0.5, b * 1.8);
     }
-    // reputation drifts toward a target
-    const variety = Object.keys(T.counts).length / 14;
+    // reputation drifts toward a target (repTarget says what makes it up); it climbs back faster while people come home,
+    // and drift never takes it below RECOVER.repFloor (events still can)
     s.recentAway *= 0.75;                                   // memories of bad service fade
-    const waitPenalty = Math.min(1.2, s.recentAway * 0.25);
     if (s.recentAway > 2 && s.day % 3 === 0) this.log('Ships are diverting to other stations: not enough free berths.', 'warn');
-    let target = A.score * 2.4 + Math.min(1, variety) * 1.0 + (s.residents > 0 ? 0.4 : 0) + Math.min(1, T.repBonus)
-      + (T.galactic ? 0.3 : 0) - waitPenalty - (s.credits < 0 ? 0.8 : 0) - (T.efficiency < 1 ? 0.6 : 0);
-    target = clamp(target, 0, 5);
-    s.rep += (target - s.rep) * 0.12;
-    s.rep = clamp(s.rep, 0, 5);
+    const target = this.repTarget(s, T, A).target, rep0 = s.rep;
+    s.rep += (target - s.rep) * (target > s.rep && s.away >= 1 ? RECOVER.repUp : 0.12);
+    s.rep = clamp(s.rep, rep0 >= RECOVER.repFloor ? RECOVER.repFloor : 0, 5);
     if (T.efficiency < 1 && s.day % 3 === 0) this.log('Power shortage: modules are running at reduced efficiency. Build a Solar Array or Reactor.', 'warn');
     if (s.credits < 0 && s.day % 2 === 0) this.log('The station is in debt. Income is suffering until credits are positive.', 'bad');
 

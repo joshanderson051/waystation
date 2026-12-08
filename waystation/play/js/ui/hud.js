@@ -311,6 +311,12 @@ const UI = {
     $('#sb-sector').addEventListener('click', () => this.openPanel('map'));
     $('#btn-am-plus').addEventListener('click', e => { e.stopPropagation(); this.openPanel('store'); });
     $('#btn-daily').addEventListener('click', () => this.openDaily());
+    // 2026-12-08: reputation explains itself; residents open the shortage or the recruit drive
+    for (const [sel, fn] of [['#ro-rep', () => this.repSheet()], ['#ro-people', () => { const c = has(Sim, 'condition') ? Sim.condition() : null; if (c && (c.cause || c.recovering)) this.crisisSheet(); else this.recruitSheet(); }]]) {
+      const el = $(sel); if (!el) continue;
+      el.setAttribute('role', 'button'); el.tabIndex = 0; el.classList.add('ro-click');
+      el.addEventListener('click', fn); el.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fn(); } });
+    }
     // A2.1: cloud glyph, the title band's account lozenge, the portal's own buttons (its modal has no action row)
     const cloudBtn = $('#btn-cloud'); if (cloudBtn) cloudBtn.addEventListener('click', () => this.openAccountSettings());
     document.addEventListener('click', e => {
@@ -479,6 +485,7 @@ const UI = {
   buildNotices() {
     const n = $('#notices'); if (!n) return;
     if (!$('#toasts')) n.insertAdjacentHTML('afterbegin', '<div id="toasts" aria-live="polite"></div>');
+    if (!$('#crisis')) n.insertAdjacentHTML('afterbegin', '<div id="crisis" class="glass cut-sm" role="status" hidden></div>');   // the shortage banner (refreshCrisis)
     // On a phone a notice that arrives with a panel open sits just above the dock; the sheet then ends above it
     // (--notice-h, read by the stylesheet) so the notice never lies on a Collect button, a card or an offer.
     const t = $('#toasts');
@@ -640,6 +647,7 @@ const UI = {
     const daily = MetaAdapter.daily(); const dot = $('#btn-daily .dot'); if (dot) dot.hidden = !(daily && daily.claimable);
     const lvl = String(s.level); if (document.body.getAttribute('data-level') !== lvl) document.body.setAttribute('data-level', lvl);
     this.refreshCondition(s, T);
+    this.refreshCrisis(s);
     this.refreshAccount();
   },
   // A2.1: the cloud glyph after the rank ring and the title band's account lozenge
@@ -750,6 +758,143 @@ const UI = {
   },
   raiseAlert(kind) { this._alert = { kind, until: performance.now() + 6000 }; this.refreshTop(); },
 
+  // ---------------------------------------------------------- the shortage banner and recruiting (2026-12-08)
+  // When a shortage costs people (or keeps them away while homes stand empty) a banner under the status bar names it,
+  // says what it does and carries the fix: Build opens the right building to place; when the treasury cannot pay for it,
+  // the Port Authority's relief. Once the cause is fixed it says Recovering and offers a recruit drive.
+  CAUSE_ICON: { power: 'power', food: 'cantina', fun: 'rec', health: 'clinic', beds: 'quarters' },
+  recruitLabels() {
+    const k = typeof KIT !== 'undefined' && KIT && KIT.labels && KIT.labels.recruit;
+    return Object.assign({ verb: 'Recruit crew', noun: 'crew', one: 'crew member', call: 'A call for new crew goes out on the commercial channels.' }, k || {});
+  },
+  causeTitle(c) {
+    if (c.cause === 'health') return `No ${MODULES.clinic ? MODULES.clinic.name : 'clinic'}`;
+    const w = c.words || ''; return w ? w[0].toUpperCase() + w.slice(1) : 'Quality of life is low';
+  },
+  refreshCrisis(s) {
+    const el = $('#crisis'); if (!el || !has(Sim, 'condition')) return;
+    const tour = typeof Tutorial !== 'undefined' && Tutorial && Tutorial.active;
+    const c = tour || !this.started ? null : Sim.condition(s);
+    let kind = null, h = '', key = '';
+    if (c && c.cause && this._crisisHide !== `cause:${c.cause}`) {
+      kind = c.leaving ? 'bad' : 'warn';
+      const pct = Fmt.pct ? Fmt.pct(c.qol) : `${Math.round(c.qol * 100)}%`;
+      const line = c.leaving ? `People are leaving${c.lost ? `: ${Fmt.n(c.lost)} gone this week` : ''}`
+        : c.away ? `${Fmt.n(c.away)} who left wait to come home` : `No one moves in under 55% quality of life (now ${pct})`;
+      const fix = c.fix, poor = fix && s.credits < fix.cost;
+      let btn = '';
+      if (fix && poor && c.relief && c.relief.ok) btn = `<button type="button" class="btn primary" data-crisis="relief">${icon('credits', 14)}<span>Relief +${Fmt.short ? Fmt.short(c.relief.amount) : Fmt.n(c.relief.amount)}</span></button>`;
+      else if (fix) btn = `<button type="button" class="btn${poor ? '' : ' primary'}" data-crisis="build" data-id="${esc(fix.id)}">${icon('build', 14)}<span>Build ${esc(fix.name)}</span></button>`;
+      h = `<i class="spine"></i><span class="cr-ic">${icon(this.CAUSE_ICON[c.cause] || 'people', 20)}</span>` +
+        `<button type="button" class="cr-main" data-crisis="why"><span class="cr-title">${esc(this.causeTitle(c))}</span><span class="cr-line">${esc(line)}</span></button>` + btn +
+        `<button type="button" class="cr-x" data-crisis="hide" aria-label="Hide until it changes" title="Hide until it changes">${icon('close', 14)}</button>`;
+      key = `cause:${c.cause}`;
+    } else if (c && c.recovering && this._crisisHide !== 'recovering') {
+      kind = 'good';
+      const R = this.recruitLabels(), r = c.recruit;
+      h = `<i class="spine"></i><span class="cr-ic">${icon('people', 20)}</span>` +
+        `<button type="button" class="cr-main" data-crisis="why"><span class="cr-title">Recovering</span><span class="cr-line">${esc(`${Fmt.n(c.away)} who left are coming home ${MID2} ${Fmt.n(c.residents)} of ${Fmt.n(c.homes)} homes filled`)}</span></button>` +
+        (r && r.why !== 'nobody' && r.why !== 'full' ? `<button type="button" class="btn${r.ok ? ' primary' : ''}" data-crisis="recruit">${icon('people', 14)}<span>${esc(R.verb)}</span></button>` : '') +
+        `<button type="button" class="cr-x" data-crisis="hide" aria-label="Hide until it changes" title="Hide until it changes">${icon('close', 14)}</button>`;
+      key = 'recovering';
+    }
+    if (!el._wired) {
+      el._wired = true;
+      el.addEventListener('click', e => {
+        const b = e.target.closest('[data-crisis]'); if (!b) return;
+        const act = b.dataset.crisis;
+        if (act === 'hide') { this._crisisHide = this._crisisKey; this.refreshTop(); }
+        else if (act === 'build') this.buildFix(b.dataset.id);
+        else if (act === 'relief') this.askRelief();
+        else if (act === 'recruit') this.recruitSheet();
+        else this.crisisSheet();
+      });
+    }
+    this._crisisKey = key;
+    if (this._crisisHide && this._crisisHide !== key && !(c && (c.cause || c.recovering))) this._crisisHide = null;   // the next one shows again
+    if (el._h !== h) { el._h = h; el.innerHTML = h; }
+    if (el.hidden === !!kind) el.hidden = !kind;
+    if (kind !== this._crisis) {
+      this._crisis = kind;
+      if (kind) document.body.setAttribute('data-crisis', kind); else document.body.removeAttribute('data-crisis');
+      requestAnimationFrame(() => { document.documentElement.style.setProperty('--crisis-h', `${kind ? Math.ceil(el.getBoundingClientRect().height) + 8 : 0}px`); this.frameWorldBand && this.frameWorldBand(); });
+    }
+  },
+  buildFix(id) {
+    if (!id || !MODULES[id]) return;
+    Overlays.closeSheet && Overlays.closeSheet();
+    if ($('#modal.open') && Overlays.closeModal) Overlays.closeModal();
+    this.openPanel('build'); this.place(id);
+    setTimeout(() => { const card = document.querySelector(`#panel .card[data-mod="${id}"]`); if (card) { card.scrollIntoView({ block: 'center' }); card.classList.add('qol-flash'); setTimeout(() => card.classList.remove('qol-flash'), 2600); } }, 280);
+  },
+  askRelief() {
+    const r = Sim.relief();
+    if (r.ok) { this.toast(`Relief: +${Fmt.n(r.amount)} credits toward ${Fmt.aOrAn(MODULES[r.id].name)}`, 'good', { icon: 'credits', action: { label: 'Build', fn: () => this.buildFix(r.id) } }); Sound.click(); }
+    else { this.toast(r.why, 'warn'); Sound.error(); }
+    this.refresh();
+  },
+  // what is wrong, what it does, what to do, and what happens once it is fixed
+  crisisSheet() {
+    const s = S(); if (!s || typeof Overlays === 'undefined') return;
+    const c = Sim.condition(s); if (!c) return;
+    const R = this.recruitLabels(), T = c.T, pct = v => `${Math.round(v * 100)}%`, fix = c.fix;
+    let html = `<div class="lock-why"><p>Quality of life is <b>${pct(c.qol)}</b>. Under 35% people leave; above 55% they move in while homes are free. ${Fmt.n(c.residents)} people live in ${Fmt.n(c.homes)} homes.</p>`;
+    if (c.cause === 'power') html += `<p>Your modules use <b>${Fmt.n(Math.round(T.used))} power</b> and you make <b>${Fmt.n(Math.round(T.produced))}</b>. That holds quality of life to ${pct(T.efficiency)} of what it would be, and costs 0.6 reputation.</p>`;
+    else if (c.cause) html += `<p>It is ${esc(c.words)}: that reading stands at ${pct(c.A[c.cause] || 0)} and costs the most quality of life.</p>`;
+    if (fix) html += `<p class="fine">${fix.n > 1 ? `About ${Fmt.n(fix.n)} of these close the gap:` : 'This closes the gap:'}</p><ol class="kit-steps"><li><b>${esc(fix.name)}</b> ${MID2} ${Fmt.n(fix.cost)} credits${fix.n > 1 ? ` each` : ''}</li></ol>`;
+    if (c.relief && c.relief.ok) html += `<p class="fine">You are short of credits for it: the Port Authority offers ${Fmt.n(c.relief.amount)} credits of relief, once every ${Fmt.n(c.relief.every)} days.</p>`;
+    else if (c.relief && c.relief.wait && fix && s.credits < fix.cost) html += `<p class="fine">Relief again in ${Fmt.n(Math.ceil(c.relief.wait))} days.</p>`;
+    if (c.cause || c.away) html += `<p class="fine">Once it is fixed, the people who left come home quickly, about a quarter of them each day, and reputation climbs back faster than it fell. A fifth of the homes' people never leave.</p>`;
+    if (c.recruit && c.recruit.why !== 'nobody') html += `<p class="fine">${esc(R.verb)} brings up to ${Fmt.n(c.recruit.cap)} ${esc(R.noun)} into empty homes${c.cause ? `, but they leave again while the station is ${esc(c.words)}: fix that first` : ''}.</p>`;
+    html += '</div>';
+    const actions = [];
+    if (fix && c.relief && c.relief.ok) actions.push({ label: `Relief +${Fmt.n(c.relief.amount)}`, primary: true, fn: () => this.askRelief() });
+    if (fix) actions.push({ label: `Build ${Fmt.aOrAn(fix.name)}`, primary: !actions.length, fn: () => this.buildFix(fix.id) });
+    if (c.recruit && c.recruit.why !== 'nobody' && !c.cause) actions.push({ label: R.verb, primary: !actions.length, fn: () => setTimeout(() => this.recruitSheet(), 60) });
+    actions.push({ label: 'Close', ghost: true });
+    Overlays.modal({ kind: 'confirm', icon: c.cause ? (this.CAUSE_ICON[c.cause] || 'people') : 'people', tag: c.cause ? 'Shortage' : 'Recovering', title: c.cause ? `${this.causeTitle(c)}${c.leaving ? ': people are leaving' : ''}` : 'Recovering: people are coming home', html, actions });
+  },
+  // the core's recruit drive: what it brings, what it costs, when it can run again
+  recruitSheet() {
+    const s = S(); if (!s || typeof Overlays === 'undefined' || !has(Sim, 'recruitInfo')) return;
+    const R = this.recruitLabels(), r = Sim.recruitInfo(s), c = Sim.condition(s);
+    const days = v => `${Fmt.n(Math.max(1, Math.ceil(v)))} day${Math.ceil(v) === 1 ? '' : 's'}`;
+    const WHY = { nobody: 'Nobody settles in this sector: its modules are worked by hired hands.', busy: `The last ${R.noun} are still arriving.`, cooldown: `Ready again in ${days(r.wait)}.`,
+      full: 'Every home is taken: build homes first.', money: `Needs ${Fmt.n(r.cost - s.credits)} more credits.` };
+    let html = `<div class="lock-why"><p>${esc(R.call)} Up to <b>${Fmt.n(r.n || r.cap)} ${esc(R.noun)}</b> move into empty homes: a third today, the rest over the next two days. They come for the promise and stay if the station is good to live in.</p>`;
+    html += `<ol class="kit-steps"><li>Cost <b>${Fmt.n(r.cost)} credits</b>${r.heat ? ` (a drive soon after the last costs more)` : ''}</li><li>The next drive ${days(r.cooldown)} after this one</li><li>${Fmt.n(r.free)} empty ${r.free === 1 ? 'home' : 'homes'} now</li></ol>`;
+    if (c && c.cause) html += `<p class="fine warn">The station is ${esc(c.words)}. New ${esc(R.noun)} leave again unless that is fixed: fix it first.</p>`;
+    if (r.why) html += `<p class="fine">${esc(WHY[r.why] || '')}</p>`;
+    html += '</div>';
+    const actions = [];
+    if (r.ok) actions.push({ label: `${R.verb} ${MID2} ${Fmt.n(r.cost)}`, primary: true, fn: () => this.doRecruit() });
+    if (c && c.cause && c.fix) actions.push({ label: `Build ${Fmt.aOrAn(c.fix.name)}`, primary: !actions.length, fn: () => this.buildFix(c.fix.id) });
+    if (r.why === 'full') { const hid = Object.keys(MODULES).find(id => MODULES[id].homes > 0 && id !== 'hub' && Sim.tierUnlocked(MODULES[id].tier)); if (hid) actions.push({ label: `Build ${Fmt.aOrAn(MODULES[hid].name)}`, fn: () => this.buildFix(hid) }); }
+    actions.push({ label: 'Close', ghost: true });
+    Overlays.modal({ kind: 'confirm', icon: 'people', tag: MODULES.hub ? MODULES.hub.name : 'Core', title: R.verb, html, actions });
+  },
+  doRecruit() {
+    const r = Sim.recruit(), R = this.recruitLabels();
+    if (r.ok) { this.toast(`${Fmt.n(r.now)} ${r.now === 1 ? R.one : R.noun} ${r.now === 1 ? 'arrives' : 'arrive'}${r.n > r.now ? `, ${Fmt.n(r.n - r.now)} more on the way` : ''}`, 'good', { icon: 'people', chip: R.verb }); Sound.click(); }
+    else { this.toast(r.why === 'money' ? 'Not enough credits' : r.why === 'cooldown' ? 'Not ready yet' : r.why === 'full' ? 'Every home is taken' : 'Not now', 'warn'); Sound.error(); }
+    this.refresh();
+  },
+  // the reputation readout explained: what it drifts toward and why
+  repSheet() {
+    const s = S(); if (!s || typeof Overlays === 'undefined' || !has(Sim, 'repTarget')) return;
+    const T = Sim.totals(), A = Sim.amenity(T), t = Sim.repTarget(s, T, A), c = Sim.condition(s);
+    const sign = v => `${v >= 0 ? '+' : GLYPH.minus}${Math.abs(v).toFixed(1)}`;
+    const trend = c && c.recovering ? 'Recovering: it climbs back faster while people come home.' : t.target > s.rep + 0.05 ? `Rising toward ${t.target.toFixed(1)}.` : t.target < s.rep - 0.05 ? `Falling toward ${t.target.toFixed(1)}.` : 'Steady.';
+    let html = `<div class="lock-why"><p>Reputation is <b>${s.rep.toFixed(1)} of 5</b>. ${esc(trend)} Each day it moves part of the way toward what the station earns:</p><div class="qol-facts">` +
+      t.parts.map(([, label, v]) => `<div class="qol-fact"><span>${esc(label)}</span><span class="num ${v < 0 ? 'c-bad' : ''}">${sign(v)}</span></div>`).join('') +
+      `<div class="qol-fact"><span><b>Earned now</b></span><span class="num"><b>${t.target.toFixed(1)}</b></span></div></div>` +
+      `<p class="fine">Higher reputation brings more ships and opens station levels. Quality of life counts most: fix a shortage first.</p></div>`;
+    const actions = [];
+    if (c && c.cause) actions.push({ label: 'What is wrong', primary: true, fn: () => setTimeout(() => this.crisisSheet(), 60) });
+    actions.push({ label: 'Close', ghost: true });
+    Overlays.modal({ kind: 'confirm', icon: 'rep', tag: 'Reputation', title: `Reputation ${s.rep.toFixed(1)}`, html, actions });
+  },
+
   // ---------------------------------------------------------- rail badges (2.4)
   // { n: count | true (dot) | 0, cls } for a rail button; 'more' carries the first badge of the panels under it (A4)
   badgeFor(id) {
@@ -834,14 +979,20 @@ const UI = {
     } else if (kind === 'workers' && typeof Kit !== 'undefined' && Kit.on) {
       const W = Kit.workforce(s), homes = this._bestFor('homes'), h = homes[0];
       let html = `<div class="lock-why"><p>Your buildings offer <b>${Fmt.n(W.jobs)} jobs</b> and <b>${Fmt.n(W.citizens)}</b> people live here to fill them. The buildings at the bottom of the Workers list stand idle until there are enough hands.</p>`;
-      if (homes.length) html += `<p class="fine">More homes bring more people (they move in over the next days):</p><ol class="kit-steps">${homes.slice(0, 2).map(id => row(id, `${MODULES[id].homes} homes`)).join('')}</ol>`;
+      const cw = has(Sim, 'condition') ? Sim.condition(s) : null, q = cw ? cw.qol : 1;
+      if (q <= 0.55) html += `<p class="fine warn">No one moves in while quality of life is under 55% (it is ${Math.round(q * 100)}%)${cw && cw.cause ? `: the station is ${esc(cw.words)}. Fix that first, then build homes or ${esc(this.recruitLabels().verb.toLowerCase())}` : ''}.</p>`;
+      else if (homes.length) html += `<p class="fine">More homes bring more people (they move in over the next days):</p><ol class="kit-steps">${homes.slice(0, 2).map(id => row(id, `${MODULES[id].homes} homes`)).join('')}</ol>`;
       html += `<p class="fine">In Workers you choose which buildings are staffed first.</p></div>`;
+      const cfix = cw && cw.cause && cw.fix;
       Overlays.modal({ kind: 'confirm', icon: 'people', tag: 'Shortage', title: 'Short of workers: buildings stand idle', html,
-        actions: (h ? [{ label: `Build ${Fmt.aOrAn(MODULES[h].name)}`, primary: true, fn: build(h) }] : []).concat([{ label: 'Open Workers', fn: () => this.openPanel('workers') }, { label: 'Close', ghost: true }]) });
+        actions: (cfix ? [{ label: `Build ${Fmt.aOrAn(cfix.name)}`, primary: true, fn: () => this.buildFix(cfix.id) }] : h ? [{ label: `Build ${Fmt.aOrAn(MODULES[h].name)}`, primary: true, fn: build(h) }] : []).concat([{ label: 'Open Workers', fn: () => this.openPanel('workers') }, { label: 'Close', ghost: true }]) });
     }
   },
   nextUpGo(go) {
     if (go.startsWith('short:')) return this.shortageSheet(go.slice(6));
+    if (go === 'recruit') return this.recruitSheet();
+    if (go === 'crisis') return this.crisisSheet();
+    if (go === 'rep') return this.repSheet();
     if (go === 'daily') return this.openDaily();
     if (go === 'plot') return this.plotConfirm();
     if (go.startsWith('panel:')) return this.openPanel(go.slice(6));
@@ -864,6 +1015,7 @@ const UI = {
       else if (up && up.next) h += `<button type="button" class="btn" data-act="upgrade"${s.credits < up.next.cost || up.next.locked ? ' disabled' : ''} title="${up.next.locked ? esc(up.next.locked) : `Upgrade for ${Fmt.n(up.next.cost)}`}">`/*core:bar*/ + `${icon('upgrade', 14)}<span>Upgrade</span></button>`;
       h += `<button type="button" class="btn ghost" data-act="focus" title="Focus the camera">${icon('focus', 14)}<span>Focus</span></button>`;
       if (m.id !== 'hub') h += `<button type="button" class="btn ghost danger" data-act="scrap" title="Scrap">${icon('scrap', 14)}<span>Scrap</span></button>`;
+      else if (has(Sim, 'recruitInfo')) { const r = Sim.recruitInfo(); if (r && r.why !== 'nobody') h += `<button type="button" class="btn${r.ok ? ' primary' : ''}" data-act="recruit" title="${esc(this.recruitLabels().verb)}">${icon('people', 14)}<span>${esc(this.recruitLabels().verb)}</span></button>`; }
     } else if (EngineAdapter.placing()) {
       h += `<button type="button" class="btn ghost" data-act="cancel">${icon('close', 14)}<span>Stop placing</span></button>`;
     }
@@ -878,6 +1030,7 @@ const UI = {
     else if (act === 'upgrade') this.upgrade(sel.r, sel.c);
     else if (act === 'focus') this.focusCell(sel.r, sel.c);
     else if (act === 'scrap') this.demolish(sel.r, sel.c);
+    else if (act === 'recruit') this.recruitSheet();
   },
   reasonSentence(why, id) {
     const d = MODULES[id], s = S();
@@ -909,7 +1062,7 @@ const UI = {
     }
     if (MetaAdapter.expeditions().some(x => x.status === 'ready')) return 'An expedition is back. Debrief it in Expeditions (E) to open the loot.';
     if (MetaAdapter.missions().some(x => x.claimable)) return 'A mission reward is waiting. Claim it in Missions (J).';
-    if (T.efficiency < 1) return 'Power shortage: modules run slower. Build a Solar Array or a Fusion Reactor.';
+    if (T.efficiency < 1) { const fx = has(Sim, 'fixFor') ? Sim.fixFor('power', T, s) : null; return fx ? `Power shortage: ${Fmt.n(T.produced)} made, ${Fmt.n(T.used)} used. ${fx.n > 1 ? `About ${fx.n} more ${fx.name}` : `One ${fx.name}`} would cover it.` : 'Power shortage: modules run slower. Build a Solar Array or a Fusion Reactor.'; }
     for (const { r, c, m: mm } of Sim.cells()) if (mm.id === 'dock' && !Sim.dockUsable(r, c)) return `Berth at ${Fmt.grid(r, c)} is blocked: it has no empty side. Ships cannot pull up to it.`;
     const ready = MetaAdapter.readyCells();
     if (ready.length) return `${ready.length} hopper${ready.length === 1 ? ' is' : 's are'} ready: tap the coin above a module to collect. Shift-click collects every bank nearby.`;
@@ -1109,6 +1262,8 @@ const UI = {
     h += row('daily', 'calendar', 'Daily reward', daily ? (daily.claimable ? '<span class="chip amber" data-shape="up">Ready</span>' : 'Claimed today') : '');
     h += row('pause', s.speed ? 'pause' : 'play', s.speed ? 'Pause the station' : 'Resume the station', s.speed ? '' : '<span class="chip warn" data-shape="sq">Paused</span>');
     if (cloud && !cloud.hidden) { const CLOUD_WORD = { 'signed-out': `Sign up +${this.ACCOUNT_BONUS}`, synced: 'Synced', dirty: 'Pending', syncing: 'Syncing', offline: 'Offline', error: 'Error' }; h += row('cloud', 'cloud', 'Cloud save', esc(CLOUD_WORD[cloud.dataset.state] || '')); }
+    if (has(Sim, 'recruitInfo')) { const r = Sim.recruitInfo(); if (r && r.why !== 'nobody') h += row('recruit', 'people', esc(this.recruitLabels().verb), r.ok ? `<span class="chip good" data-shape="up">Ready</span>` : r.why === 'cooldown' ? `${Fmt.n(Math.ceil(r.wait))} d` : r.why === 'full' ? 'Homes full' : ''); }
+    h += row('rep', 'rep', 'Reputation', `${(Number(s.rep) || 0).toFixed(1)} / 5`);
     h += row('panel:map', 'map', 'Galaxy map', esc(sectorName));
     // The manual describes signing in and the Store, and the App Store app has neither yet (store.js shell 'ios'): no way to it there.
     if (!(typeof Store !== 'undefined' && Store && Store.shell === 'ios')) h += `<a class="menu-row" href="../manual/" target="_blank" rel="noopener"><span class="menu-ic">${icon('registry', 18)}</span><span class="menu-lbl">Manual</span><span class="menu-chev">${icon('chevron-right', 14)}</span></a>`;
