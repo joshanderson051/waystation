@@ -3080,7 +3080,7 @@ body:not([data-kit]) .bt-portrait { border-radius: 6px; }
 
 /* the top bar: whose town, the clock hanging from the top edge, the score */
 .bv-top { background: linear-gradient(var(--pv-shade), rgba(0, 0, 0, 0)); padding-bottom: 14px; }
-.bv-top .bv-rival { padding: 5px 10px 6px; border-radius: var(--pv-r-sm); max-width: 100%; }
+.bv-top .bv-rival { justify-self: start; padding: 5px 10px 6px; border-radius: var(--pv-r-sm); max-width: 100%; }   /* as wide as its words, never the whole column */
 .bv-top .bv-clock { margin-top: calc(-8px - var(--bv-st)); padding: calc(8px + var(--bv-st)) 12px 6px; border-top: 0; border-radius: 0 0 var(--pv-r) var(--pv-r); min-width: 84px; }
 .bv-top .bv-score { padding: 4px 8px 4px 6px; border-radius: var(--pv-r-sm); gap: 6px; }
 .bv-kicker, .bv-clock-label { color: var(--pv-accent); }
