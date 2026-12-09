@@ -863,8 +863,9 @@ const UI = {
     const days = v => `${Fmt.n(Math.max(1, Math.ceil(v)))} day${Math.ceil(v) === 1 ? '' : 's'}`;
     const WHY = { nobody: 'Nobody settles in this sector: its modules are worked by hired hands.', busy: `The last ${R.noun} are still arriving.`, cooldown: `Ready again in ${days(r.wait)}.`,
       full: 'Every home is taken: build homes first.', money: `Needs ${Fmt.n(r.cost - s.credits)} more credits.` };
-    let html = `<div class="lock-why"><p>${esc(R.call)} Up to <b>${Fmt.n(r.n || r.cap)} ${esc(R.noun)}</b> move into empty homes: a third today, the rest over the next two days. They come for the promise and stay if the station is good to live in.</p>`;
-    html += `<ol class="kit-steps"><li>Cost <b>${Fmt.n(r.cost)} credits</b>${r.heat ? ` (a drive soon after the last costs more)` : ''}</li><li>The next drive ${days(r.cooldown)} after this one</li><li>${Fmt.n(r.free)} empty ${r.free === 1 ? 'home' : 'homes'} now</li></ol>`;
+    const full = r.why === 'full';   // QA 2026-12-09: with every home taken the sheet said "Up to 18 ... move in" and "Cost 0"
+    let html = `<div class="lock-why"><p>${esc(R.call)} ${full ? `New ${esc(R.noun)}` : `Up to <b>${Fmt.n(r.n || r.cap)} ${esc(R.noun)}</b>`} move into empty homes: a third today, the rest over the next two days. They come for the promise and stay if the station is good to live in.</p>`;
+    html += `<ol class="kit-steps">${full ? '' : `<li>Cost <b>${Fmt.n(r.cost)} credits</b>${r.heat ? ` (a drive soon after the last costs more)` : ''}</li>`}<li>The next drive ${days(r.cooldown)} after this one</li><li>${Fmt.n(r.free)} empty ${r.free === 1 ? 'home' : 'homes'} now</li></ol>`;
     if (c && c.cause) html += `<p class="fine warn">The station is ${esc(c.words)}. New ${esc(R.noun)} leave again unless that is fixed: fix it first.</p>`;
     if (r.why) html += `<p class="fine">${esc(WHY[r.why] || '')}</p>`;
     html += '</div>';

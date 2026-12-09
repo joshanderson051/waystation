@@ -189,7 +189,8 @@ const Overlays = {
     s.classList.remove('open'); void s.offsetWidth; s.classList.add('open');
     document.body.setAttribute('data-sheet', o.id || 'sheet');
     const f = box.querySelector('.sheet-actions .btn.primary, .sheet-actions .btn.am, .sheet-actions .btn');
-    if (f) f.focus();
+    if (f) f.focus({ preventScroll: true });   // QA 2026-12-09: focusing the button must not scroll the sheet past its title and close button on a short screen
+    box.scrollTop = 0;
     if (this.sound) this.sound.open();
   },
   sheetAction(id, btn) {

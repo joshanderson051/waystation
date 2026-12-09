@@ -469,7 +469,7 @@ input.slider::-moz-range-thumb { width: 16px; height: 16px; border-radius: 50%; 
 .pips { display: inline-flex; align-items: center; justify-content: flex-end; gap: 2px; height: 8px; }
 .pips .pip { width: 5px; height: 8px; background: var(--ice); flex: none; box-shadow: 0 0 4px rgba(143,211,232,.5); }
 .pips .pip.off { background: transparent; box-shadow: inset 0 0 0 1px var(--ice-dim); }
-.pips .pnum { font: 500 11px/8px var(--font-mono); color: var(--ink-2); margin-right: 4px; font-variant-numeric: tabular-nums; }
+.pips .pnum { font: 500 12px/8px var(--font-mono); color: var(--ink-2); margin-right: 4px; font-variant-numeric: tabular-nums; }
 .lvl { display: inline-flex; align-items: center; gap: 2px; vertical-align: middle; margin-left: 6px; }
 .lvl i { width: 6px; height: 10px; background: transparent; box-shadow: inset 0 0 0 1px var(--ivory-dim); }
 .lvl i.on { background: var(--ivory); box-shadow: 0 0 6px rgba(243,233,214,.5); }
@@ -621,7 +621,7 @@ body[data-condition="alert"] #statusbar > .spine { background: var(--bad); box-s
 .rail-ic .ic { width: 22px; height: 22px; vertical-align: 0; }
 .rail-btn.active .rail-ic { filter: drop-shadow(0 0 7px rgba(255,196,106,.75)); }
 .rail-lbl { font: 600 13px/1 var(--font-cond); letter-spacing: .04em; text-transform: uppercase; }
-.rail-badge { position: absolute; top: 6px; right: 8px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; display: grid; place-items: center; font: 600 11px/1 var(--font-mono); color: var(--on-accent); background: var(--amber); box-shadow: var(--glow-amber-2); }
+.rail-badge { position: absolute; top: 6px; right: 8px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; display: grid; place-items: center; font: 600 12px/1 var(--font-mono); color: var(--on-accent); background: var(--amber); box-shadow: var(--glow-amber-2); }
 .rail-badge.ice { background: var(--ice); box-shadow: var(--glow-ice-2); }
 .rail-badge.am { background: var(--am); color: #FFFFFF; box-shadow: var(--glow-am); }
 .rail-badge.dot { min-width: 8px; width: 8px; height: 8px; padding: 0; top: 10px; right: 12px; }
@@ -832,8 +832,8 @@ table.market { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .ship-ic { color: var(--hue); display: inline-flex; flex: none; }
 .ship-ic .ic { width: 18px; height: 18px; vertical-align: 0; }
 .ship-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.ship-name { font: 600 15px/18px var(--font-cond); letter-spacing: .01em; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: baseline; gap: 6px; }
-.ship-sub { font: 400 13px/16px var(--font-body); color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ship-name { font: 600 15px/18px var(--font-cond); letter-spacing: .01em; color: var(--ink); display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; }   /* QA 2026-12-09: on a computer too a long owner and its class wrap ("Chengdu Grain Guild" + "Great Barge" was cut) */
+.ship-sub { font: 400 13px/16px var(--font-body); color: var(--ink-2); }   /* QA 2026-12-09: the captain, hold and wait read whole on a computer too (Port Solace cut "... 2.6 d for a berth") */
 
 .co { position: relative; --hue: var(--amber); background: var(--glass-2); border: 1px solid var(--edge); border-radius: 3px; padding: 12px 14px 12px 18px; margin-bottom: 8px; min-width: 0; }
 .co .spine { top: 8px; bottom: 8px; --spine: var(--hue); --spine-glow: 0 0 8px var(--hue); opacity: .8; }
@@ -862,8 +862,8 @@ table.market { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .exp-card.ready { --spine: var(--good); --spine-glow: var(--glow-good); border-color: rgba(111,211,163,.4); background: rgba(111,211,163,.07); }
 .exp-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .exp-name { font: 600 16px/20px var(--font-cond); letter-spacing: .01em; color: var(--ink); }
-.exp-sub { font: 400 13px/16px var(--font-body); color: var(--ink-2); display: flex; align-items: center; gap: 5px; }
-.exp-sub .num { font-size: 15px; font-weight: 600; }
+.exp-sub { font: 400 13px/16px var(--font-body); color: var(--ink-2); display: flex; flex-wrap: wrap; align-items: center; gap: 0 5px; }   /* QA 2026-12-09: "Back in" and the time wrap as wholes (flex items move to the next line before they break), never "Back / in" */
+.exp-sub .num { font-size: 15px; font-weight: 600; white-space: nowrap; }
 .planet { display: block; flex: none; filter: drop-shadow(0 0 10px rgba(94,196,255,.18)); }
 .ring .planet { position: relative; }
 .dest-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
@@ -1283,7 +1283,7 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
 .collect-fab .ic { color: var(--amber-hi); filter: drop-shadow(0 0 6px var(--amber)); }
 .collect-fab .cf-lbl { font: 600 13px/1 var(--font-cond); letter-spacing: .12em; text-transform: uppercase; white-space: nowrap; }
 .collect-fab .cf-amt { font: 600 15px/1 var(--font-mono); color: var(--amber-hi); }
-.collect-fab .cf-key { font: 500 11px/1 var(--font-mono); padding: 3px 5px; border-radius: 3px; border: 1px solid rgba(255,255,255,.18); color: var(--ink-2); }
+.collect-fab .cf-key { font: 500 12px/1 var(--font-mono); padding: 3px 5px; border-radius: 3px; border: 1px solid rgba(255,255,255,.18); color: var(--ink-2); }
 .collect-fab:hover { border-color: var(--amber-hi); background-color: color-mix(in srgb, var(--amber) 14%, var(--glass-2, rgba(14,17,22,.86))); }
 .collect-fab:active { transform: translateX(-50%) scale(.97); }
 @keyframes fab-in { from { opacity: 0; transform: translate(-50%, 10px); } }
@@ -1338,6 +1338,8 @@ body:not([data-screen="title"]) #title { display: none; }
 .name-row input { font-size: 16px; }
 #title-registry { margin: 10px 0 16px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .title-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+#title-move { margin-top: 6px; }
+#title-move .linkish { min-height: 44px; padding: 0 2px; }   /* QA 2026-12-09: the old-address link was a 32 px tap on a phone held sideways */
 .title-confirm { margin: 14px 0 0; padding-top: 12px; border-top: 1px solid var(--edge); }
 .title-confirm .confirm-text { color: var(--warn); margin: 0 0 8px; }
 .title-confirm .confirm-text::before { content: '\25A0'; font-size: 8px; margin-right: 6px; vertical-align: 1px; }
@@ -1994,6 +1996,12 @@ body[data-motion="reduced"] #condition::before, body[data-motion="reduced"] #con
   .qol-row { height: auto; min-height: 26px; white-space: normal; }
   .qol-lbl { overflow: visible; text-overflow: clip; }
   .shelf-tag { flex: 0 1 auto; min-width: 0; white-space: normal; text-align: right; }   /* a long tag wraps under its heading */
+}
+/* QA 2026-12-09: on a 375 or 360 px phone a Build tile's "▼ 29 / 22" ran out of its box ("▼ 29 /…"): a slimmer tile and a
+   smaller figure fit it, and a longer one wraps at its space instead of being cut */
+@media (max-width: 399px) {
+  .tile { padding: 8px 9px; }
+  .tile-val { font-size: 16px; white-space: normal; overflow: visible; text-overflow: clip; }
 }
 @media (max-width: 359px) {
   .tile { padding: 8px; }
@@ -3119,7 +3127,7 @@ span.pile.plain .art { width: 44px; height: 44px; }
   #modal { grid-template-columns: minmax(0, 1fr); }
   #modal .box { min-width: 0; }
   #modal .modal-head, #modal-tag { min-width: 0; }
-  #modal-tag { flex: 0 1 auto; }
+  #modal-tag { flex: 0 1 auto; white-space: normal; overflow: visible; line-height: 1.35; }   /* QA 2026-12-09: a long dispatch line ("Dispatch · Day 012 · Massalia Sea Traders") wraps on a phone instead of ending in "..." */
   /* the two smallest buttons of the top bar (Store +, the menu) already take a 44 px touch in Port Solace (section 31 above: .sb-btn::after -5px, .ro .plus::after -11px);
      the smaller insets Build the Ages uses here made both 42 px, so they are not repeated (release-1208) */
   .sb-btn { position: relative; }
@@ -3244,3 +3252,10 @@ body[data-crisis="bad"] #crisis .cr-ic { animation: pulse-edge 1.6s ease-in-out 
 }
 @media (prefers-reduced-motion: reduce) { #crisis, body[data-crisis="bad"] #crisis .cr-ic { animation: none; } }
 body[data-motion="reduced"] #crisis, body[data-motion="reduced"] #crisis .cr-ic { animation: none !important; }
+
+/* QA 2026-12-09: a phone held sideways shows a sheet (the daily reward, While you were away) about 330 px tall. The sheet
+   now opens at its top (title and close button in view, overlays.js), so its buttons stay pinned to the sheet's foot
+   instead of being scrolled to */
+@media (max-height: 520px) {
+  .sheet-box > .sheet-content > .sheet-actions { position: sticky; bottom: calc(-18px - var(--sab, 0px)); z-index: 2; margin-top: 12px; padding: 10px 0 calc(10px + var(--sab, 0px)); background: linear-gradient(to bottom, transparent, var(--glass-3) 10px); }
+}
