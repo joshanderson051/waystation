@@ -819,6 +819,7 @@ const Account = (() => {
     battleReplay: id => battleCall('/battle/replay', { query: 'id=' + encodeURIComponent(String(id)) }),   // -> {ok, base, army, seed, core, commands}
     battleLeaderboard: () => battleCall('/battle/leaderboard'),                   // -> {ok, top, me}
     battleClaim: body => battleCall('/battle/claim', { method: 'POST', body }),   // {playerId, reward} -> {ok, reward, giftId, am, pack}
+    battleFortSetup: body => battleCall('/battle/fort-setup', { method: 'POST', body }),   // {playerId} -> {ok, giftId, shieldUntil} (BATTLES.md section 21)
     // notifications by account (gate.js; the account Worker's src/push.js): pushPrefs() reads the choice, pushPrefs({offers, tz}) sets it
     pushPrefs: body => battleCall('/push/prefs', body === undefined ? {} : { method: 'POST', body }),            // -> {ok, offers, offersAt, tz, devices}
     pushRegister: body => battleCall('/push/register', { method: 'POST', body }),                                // {kind: 'web', subscription} | {kind: 'apns', token, env}, tz, offers?
