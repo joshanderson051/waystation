@@ -393,7 +393,7 @@ const BattlePanel = (() => {
       h += shelf('Leagues', null) + `<div class="bt-ladder">${R.leagues.map(L => `<div class="bt-rung${L.id === lg.id ? ' here' : Battle.state.best >= L.floor ? ' seen' : ''}">${badge({ id: L.id, name: L.name, tier: 0 }, 30)}<span class="bt-rung-name">${esc(L.name)}</span><span class="num micro">${Fmt.n(L.floor)}</span></div>`).join('')}</div>`;
       // Where no account can be had (the App Store app has no sign-in yet, account.js) the rivals are the game's own:
       // no leaderboard and no word of signing in.
-      const canSign = typeof Account !== 'undefined' && Account && Account.available;
+      const canSign = typeof Account !== 'undefined' && Account && Account.available && !(typeof Gate !== 'undefined' && Gate && typeof Gate.required === 'function' && Gate.required());   // sign-in already required: no card asking for it (QA 1209)
       if (signed || canSign) h += shelf(W('leaderboard', 'Leaderboard'), null);
       if (!signed) {
         if (canSign) h += `<div class="bt-invite">${glyph('trophy', 28)}<div class="bt-def-main"><div class="bt-unit-name">Meet real rivals</div><div class="bt-def-text micro">Sign in to carry these ${esc(W('trophies', 'Trophies').toLowerCase())} to your account, face other players' stations and take a place on the ${esc(W('leaderboard', 'Leaderboard'))}.</div></div>` +
