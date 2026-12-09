@@ -199,7 +199,8 @@ const BattleView = (() => {
   // The small pictures every effect is made of, on one sheet so they draw in one batch.
   const FX_CELLS = { puff: [0, 0, 64, 64], glow: [64, 0, 64, 64], ring: [128, 0, 128, 128], shade: [0, 64, 64, 32], tring: [64, 64, 64, 32], spark: [0, 96, 16, 16], chunk: [16, 96, 12, 12], arrow: [32, 96, 28, 8],
     stone: [0, 112, 16, 16], plus: [16, 112, 16, 16], star: [32, 104, 24, 24], bolt: [64, 96, 28, 8], white: [96, 96, 8, 8], crack: [0, 128, 96, 96], leaf: [100, 110, 10, 10], aura: [128, 128, 96, 48], cross: [96, 128, 28, 28],
-    flame: [128, 176, 32, 48], pill: [160, 176, 32, 12], pillbg: [160, 192, 32, 16], disc: [192, 176, 64, 32], ember: [160, 212, 12, 12] };
+    flame: [128, 176, 32, 48], pill: [160, 176, 32, 12], pillbg: [160, 192, 32, 16], disc: [192, 176, 64, 32], ember: [160, 212, 12, 12],
+    streak: [176, 244, 64, 8], flag: [224, 208, 28, 34], scorch: [96, 228, 64, 28] };
   function drawFxSheet() {
     const cv = canvas(256, 256), g = cv.getContext('2d');
     const radial = (x, y, r, stops) => { const gr = g.createRadialGradient(x, y, 0, x, y, r); stops.forEach(([o, c]) => gr.addColorStop(o, c)); g.fillStyle = gr; g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill(); };
@@ -233,6 +234,12 @@ const BattleView = (() => {
     // disc: the ground under a unit of the army, soft in the middle with a bright rim
     g.save(); g.translate(224, 192); g.scale(1, 0.5); { const gr = g.createRadialGradient(0, 0, 0, 0, 0, 30); gr.addColorStop(0, 'rgba(255,255,255,.28)'); gr.addColorStop(0.72, 'rgba(255,255,255,.22)'); gr.addColorStop(0.86, 'rgba(255,255,255,.95)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.beginPath(); g.arc(0, 0, 30, 0, TAU); g.fill(); } g.restore();
     radial(166, 218, 5.5, [[0, '#fff'], [0.4, 'rgba(255,255,255,.85)'], [1, 'rgba(255,255,255,0)']]);                                                                   // ember
+    // streak: the light a shot leaves behind it, faint at its tail and bright at its head (BATTLES.md 24)
+    { const gr = g.createLinearGradient(176, 0, 240, 0); gr.addColorStop(0, 'rgba(255,255,255,0)'); gr.addColorStop(0.75, 'rgba(255,255,255,.55)'); gr.addColorStop(1, 'rgba(255,255,255,1)'); g.fillStyle = gr; g.beginPath(); g.moveTo(176, 248); g.quadraticCurveTo(208, 245.4, 238, 245.2); g.arc(238, 248, 2.8, -Math.PI / 2, Math.PI / 2); g.quadraticCurveTo(208, 250.6, 176, 248); g.fill(); }
+    // flag: a pennant on its pole, white (tinted the army's colour where it lands)
+    g.save(); g.translate(226, 208); g.fillStyle = 'rgba(40,24,10,.9)'; g.fillRect(1, 1, 3, 33); g.fillStyle = '#fff'; g.beginPath(); g.moveTo(4, 2); g.lineTo(26, 8); g.lineTo(18, 13); g.lineTo(26, 19); g.lineTo(4, 22); g.closePath(); g.fill(); g.fillStyle = 'rgba(0,0,0,.18)'; g.beginPath(); g.moveTo(4, 14); g.lineTo(22, 16); g.lineTo(26, 19); g.lineTo(4, 22); g.closePath(); g.fill(); g.fillStyle = '#FFE27A'; g.beginPath(); g.arc(2.5, 1.5, 2.2, 0, TAU); g.fill(); g.restore();
+    // scorch: burnt ground, ragged, dark at its heart (drawn flat on the ground under what burned)
+    g.save(); g.translate(128, 242); g.scale(1, 0.5); for (let i = 0; i < 9; i++) { const a = i * TAU / 9, d = 5 + (i * 37 % 5); radial(Math.cos(a) * d, Math.sin(a) * d, 9 + (i * 13 % 5), [[0, 'rgba(255,255,255,.55)'], [1, 'rgba(255,255,255,0)']]); } radial(0, 0, 18, [[0, 'rgba(255,255,255,.95)'], [0.6, 'rgba(255,255,255,.5)'], [1, 'rgba(255,255,255,0)']]); g.restore();
     return cv;
   }
 
@@ -468,6 +475,7 @@ const BattleView = (() => {
       this.outcome = null; this.resultShown = false; this.endCalled = false;
       // the look (BATTLES.md 18): defenders stand on red, the army on its own colour (on blue where that colour is itself red)
       { const h = hueOf(this.team), red = h < 28 || h > 332; this.mineInt = red ? 0x3DA5FF : this.teamInt; this.theirsInt = 0xFF3B30; this.mineCss = red ? '#3DA5FF' : this.team; }
+      this.rimMine = toInt(mix('#FFF4D6', this.mineCss, 0.3)); this.rimTheirs = toInt(mix('#FFF4D6', '#FF3B30', 0.3));   // the sunlit edge of a flat unit (BATTLES.md 24)
       this.chip = null; this.follow = false; this.nums = []; this.coachStep = 0; this.gradeInt = 0xFFFFFF; this.groundCss = null;
       this.place = this.isFort ? this.fortWord().toLowerCase() : this.word('place', 'town'); this.groundW = this.word('ground', 'ground');
       let cs = ((o.seed >>> 0) ^ 0x9E3779B9) >>> 0 || 5; this.crand = () => { cs ^= cs << 13; cs >>>= 0; cs ^= cs >>> 17; cs ^= cs << 5; cs >>>= 0; return cs / 4294967296; };   // decoration's own random numbers
@@ -648,7 +656,7 @@ const BattleView = (() => {
       this.app = app; this.vw = r.width; this.vh = r.height;
       const C = () => new PIXI.Container(), L = this.L = {};
       L.world = C(); app.stage.addChild(L.world);
-      for (const k of ['ground', 'tint', 'zone', 'decor', 'decal', 'marks', 'shade', 'sorted', 'over', 'badges', 'bars']) { L[k] = C(); L.world.addChild(L[k]); }
+      for (const k of ['ground', 'tint', 'scar', 'zone', 'decor', 'decal', 'marks', 'shade', 'sorted', 'over', 'badges', 'bars']) { L[k] = C(); L.world.addChild(L[k]); }
       L.sorted.sortableChildren = true;
       app.stage.eventMode = 'none';
       if (!this._ctx) {
@@ -699,6 +707,7 @@ const BattleView = (() => {
       } catch (e) { this.fail(e); return; }
       if (this.mode !== 'edit') this.buildBar(); else { this.measure(); this.fit(true); }
       this.ready = true;
+      if (this.mode === 'fight' && !this.reduced) this.beginIntro();
       this.root.dataset.phase = this.battle.phase;
       if (this.el.veil) { this.el.veil.classList.add('bv-out'); setTimeout(() => { if (this.el && this.el.veil) this.el.veil.remove(); }, 420); }
       if (!this.reduced) { this.root.classList.add('bv-enter'); setTimeout(() => { if (this.root) this.root.classList.remove('bv-enter'); }, 900); }   // the field settles in as the veil lifts
@@ -710,9 +719,44 @@ const BattleView = (() => {
       const loop = now => { if (this.dead) return; this.raf = requestAnimationFrame(loop); this.frame(now); };
       this.raf = requestAnimationFrame(loop);
     }
+    beginIntro() {
+      const c = this.cam; if (!c) return;
+      this.intro = { t0: performance.now(), dur: 1350, z1: c.z, x1: c.x, y1: c.y, z0: c.z * 0.62, x0: c.x + 2.4 * HW, y0: c.y - 4.5 * HH };
+      c.z = this.intro.z0; c.x = this.intro.x0; c.y = this.intro.y0;
+      this.root.classList.add('bv-intro');
+    }
+    endIntro(snap) {
+      const I = this.intro; if (!I) return;
+      if (snap) { this.cam.z = I.z1; this.cam.x = I.x1; this.cam.y = I.y1; }
+      this.intro = null; this.clampCam(); if (this.root) this.root.classList.remove('bv-intro');
+    }
+    // a card sent in: its banner drops onto the ground where it lands, in a puff of dust (BATTLES.md 24)
+    deployFx(x, y) {
+      if (this.vt - (this.flagAt || -1e9) < 380 || !this.tex.fx.flag) return;
+      this.flagAt = this.vt;
+      this.part('flag', x + 4, y, 92, 0, 0, -320, 1600, { tint: this.mineInt, g: 980, s0: 0.95, s1: 0.95, a0: 1, a1: 0 });
+      this.after(160, () => { this.dust(x, y, 6, 0.8, this.look === 'space' ? 0xBFE6FF : 0xEADCB8, 1.1); this.ring(x, y, 30, 0xFFFFFF, 360, { a0: 0.75, from: 0.3 }); });
+    }
+    // "Try again" on the screen that says the field could not be drawn (QA 1209: it happened when the phone ran short
+    // of memory): everything drawn is let go and the field is made again on a fresh canvas, the battle as it stands.
+    async retry() {
+      if (this.retrying || this.dead || !this.el) return;
+      this.retrying = true; this.broken = false;
+      if (this.el.veil) this.el.veil.innerHTML = `<span>Drawing the field again</span>`;
+      try {
+        const old = this.el.canvas, cv = document.createElement('canvas'); cv.className = old.className; cv.setAttribute('role', 'img'); cv.setAttribute('aria-label', old.getAttribute('aria-label') || '');
+        cancelAnimationFrame(this.raf); this.freeScene(); old.replaceWith(cv); this.el.canvas = cv; this._ctx = false;
+        if (!this.ready) { this.retrying = false; await this.start(); return; }
+        await this.prepareScene(); if (this.dead) return;
+        this.syncAll(); this.lost = false;
+        if (this.el.veil) { this.el.veil.classList.add('bv-out'); setTimeout(() => { if (this.el && this.el.veil && !this.broken) this.el.veil.remove(); }, 420); }
+        this.last = performance.now(); const loop = now => { if (this.dead) return; this.raf = requestAnimationFrame(loop); this.frame(now); }; this.raf = requestAnimationFrame(loop);
+      } catch (e) { this.fail(e); }
+      this.retrying = false;
+    }
     fail(e) {
       try { console.warn('[battle-view]', e); } catch (x) { /* no console */ }
-      if (this.el && this.el.veil) { this.el.veil.classList.remove('bv-out'); this.el.veil.innerHTML = `<span>The battlefield could not be drawn.</span><button type="button" class="bv-btn" data-bv="close">Close</button>`; if (!this.el.veil.isConnected) this.root.appendChild(this.el.veil); }
+      if (this.el && this.el.veil) { this.el.veil.classList.remove('bv-out'); this.el.veil.innerHTML = `<span>The battlefield could not be drawn.</span><span class="bv-row"><button type="button" class="bv-btn bv-primary" data-bv="retry">Try again</button><button type="button" class="bv-btn bv-ghost" data-bv="close">Close</button></span>`; if (!this.el.veil.isConnected) this.root.appendChild(this.el.veil); }
       this.broken = true;
     }
 
@@ -1043,14 +1087,28 @@ const BattleView = (() => {
         const frames = {}, rows = d.animations || { front: { row: 0, frames: 8 }, back: { row: 1, frames: 8 }, left: { row: 2, frames: 8 }, right: { row: 3, frames: 8 }, idle: { row: 4, frames: 4 } };
         for (const name of Object.keys(rows)) { frames[name] = []; for (let i = 0; i < rows[name].frames; i++) frames[name].push(this.sub(tex, i * d.cell.w * k, rows[name].row * d.cell.h * k, d.cell.w * k, d.cell.h * k)); }
         const figure = (d.figure || (d.baseline || d.cell.h) - 4) * k;
-        this.tex.unit[role] = { frames, scale: h / figure, ay: (d.baseline || d.cell.h) / d.cell.h, h, attack: !!frames.attackRight, real: !d.standin };
+        this.tex.unit[role] = { frames, scale: h / figure, ay: (d.baseline || d.cell.h) / d.cell.h, h, attack: !!frames.attackRight, real: !d.standin, sil: this.q >= 0.45 ? silhouette(tex, frames) : null };
+      };
+      // the sheet's figures in plain white, frame for frame: the rim of light and the flash when hit (BATTLES.md 24)
+      const silhouette = (tex, frames) => {
+        try {
+          const src = tex.source.resource, c = canvas(src.width, src.height), g = c.getContext('2d');
+          g.drawImage(src, 0, 0); g.globalCompositeOperation = 'source-in'; g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+          const st = this.own(c), m = new Map();
+          for (const name of Object.keys(frames)) for (const f of frames[name]) m.set(f, this.sub(st, f.frame.x, f.frame.y, f.frame.width, f.frame.height));
+          return m;
+        } catch (e) { return null; }
       };
       const people = {};
       const person = id => { if (!(id in people)) { const s = P && P.sheets && P.sheets[id] && P.sheets[id].kind === 'person' ? P.sheet(id) : null; people[id] = s ? this.load(s.url).then(t => (t ? { t, s } : null)) : Promise.resolve(null); } return people[id]; };
       const B3 = P && P.battle3d && P.battle3d.units ? P.battle3d : null;
+      // The sharper set (BATTLES.md 24) is a quarter of a graphics card's memory a role at full size, so only the roles
+      // this battle can show are fetched (its army, its heroes, the guards' line); another role comes when it is first seen.
+      const need = this.needRoles();
       for (const role of roles) {
         const own = role === 'guard' && P && P.sheets && P.sheets.battle_guard, R = STAND[role], real = own || (P && P.sheets && P.sheets['battle_' + (role === 'guard' ? 'line' : role)]);
         const m3 = B3 && B3.units[role === 'guard' ? 'line' : role];
+        if (m3 && !own && B3.grid && B3.grid.hd) { if (need.has(role)) jobs.push(this.loadHd(role)); continue; }
         jobs.push((async () => {
           if (m3 && !own) {                                   // photographed from a model: nine headings of walk, attack, fall
             const small = this.phone && !(this.vw > 700) && !BIG3D[role], g = B3.grid, k = small ? g.small : 1;   // phones take the lighter sheet (three quarters of the size); a desktop the full one
@@ -1079,6 +1137,87 @@ const BattleView = (() => {
       await Promise.all(jobs);
       for (const u of this.U) u.atlas = this.tex.unit[u.role] || u.atlas;
     }
+    needRoles() {
+      const b = this.battle, need = new Set();
+      if (!b || this.mode === 'edit') return need;
+      for (const r of Object.keys(b.pool || {})) if (b.pool[r] > 0) need.add(r);
+      for (const h of Object.keys(b.heroes || {})) if (b.heroes[h] && b.heroes[h].has) need.add(h);
+      for (const u of b.U || []) need.add(u.role);
+      if ((b.S || []).some(s => s.kind === 5)) need.add('guard');
+      return need;
+    }
+    // One role of the sharper set: its pages (the phone's at half the size) and where each frame sits on them; each
+    // frame is a texture with its trim, so it stands in its whole cell exactly as an untrimmed frame would.
+    loadHd(role) {
+      const L = this.hdLoads || (this.hdLoads = {}); if (L[role]) return L[role];
+      const P = glob.pack, B3 = P.battle3d, name = role === 'guard' ? 'line' : role;
+      return (L[role] = (async () => {
+        const A = await this.hdAtlas(role, this.phone);    // a phone, upright or on its side, starts on the half-size pages
+        if (!A || this.dead) return;
+        this.tex.unit[role] = A;
+        for (const u of this.U) if (u && !u.gone && u.role === role) u.atlas = A;
+        if (role !== 'guard') { const c = await this.load(P.base + B3.dir + name + '-card.webp'); if (c && this.tex.unit[role]) { this.tex.unit[role].cardTex = c; this.refreshCard(role); } }
+      })());
+    }
+    async hdAtlas(role, small) {
+      const P = glob.pack, B3 = P.battle3d, g = B3.grid, name = role === 'guard' ? 'line' : role, m3 = B3.units[name], k = small ? g.small || 0.5 : 1;
+      const maps = this.hdMaps || (this.hdMaps = {});
+      if (!maps[name]) maps[name] = fetch(P.base + B3.dir + name + '.json').then(r => r.json()).catch(() => null);
+      const urls = (m3.pages || [[0, 0]]).map((p, i) => P.base + B3.dir + name + (small ? '-s' : '-') + i + '.webp');
+      const [map, pages] = await Promise.all([maps[name], Promise.all(urls.map(u => this.load(u)))]);
+      if (this.dead || !map || pages.some(t => !t)) return null;
+      const cell = m3.cell, cw = Math.round(cell[0] * k), ch = Math.round(cell[1] * k), cols = m3.idle + 1, rows = [], own = [];
+      for (let d = 0; d < g.dirs; d++) {
+        const row = [];
+        for (let c = 0; c < cols; c++) {
+          const f = map.frames[d * cols + c], src = pages[f[0]].source;
+          const t = new PIXI.Texture({ source: src, frame: new PIXI.Rectangle(f[1] * k, f[2] * k, f[3] * k, f[4] * k), orig: new PIXI.Rectangle(0, 0, cw, ch), trim: new PIXI.Rectangle(f[5] * k, f[6] * k, f[3] * k, f[4] * k) });
+          own.push(t); row.push(t);
+        }
+        rows.push(row);
+      }
+      this.tex.own.push(...own);
+      const scale = m3.span * PX_M * (this.phone ? 1.15 : 1) / cw, h = m3.h * k * scale;
+      return { d3: m3, hd: true, small, urls, own, rows, scale, ay: g.foot, h, attack: true, real: true, tint: role === 'guard' ? toInt(mix('#ffffff', this.rival, 0.55)) : 0xFFFFFF };
+    }
+    // A phone holds the half-size pages; zoomed in close (half again past the start), the two roles that fill most of
+    // the screen take their full pages, and give them back when the camera has been out again a while: sharp where it
+    // is looked at, while what the graphics card holds stays near the phone's budget (BATTLES.md 24).
+    sharpen() {
+      if (!this.phone || !this.hdLoads || this.mode === 'edit' || this.q < 0.5) return;
+      const now = performance.now(); if (now - (this.sharpAt || 0) < 450) return; this.sharpAt = now;
+      const c = this.cam, close = c.z >= c.start * 1.55, up = this.sharp || (this.sharp = {});
+      if (close) {
+        this.wideAt = 0;
+        const x0 = c.x - this.cx / c.z, x1 = c.x + this.cx / c.z, y0 = c.y - this.cy / c.z, y1 = c.y + (this.vh - this.cy) / c.z, n = {};
+        for (const v of this.U) if (v && !v.gone && v.wx > x0 && v.wx < x1 && v.wy > y0 && v.wy < y1 + 40) n[v.role] = (n[v.role] || 0) + (BIG3D[v.role] ? 3 : 1);
+        const want = Object.keys(n).sort((a, b) => n[b] - n[a]).slice(0, 2);
+        for (const role of want) {
+          if (up[role] || !this.tex.unit[role] || !this.tex.unit[role].hd || !this.tex.unit[role].small) continue;
+          up[role] = 'loading';
+          this.hdAtlas(role, false).then(A => {
+            if (!A || this.dead || up[role] !== 'loading') { if (A) this.dropAtlas(A); return; }
+            const was = this.tex.unit[role]; A.cardTex = was.cardTex; A.back = was; up[role] = A; this.tex.unit[role] = A;
+            for (const u of this.U) if (u && !u.gone && u.role === role) u.atlas = A;
+          });
+        }
+      } else if (Object.keys(up).length) {
+        if (!this.wideAt) this.wideAt = now;
+        else if (now - this.wideAt > 2500) {
+          for (const role of Object.keys(up)) {
+            const A = up[role]; delete up[role];
+            if (A === 'loading' || !A.back) continue;
+            this.tex.unit[role] = A.back; A.back.cardTex = A.cardTex;
+            for (const u of this.U) if (u && !u.gone && u.role === role) u.atlas = A.back;
+            this.dropAtlas(A);
+          }
+        }
+      }
+    }
+    dropAtlas(A) {
+      for (const t of A.own) { const i = this.tex.own.indexOf(t); if (i >= 0) this.tex.own.splice(i, 1); try { t.destroy(false); } catch (e) { /* gone */ } }
+      for (const u of A.urls) { try { PIXI.Assets.unload(u); } catch (e) { /* still in use elsewhere */ } }
+    }
 
     // ------------------------------------------------------------ units
     unitView(u) {
@@ -1092,13 +1231,13 @@ const BattleView = (() => {
       this.U[u.i] = v;
       return v;
     }
-    freeUnit(v) { for (const k of ['sp', 'shade', 'ring', 'aura']) if (v[k]) { v[k].destroy(); v[k] = null; } if (v.bar) this.freeBar(v); v.gone = true; }
+    freeUnit(v) { for (const k of ['sp', 'shade', 'ring', 'aura', 'rim', 'fl']) if (v[k]) { v[k].destroy(); v[k] = null; } if (v.bar) this.freeBar(v); v.gone = true; }
     // what every unit is doing now, between the last tick and this one
     drawUnits(a, dt) {
       const b = this.battle, vt = this.vt;
       for (let i = 0; i < this.U.length; i++) {
         const v = this.U[i]; if (!v || v.gone) continue;
-        const A = v.atlas || (v.atlas = this.tex.unit[v.role]); if (!A) { v.sp.visible = false; continue; }
+        const A = v.atlas || (v.atlas = this.tex.unit[v.role]); if (!A) { v.sp.visible = false; if (this.hdLoads && !this.hdLoads[v.role]) this.loadHd(v.role); continue; }
         const u = b.U[i], w = this.toWorld(lerp(v.px, v.x, a), lerp(v.py, v.y, a)), wx = w.x + v.ox, wy = w.y + v.oy, h = A.h;
         if (v.lastX == null) { v.lastX = wx; v.lastY = wy; }
         const mx = wx - v.lastX, my = wy - v.lastY, step = Math.hypot(mx, my), moving = step > 0.02 && v.dying < 0;
@@ -1125,6 +1264,7 @@ const BattleView = (() => {
         else if (moving || v.still < 140 || (u && u.tgt >= 0)) { const f = A.frames[v.row] || A.frames.front; tex = f[moving || v.still < 140 ? Math.floor(v.dist / stride * 8) % f.length : 0]; }
         else { const f = A.frames.idle || A.frames.front; tex = f[Math.floor(vt / 250 + i) % f.length]; }
         if (moving && !A.d3) { oy -= Math.abs(Math.sin(v.dist / stride * TAU)) * h * 0.04; rot = v.dir * 0.055; }
+        if (moving && this.look !== 'space' && v.dist - (v.stepD || 0) > 11 && this.q >= 0.45) { v.stepD = v.dist; this.scar('shade', wx + rand(-2.5, 2.5), wy + rand(-1.5, 1.5), 0.3 + rand(0, 0.12), 0.2, 0x3A2812, 0.075, 0, 0, 't'); }   // the ground is trodden where the army walks
         if (A.d3) { /* the sheet itself walks, strikes and falls */ }
         else if (!A.attack && at >= 0 && at < 260) { const p = at / 260, s = Math.sin(p * Math.PI); if (u && u.rng >= 1500) rot = -v.dir * 0.2 * (p < 0.5 ? s : -s * 0.5); else { ox += v.lx * s * h * 0.26; oy += v.ly * s * h * 0.26; rot = v.dir * 0.16 * s; } }
         else if (A.attack && at >= 110 && at < 330 && u && u.rng < 1500) { const s = Math.sin((at - 110) / 220 * Math.PI); ox += v.lx * s * h * 0.16; oy += v.ly * s * h * 0.16; }
@@ -1134,8 +1274,25 @@ const BattleView = (() => {
           const p = (vt - v.dying) / 420; if (p >= 1) { this.freeUnit(v); continue; }
           rot = v.dir * 1.45 * ease(p); alpha = 1 - p * p; oy += p * 3;
         }
-        const sp = v.sp; sp.visible = true; sp.texture = tex; sp.anchor.set(0.5, A.ay); sp.scale.set(flip ? -sc : sc, sc); sp.rotation = rot; sp.alpha = alpha; sp.position.set(wx + ox, wy + oy); sp.zIndex = Math.round(wy * 10) + 2;
-        const k = h / 38; v.shade.position.set(wx + 2.5 * k, wy + 1.9 * k); v.shade.scale.set(0.55 * k, 0.5 * k); v.shade.alpha = SHADE_A * alpha;
+        // a flat picture breathes when it stands, gives at the knee with each step and leans into its blow (BATTLES.md 24)
+        let kx = 1, ky = 1;
+        if (!A.d3 && v.dying < 0) {
+          if (at >= 0 && at < 440) { const p = at / 440; ky = p < 0.3 ? 1 - 0.07 * p / 0.3 : 1 - 0.07 + 0.12 * Math.sin((p - 0.3) / 0.7 * Math.PI) + 0.07 * (p - 0.3) / 0.7; kx = 2 - ky; }
+          else if (moving) { const c = 1 - Math.abs(Math.sin(v.dist / stride * TAU)); kx = 1 + 0.035 * c; ky = 1 - 0.055 * c; }
+          else { const br = Math.sin(vt / 430 + i * 1.7); ky = 1 + 0.022 * br; kx = 1 - 0.011 * br; }
+        }
+        const sp = v.sp; sp.visible = true; sp.texture = tex; sp.anchor.set(0.5, A.ay); sp.scale.set((flip ? -sc : sc) * kx, sc * ky); sp.rotation = rot; sp.alpha = alpha; sp.position.set(wx + ox, wy + oy); sp.zIndex = Math.round(wy * 10) + 2;
+        const k = h / 38;
+        // and it is lit: a rim of the sun's light on its upper left edge, warmed by its side's colour, and a white flash when it is hit
+        const st = A.sil && A.sil.get(tex);
+        if (st) {
+          if (!v.rim) { v.rim = new PIXI.Sprite(); this.L.sorted.addChild(v.rim); }
+          const r = v.rim; r.visible = true; r.texture = st; r.anchor.set(0.5, A.ay); r.scale.set(sp.scale.x * 1.015, sp.scale.y * 1.015); r.rotation = rot; r.alpha = alpha * 0.92; r.tint = v.team === 0 ? this.rimMine : this.rimTheirs; r.position.set(sp.x - 1.05 * k, sp.y - 0.95 * k); r.zIndex = sp.zIndex - 1;
+          const fl = hurt >= 0 && hurt < 160 ? 1 - hurt / 160 : 0;
+          if (fl > 0) { if (!v.fl) { v.fl = new PIXI.Sprite(); this.L.sorted.addChild(v.fl); } const f = v.fl; f.visible = true; f.texture = st; f.anchor.set(0.5, A.ay); f.scale.set(sp.scale.x, sp.scale.y); f.rotation = rot; f.alpha = alpha * 0.8 * fl; f.tint = 0xFFFFFF; f.position.set(sp.x, sp.y); f.zIndex = sp.zIndex + 1; }
+          else if (v.fl) v.fl.visible = false;
+          if (fl > 0) sp.tint = this.gradeInt;
+        } v.shade.position.set(wx + 2.5 * k, wy + 1.9 * k); v.shade.scale.set(0.55 * k, 0.5 * k); v.shade.alpha = (A.hd ? 0.14 : SHADE_A) * alpha;   // the sharper set has its own sun shadow
         const boosted = u && (u.rally > b.t || u.ward > b.t || u.charge > b.t), pulse = boosted ? 1 + 0.12 * Math.sin(vt / 90) : 1;
         v.ring.position.set(wx, wy); v.ring.scale.set(0.42 * k * pulse * (boosted ? 1.35 : 1)); v.ring.alpha = (boosted ? 1 : 0.85) * alpha;
         if (v.team === 0) v.ring.tint = u && u.ward > b.t ? 0x5CC8FF : u && (u.rally > b.t || u.charge > b.t) ? 0xFFC83D : this.mineInt;
@@ -1175,6 +1332,21 @@ const BattleView = (() => {
     }
     ring(x, y, r, tint, dur, o) { o = o || {}; const k = r / 56; return this.part('ring', x, y, 0, 0, 0, 0, dur, { tint, ground: !o.over, add: !!o.add, s0: k * (o.from == null ? 0.15 : o.from), s1: k, a0: o.a0 == null ? 0.95 : o.a0, flat: RATIO, delay: o.delay || 0 }); }
     glow(x, y, z, size, tint, dur, a) { return this.part('glow', x, y, z, 0, 0, 0, dur, { tint, add: true, s0: size * 0.6, s1: size, a0: Math.min(0.72, a == null ? 0.9 : a) }); }
+    // The ground remembers the fight (BATTLES.md 24): trodden earth where the army walked, burnt patches where shot
+    // landed and pieces fell, stones thrown about, arrows left standing. Still pictures on the ground, a few hundred at
+    // most (the oldest goes first), all from the one effects sheet: one batch, nothing to compute a frame.
+    scar(name, x, y, sx, sy, tint, alpha, rot, grow, kind) {
+      if (!this.L || !this.L.scar || this.mode === 'edit') return null;
+      const P = this.scars || (this.scars = { t: [], b: [] }), S = kind === 't' ? P.t : P.b;   // trodden ground and the rest are kept apart: feet never wipe out a burn
+      const max = (this.q < 0.5 ? 70 : this.phone ? 120 : 180) * (kind === 't' ? 1.2 : 1);
+      let sp; if (S.length >= max) { sp = S.shift(); } else { sp = new PIXI.Sprite(); this.L.scar.addChild(sp); }
+      sp.texture = this.tex.fx[name]; sp.anchor.set(0.5); sp.position.set(x, y); sp.scale.set(sx, sy); sp.tint = tint; sp.rotation = rot || 0; sp.alpha = alpha; sp.visible = true;
+      if (grow) { sp.alpha = 0; this.scarIn = this.scarIn || []; this.scarIn.push({ sp, a: alpha, t0: this.vt, dur: grow }); }
+      S.push(sp); return sp;
+    }
+    growScars() { const G = this.scarIn; if (!G || !G.length) return; for (let i = G.length - 1; i >= 0; i--) { const g = G[i], p = clamp((this.vt - g.t0) / g.dur, 0, 1); g.sp.alpha = g.a * p; if (p >= 1) { G[i] = G[G.length - 1]; G.pop(); } } }
+    burn(x, y, r, a) { const space = this.look === 'space'; this.scar('scorch', x, y, r / 32, r / 32, space ? 0x0A0E14 : 0x1C1208, (a || 0.55) * (space ? 0.8 : 1), this.crand() * TAU * 0.1, 260); }
+    strew(x, y, r, n, tints) { n = Math.max(1, Math.round(n * this.q)); for (let i = 0; i < n; i++) { const a = this.crand() * TAU, d = Math.sqrt(this.crand()) * r; this.scar('chunk', x + Math.cos(a) * d, y + Math.sin(a) * d * RATIO, 0.45 + this.crand() * 0.55, 0.4 + this.crand() * 0.45, tints[i % tints.length], 0.95, this.crand() * TAU); } }
     drawParts(dt) {
       const vt = this.vt, P = this.parts, s = dt / 1000;
       for (let i = P.length - 1; i >= 0; i--) {
@@ -1194,19 +1366,22 @@ const BattleView = (() => {
       const sp = this.pool.pop() || new PIXI.Sprite(); sp.texture = this.tex.fx[name]; sp.anchor.set(0.5); sp.tint = o.tint == null ? 0xFFFFFF : o.tint; sp.blendMode = o.add ? 'add' : 'normal'; sp.alpha = 1; sp.rotation = 0; sp.visible = true; sp.scale.set(o.scale || 1);
       this.L.over.addChild(sp);
       let sh = null; if (o.shadow) { sh = this.pool.pop() || new PIXI.Sprite(); sh.texture = this.tex.fx.shade; sh.anchor.set(0.5); sh.tint = 0xFFFFFF; sh.blendMode = 'normal'; sh.rotation = 0; sh.visible = true; sh.alpha = 0.45; sh.scale.set(0.22); this.L.decal.addChild(sh); }
-      this.shots.push({ sp, sh, a, b, t0: this.vt, dur, arc, spin: o.spin || 0, land: o.land || null, trail: o.trail || 0 });
+      // a streak of light behind every arrow and bolt (BATTLES.md 24): it reads as speed, and shows where it came from
+      let st = null; if (o.streak != null && this.q >= 0.45) { st = this.pool.pop() || new PIXI.Sprite(); st.texture = this.tex.fx.streak; st.anchor.set(1, 0.5); st.tint = o.streak; st.blendMode = o.add ? 'add' : 'normal'; st.rotation = 0; st.visible = false; st.alpha = o.add ? 0.85 : 0.6; st.scale.set(0.1); this.L.over.addChildAt(st, 0); }
+      this.shots.push({ sp, sh, st, a, b, t0: this.vt, dur, arc, spin: o.spin || 0, land: o.land || null, trail: o.trail || 0, lx: null, ly: 0, sw: o.sw || 1 });
     }
     drawShots() {
       const vt = this.vt, S = this.shots;
       for (let i = S.length - 1; i >= 0; i--) {
         const s = S[i], t = (vt - s.t0) / s.dur;
         if (t >= 1) {
-          for (const k of ['sp', 'sh']) if (s[k]) { s[k].visible = false; s[k].removeFromParent(); if (this.pool.length < 260) this.pool.push(s[k]); else s[k].destroy(); }
+          for (const k of ['sp', 'sh', 'st']) if (s[k]) { s[k].visible = false; s[k].removeFromParent(); if (this.pool.length < 260) this.pool.push(s[k]); else s[k].destroy(); }
           S[i] = S[S.length - 1]; S.pop(); if (s.land) s.land(); continue;
         }
         const x = lerp(s.a.x, s.b.x, t), y = lerp(s.a.y, s.b.y, t), z = lerp(s.a.z, s.b.z, t) + 4 * s.arc * t * (1 - t);
         const vz = (s.b.z - s.a.z) + 4 * s.arc * (1 - 2 * t);
         s.sp.position.set(x, y - z);
+        if (s.st) { const sx = x, sy = y - z; if (s.lx != null) { const dx = sx - s.lx, dy = sy - s.ly, d = Math.hypot(dx, dy); if (d > 0.3) { s.st.visible = true; s.st.position.set(sx, sy); s.st.rotation = Math.atan2(dy, dx); s.st.scale.set(clamp(d * 2.6, 8, 34) / 64, 0.55 * s.sw); } } s.lx = sx; s.ly = sy; }
         if (s.spin) s.sp.rotation += s.spin; else s.sp.rotation = Math.atan2((s.b.y - s.a.y) - vz, s.b.x - s.a.x);
         if (s.sh) { s.sh.position.set(x, y); s.sh.scale.set(0.2 + 0.1 * (1 - z / (s.arc + 1))); }
         if (s.trail && this.budget() && Math.random() < 0.6) this.part('puff', x, y, z, 0, 0, 0, 260, { tint: s.trail, s0: 0.1, s1: 0.03, a0: 0.5 });
@@ -1237,13 +1412,16 @@ const BattleView = (() => {
               key = 'u' + e.id; const v = this.U[e.id], u = b.U[e.id], h = v && v.atlas ? v.atlas.h : 30;
               if (v) { const dx = to.x - from.x, dy = to.y - from.y, dd = Math.hypot(dx, dy) || 1; v.lx = dx / dd; v.ly = dy / dd; v.atk = vt; v.dir = to.x >= from.x ? 1 : -1; v.row = Math.abs(to.x - from.x) >= Math.abs(to.y - from.y) ? (to.x >= from.x ? 'right' : 'left') : (to.y >= from.y ? 'front' : 'back'); from.x += v.ox; from.y += v.oy; }
               if (e.splash) { dur = clamp(d * 55, 260, 420); cue('sling'); this.shoot('stone', { x: from.x, y: from.y, z: h * 0.9 }, { x: to.x, y: to.y, z: 6 }, dur, 34 + d * 7, { shadow: true, spin: 0.25, scale: 1.05, trail: 0xD9CBB0, land: () => this.blast(to.x, to.y, e.splash, false) }); }
-              else if (this.world.projectile === 'bullet' || this.world.projectile === 'laser') { dur = clamp(d * 16, 50, 110); const laser = this.world.projectile === 'laser', col = laser ? 0x5CE8FF : 0xFFE7A0; cue('bolt'); this.glow(from.x, from.y, h * 0.65, 0.55, laser ? 0x8CF2FF : 0xFFD27A, 120, 1); this.shoot('bolt', { x: from.x, y: from.y, z: h * 0.65 }, { x: to.x + rand(-3, 3), y: to.y, z: rand(10, 20) }, dur, 2, { scale: 1.3, tint: col, add: true, trail: col }); }
-              else { dur = clamp(d * 34, 90, 200); cue('arrow'); const hero = u && u.role === 'hero2'; this.shoot('arrow', { x: from.x, y: from.y, z: h * 0.7 }, { x: to.x + rand(-4, 4), y: to.y, z: rand(8, 22) }, dur, 6 + d * 4, { scale: hero ? 1.5 : 1.25, tint: hero ? 0xFFE9A0 : 0xFFFFFF, trail: hero ? 0xFFE9A0 : 0 }); }
+              else if (this.world.projectile === 'bullet' || this.world.projectile === 'laser') { dur = clamp(d * 16, 50, 110); const laser = this.world.projectile === 'laser', col = laser ? 0x5CE8FF : 0xFFE7A0; cue('bolt'); this.glow(from.x, from.y, h * 0.65, 0.55, laser ? 0x8CF2FF : 0xFFD27A, 120, 1); this.shoot('bolt', { x: from.x, y: from.y, z: h * 0.65 }, { x: to.x + rand(-3, 3), y: to.y, z: rand(10, 20) }, dur, 2, { scale: 1.3, tint: col, add: true, trail: col, streak: col, sw: 1.3 }); }
+              else { dur = clamp(d * 34, 90, 200); cue('arrow'); const hero = u && u.role === 'hero2', tx = to.x + rand(-4, 4), ty = to.y;
+                // now and then an arrow is left standing in the ground short of what it struck
+                const stick = this.q >= 0.6 && Math.random() < 0.22 ? () => { const k = rand(0.55, 0.85), ax = lerp(from.x, tx, k) + rand(-5, 5), ay = lerp(from.y, ty, k) + rand(-4, 4); this.scar('arrow', ax, ay - 2, 0.6, 0.6, 0xE8DCC8, 0.95, Math.atan2(ty - from.y, tx - from.x) + 0.9 * (tx >= from.x ? 1 : -1)); } : null;
+                this.shoot('arrow', { x: from.x, y: from.y, z: h * 0.7 }, { x: tx, y: ty, z: rand(8, 22) }, dur, 6 + d * 4, { scale: hero ? 1.5 : 1.25, tint: hero ? 0xFFE9A0 : 0xFFFFFF, trail: hero ? 0xFFE9A0 : 0, streak: hero ? 0xFFE9A0 : 0xFFF6E0, land: stick }); }
             } else {
               key = 's' + e.id; const v = this.S[e.id]; if (v) { v.fire = vt; this.glow(v.x, v.y, v.top * 0.9, 0.55, 0xFFE2A0, 160, 0.9); }
               const z0 = v ? v.top * 0.9 : 30;
               if (e.splash) { dur = clamp(d * 50, 280, 440); cue('sling'); this.shoot('stone', { x: from.x, y: from.y, z: z0 }, { x: to.x, y: to.y, z: 2 }, dur, 40 + d * 8, { shadow: true, spin: 0.3, scale: 1.25, trail: 0xD9CBB0, land: () => this.blast(to.x, to.y, e.splash, true) }); }
-              else { dur = clamp(d * 30, 80, 180); cue('bolt'); const laser = this.world.projectile === 'laser', bullet = this.world.projectile === 'bullet'; this.shoot('bolt', { x: from.x, y: from.y, z: z0 }, { x: to.x, y: to.y, z: 12 }, laser || bullet ? dur * 0.6 : dur, laser || bullet ? 2 : 3 + d * 2, { scale: 1.4, tint: laser ? 0x5CE8FF : bullet ? 0xFFE7A0 : 0xFFFFFF, add: laser || bullet, trail: laser ? 0x5CE8FF : 0xFFF2C4 }); }
+              else { dur = clamp(d * 30, 80, 180); cue('bolt'); const laser = this.world.projectile === 'laser', bullet = this.world.projectile === 'bullet'; this.shoot('bolt', { x: from.x, y: from.y, z: z0 }, { x: to.x, y: to.y, z: 12 }, laser || bullet ? dur * 0.6 : dur, laser || bullet ? 2 : 3 + d * 2, { scale: 1.4, tint: laser ? 0x5CE8FF : bullet ? 0xFFE7A0 : 0xFFFFFF, add: laser || bullet, trail: laser ? 0x5CE8FF : 0xFFF2C4, streak: laser ? 0x5CE8FF : bullet ? 0xFFE7A0 : 0xFFF2C4, sw: 1.5 }); }
             }
             shotAt.set(key, dur);
             break;
@@ -1317,6 +1495,7 @@ const BattleView = (() => {
       v.alive = false; v.dying = this.vt; v.hp = 0; if (v.bar) this.freeBar(v);
       const tint = toInt(lighten(v.team === 0 ? this.team : this.rival, 0.35));
       this.dust(v.wx, v.wy, 4, 0.55, 0xF4F0E6, 1.6);
+      if (this.look !== 'space') this.scar('shade', v.wx, v.wy, 0.5, 0.42, 0x2A1A0C, 0.3, 0, 300);   // where a man fell, the ground is scuffed
       if (this.budget()) for (let i = 0; i < 3; i++) this.part('spark', v.wx + rand(-5, 5), v.wy, rand(6, 18), rand(-8, 8), 0, rand(30, 60), 700, { tint, add: true, s0: 0.9, s1: 0.2, delay: i * 60 });
       if (v.hero) { this.ring(v.wx, v.wy, 60, 0xFFD23F, 600); this.shake(3); }
       cue('die');
@@ -1333,6 +1512,9 @@ const BattleView = (() => {
       if (!wall) { const n = Math.round((v.big ? 16 : 9) * this.q); for (let i = 0; i < n && this.budget(); i++) { const a = rand(0, TAU), sp = rand(30, 90) * size; this.part('glow', v.x, v.y, v.top * rand(0.2, 0.6), Math.cos(a) * sp, Math.sin(a) * sp * RATIO, rand(30, 80), rand(300, 520), { tint: [0xFF5A14, 0xFF9A22, 0xFFD24A][i % 3], add: true, s0: 0.45 * size, s1: 0.95 * size, a0: 0.72, drag: 2.5 }); }
         for (let i = 0; i < Math.round(6 * this.q); i++) this.part('puff', v.x + rand(-12, 12) * size, v.y, v.top * 0.5, rand(-6, 6), 0, rand(24, 44), rand(1600, 2400), { tint: 0x3A3632, s0: 0.3 * size, s1: 1.1 * size, a0: 0.55, drag: 0.5, delay: 120 + i * 90 }); }
       this.ring(v.x, v.y, HW * 1.5 * size, 0xFFF4D6, 420, { a0: 0.6 });
+      // what it leaves on the ground: a burnt patch and its stones thrown about (BATTLES.md 24)
+      if (!wall) this.burn(v.x, v.y + 2, HW * (v.big ? 1.7 : 1.15), 0.6);
+      this.strew(v.x, v.y, HW * (v.big ? 1.6 : wall ? 0.8 : 1.15), v.big ? 14 : wall ? 4 : 8, this.look === 'space' ? [0xB9C4D0, 0x6F7C8C, 0x3C4654] : wall ? [0xC9BDA2, 0x9C8C6E, 0x7A6A50] : [0xC9BDA2, 0xB2643E, 0x8A6236, 0x6E5A44]);
       this.shake(v.big ? 11 : wall ? 1.2 : 4.5); if (v.big) this.punch = vt;
       cue('crumble', v.big ? 1 : wall ? 0 : 0.4);
       this.rubble(v, false);
@@ -1362,6 +1544,7 @@ const BattleView = (() => {
       const r = radius / FX * 2 * HW * 0.72;
       this.ring(x, y, r, onUnits ? 0xFFD9A0 : 0xFFF4D6, 360, { a0: 0.8 }); this.glow(x, y, 6, 1.1, 0xFFE2A0, 200, 0.85);
       this.dust(x, y, 6, 0.9, 0xE2D2AE, 1.5); this.chips(x, y, 3, 5, [0x8A8478, 0xB8AE98], 0.9);
+      this.burn(x, y, Math.max(14, r * 0.7), 0.42); this.strew(x, y, r * 0.6, 3, this.look === 'space' ? [0x6F7C8C, 0x3C4654] : [0x8A8478, 0x6E604C]);
       this.shake(2.2); cue('boom');
     }
     star(n) {
@@ -1451,7 +1634,7 @@ const BattleView = (() => {
     syncAll() {
       const b = this.battle;
       this.timers.length = 0;
-      for (const s of this.shots) for (const k of ['sp', 'sh']) if (s[k]) { s[k].removeFromParent(); s[k].destroy(); }
+      for (const s of this.shots) for (const k of ['sp', 'sh', 'st']) if (s[k]) { s[k].removeFromParent(); s[k].destroy(); }
       this.shots.length = 0;
       for (const v of this.S) {
         const s = b.S[v.i]; v.hp = s.hp;
@@ -1513,7 +1696,7 @@ const BattleView = (() => {
         this.ci++;
         if (!this.B.command(b, c)) continue;
         this.commands.push(c);
-        if (c.kind === 'drop') { const p = this.toWorld(c.x, c.y); this.ripple(p.x, p.y, true); cue('drop'); if (!this.U[b.U.length - 1]) this.unitView(b.U[b.U.length - 1]); }
+        if (c.kind === 'drop') { const p = this.toWorld(c.x, c.y); this.ripple(p.x, p.y, true); this.deployFx(p.x, p.y); cue('drop'); if (!this.U[b.U.length - 1]) this.unitView(b.U[b.U.length - 1]); }
       }
     }
     tune() {                                                  // a device that cannot keep up gets fewer puffs, then a softer picture
@@ -1529,9 +1712,11 @@ const BattleView = (() => {
       if (this.lost) { if (performance.now() - this.lostAt > 2500 && !this.rebuilding) this.rebuild(); return; }
       const b = this.battle, sdt = this.paused ? 0 : dt * this.speedNow();
       this.vt += sdt;
-      this.runTimers(); this.drawStructures(); this.drawUnits(clamp(this.acc / TICK, 0, 1), sdt); this.drawShots(); this.drawParts(sdt);
+      this.runTimers(); this.sharpen(); this.drawStructures(); this.drawUnits(clamp(this.acc / TICK, 0, 1), sdt); this.drawShots(); this.drawParts(sdt); this.growScars();
       // the camera: a little shake on big hits, a breath of zoom on the biggest
       const c = this.cam; let ox = 0, oy = 0, zp = 1;
+      // the way in (BATTLES.md 24): the camera sweeps down from high over the far side onto the town, once, as the veil lifts
+      if (this.intro) { const I = this.intro, p = clamp((performance.now() - I.t0) / I.dur, 0, 1), e = 1 - Math.pow(1 - p, 3); c.z = lerp(I.z0, I.z1, e); c.x = lerp(I.x0, I.x1, e); c.y = lerp(I.y0, I.y1, e); if (p >= 1) this.endIntro(); }
       if (this.shakeAmp > 0.05) { ox = rand(-1, 1) * this.shakeAmp; oy = rand(-1, 1) * this.shakeAmp; this.shakeAmp *= Math.pow(0.004, dt / 1000); } else this.shakeAmp = 0;
       const pu = this.vt - this.punch; if (pu >= 0 && pu < 300 && !this.reduced) zp = 1 + 0.02 * Math.sin(pu / 300 * Math.PI);
       this.L.world.scale.set(c.z * zp); this.L.world.position.set(this.cx - c.x * c.z * zp + ox, this.cy - c.y * c.z * zp + oy);
@@ -1563,7 +1748,7 @@ const BattleView = (() => {
       try { if (this.app) this.app.destroy({ removeView: false }, { children: true, texture: false, textureSource: false, context: true }); } catch (e) { /* already gone */ }
       this.app = null;
       for (const t of this.tex.own.slice().reverse()) { try { t.destroy(t.source && t.frame && t.frame.width === t.source.width && t.frame.height === t.source.height); } catch (e) { /* shared source already freed */ } }
-      this.tex = { fx: {}, piece: new Map(), unit: {}, geom: new Map(), own: [] }; this.houseTex = null; this.rubTex = null; this.wallImg = null; this.wallTex = null; this.gates = []; this.wallVer = 0; this.softTex = null; this.extra = null; this.artMemo = null; this.editMarks = null;
+      this.tex = { fx: {}, piece: new Map(), unit: {}, geom: new Map(), own: [] }; this.houseTex = null; this.rubTex = null; this.wallImg = null; this.wallTex = null; this.gates = []; this.wallVer = 0; this.softTex = null; this.extra = null; this.artMemo = null; this.editMarks = null; this.hdLoads = null; this.hdMaps = null; this.sharp = null; this.scars = null; this.scarIn = null;
     }
     async prepareScene() {
       await this.initPixi();
@@ -1629,7 +1814,7 @@ const BattleView = (() => {
     // tools and the report: how much of the screen's width the town takes as the camera stands
     // share: the town's width over the screen's; fill: its height over the room between the bars (a short screen is held by that)
     townShare() { const t = this.townBox, c = this.cam; return t ? { share: +((t.x1 - t.x0) * c.z / this.vw).toFixed(3), fill: +((t.y1 - t.y0) * c.z / Math.max(1, this.vh - this.inTop - this.inBottom)).toFixed(3), cell: +(2 * HW * c.z).toFixed(1), zoom: +c.z.toFixed(3), max: +c.max.toFixed(2) } : null; }
-    recentre() { this.fit(true); this.setFollow(false); }
+    recentre() { this.endIntro(false); this.fit(true); this.setFollow(false); }
     setFollow(on) { this.follow = !!on; const b = this.root && this.root.querySelector('[data-bv="follow"]'); if (b) b.setAttribute('aria-pressed', String(this.follow)); }
     clampCam() { const b = this.battle, c = this.cam, t = this.townBox, r = 3.2 * HW; if (t) { c.x = clamp(c.x, t.x0 - r, t.x1 + r); c.y = clamp(c.y, t.y0 - r * RATIO, t.y1 + r * RATIO); } c.x = clamp(c.x, -b.H * HW, b.W * HW); c.y = clamp(c.y, 0, (b.W + b.H) * HH); }
     zoomAt(sx, sy, z) { const c = this.cam, w = this.screenToWorld(sx, sy); c.z = clamp(z, c.min, c.max); c.x = w.x - (sx - this.cx) / c.z; c.y = w.y - (sy - this.cy) / c.z; this.clampCam(); }
@@ -1637,6 +1822,7 @@ const BattleView = (() => {
       if (this.dead || !this.app || !this.el) return;
       const r = this.el.stage.getBoundingClientRect(); if (r.width < 2 || r.height < 2) return;
       if (Math.abs(r.width - this.vw) < 0.5 && Math.abs(r.height - this.vh) < 0.5) { this.measure(); return; }
+      this.endIntro(true);
       const rel = this.cam.z / this.cam.start;
       try { this.app.renderer.resize(r.width, r.height); } catch (e) { return; }
       this.measure(); this.fit(false); this.cam.z = clamp(this.cam.start * rel, this.cam.min, this.cam.max); this.clampCam();
@@ -1648,6 +1834,7 @@ const BattleView = (() => {
       const st = this.el.stage, at = e => { const r = this.rect || st.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
       this.on(st, 'pointerdown', e => {
         if (!this.ready || (e.pointerType === 'mouse' && e.button !== 0)) return;
+        if (this.intro) this.endIntro(true);                 // a touch during the sweep: the town at once
         this.rect = st.getBoundingClientRect();
         const p = at(e); try { st.setPointerCapture(e.pointerId); } catch (x) { /* a synthetic pointer */ }
         this.ptr.set(e.pointerId, { x: p.x, y: p.y, sx: p.x, sy: p.y });
@@ -1800,7 +1987,7 @@ const BattleView = (() => {
       if (!B.command(b, cmd)) return false;
       this.commands.push(cmd);
       const u = b.U[b.U.length - 1]; if (u && !this.U[u.i]) this.unitView(u);
-      this.ripple(p.x, p.y, true); cue('drop', this.order.indexOf(role)); this.dropAt = this.vt;
+      this.ripple(p.x, p.y, true); this.deployFx(p.x, p.y); cue('drop', this.order.indexOf(role)); this.dropAt = this.vt;
       if (this.coachStep === 1 || this.coachStep === 2) this.coach(3);
       if (!this.firstDrop) { this.firstDrop = true; this.hint('', 0); this.banner(esc(this.word('battle', 'Battle')) + '!', 'go', 900); }
       this.refreshBar();
@@ -1832,7 +2019,7 @@ const BattleView = (() => {
       bar.innerHTML = `<div class="bv-pick" aria-live="polite"></div><div class="bv-cards">` + ids.map((r, n) => {
         const hero = !!b.heroes[r], H = hero ? (this.world.heroes && this.world.heroes[r]) || {} : null;
         return `<button type="button" class="bv-unit${hero ? ' bv-hero' : ''}" data-bv="unit" data-role="${r}" aria-pressed="false" title="${esc(this.unitName(r))}" aria-label="${esc(this.unitName(r))}">` +
-          `<span class="bv-pic"><canvas width="192" height="224"></canvas></span>${emblem(r)}<span class="bv-lv num">${b.levels[r] || 1}</span>` +
+          `<span class="bv-pic"><canvas width="192" height="224"></canvas></span>${emblem(r)}<span class="bv-lv num" data-t="${(b.levels[r] || 1) <= 3 ? 1 : (b.levels[r] || 1) <= 6 ? 2 : (b.levels[r] || 1) <= 9 ? 3 : 4}">${b.levels[r] || 1}</span>` +
           (hero ? `<span class="bv-ab">${esc(H.abilityName || b.heroes[r].ability)}</span><span class="bv-hp"><i></i></span>` : `<span class="bv-n num"></span>`) + `<span class="bv-nm">${esc(this.unitName(r))}</span></button>`;
       }).join('') + `</div>`;
       for (const btn of bar.querySelectorAll('.bv-unit')) this.cardPicture(btn.querySelector('canvas'), btn.dataset.role);
@@ -1916,6 +2103,7 @@ const BattleView = (() => {
         case 'pause': this.setPaused(!this.paused); break;
         case 'speed': this.speed = clamp(Number(btn.dataset.n) || 1, 1, 4); for (const x of this.root.querySelectorAll('.bv-speed')) x.setAttribute('aria-pressed', String(Number(x.dataset.n) === this.speed)); if (this.paused) this.setPaused(false); cue('ui'); break;
         case 'again': cue('ui'); this.restart(); break;
+        case 'retry': cue('ui'); this.retry(); break;
         case 'close': case 'home': cue('ui'); this.close(); break;
       }
     }
@@ -1957,7 +2145,8 @@ const BattleView = (() => {
       const r = this.result, replay = this.mode === 'replay', win = r.stars >= 1, W = this.words;
       const title = replay ? (W.replay || 'Replay') : win ? (W.victory || 'Victory') : (W.defeat || 'Defeat');
       this.el.result.innerHTML = `<div class="bv-card bv-res" data-win="${win ? 1 : 0}" data-replay="${replay ? 1 : 0}"><div class="bv-res-rays" aria-hidden="true"></div>` +
-        `<div class="bv-res-ribbon"><h2 class="bv-res-title">${esc(title)}</h2></div>` +
+        `<div class="bv-res-ribbon"><h2 class="bv-res-title" data-text="${esc(title)}">${esc(title)}</h2><i class="bv-res-shine" aria-hidden="true"></i></div>` +
+        (this.reduced ? '' : `<div class="bv-res-sparks" aria-hidden="true">${Array.from({ length: 14 }, (_, i) => `<i style="--a:${Math.round(i * 360 / 14 + (Math.random() * 16 - 8))}deg;--d:${(70 + Math.random() * 90).toFixed(0)}px;--t:${(0.05 + Math.random() * 0.35).toFixed(2)}s"></i>`).join('')}</div>`) +
         (!replay && this.hasBattleArt(win ? 'x_emblem_victory' : 'x_emblem_defeat') ? `<img class="bv-res-emblem" alt="" src="${esc(this.packUrl('battle', win ? 'x_emblem_victory' : 'x_emblem_defeat', 256))}">` : '') +
         `<div class="bv-stars bv-res-stars" role="img" aria-label="${r.stars} of 3 ${esc(W.stars || 'Stars')}">${[0, 1, 2].map(() => `<i>${SVG.star}</i>`).join('')}</div>` +
         `<div class="bv-res-pct"><b class="num">0%</b><span>destroyed</span></div>` +
@@ -2022,7 +2211,7 @@ const BattleView = (() => {
       for (const v of this.U) if (v && !v.gone) this.freeUnit(v);
       this.U = []; this.timers.length = 0;
       for (const p of this.parts) p.sp.destroy(); this.parts.length = 0;
-      for (const s of this.shots) for (const k of ['sp', 'sh']) if (s[k]) s[k].destroy(); this.shots.length = 0;
+      for (const s of this.shots) for (const k of ['sp', 'sh', 'st']) if (s[k]) s[k].destroy(); this.shots.length = 0;
       this.newBattle();
       for (const s of this.el.stars) s.classList.remove('on');
       for (const v of this.S) v.art0 = v.art;
@@ -2030,6 +2219,7 @@ const BattleView = (() => {
       this.buildStructures();
       this.S.forEach((v, i) => { if (arts[i]) { v.art = arts[i]; v.real = true; this.dress(v); } });
       for (const c of this.L.decal.removeChildren()) c.destroy();
+      for (const c of this.L.scar.removeChildren()) c.destroy(); this.scars = null; this.scarIn = [];
       this.phase = null; this.setPaused(false);
     }
 
