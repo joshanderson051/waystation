@@ -3242,6 +3242,8 @@ body:not([data-kit]) .bt-portrait { border-radius: 6px; }
   .bv-top .bv-clock { padding-bottom: 3px; }
   .bv-top .bv-score { padding: 1px 6px 1px 4px; }
   .bv-top .bv-score .bv-stars i { width: 18px; height: 18px; }
+  /* the name and the clock take both rows, so the End button rises under the score and the goals and tools with it */
+  .bv:not([data-mode="edit"]) .bv-top .bv-rival, .bv:not([data-mode="edit"]) .bv-top .bv-clock { grid-row: 1 / span 2; }
 }
 @media (max-height: 480px) {
   .bv-top .bv-clock { margin-top: calc(-5px - var(--bv-st)); padding-top: calc(5px + var(--bv-st)); }
