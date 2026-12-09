@@ -1331,7 +1331,36 @@ const BattleView = (() => {
       for (let i = 0; i < n && this.budget(); i++) { const a = rand(0, TAU), v = rand(20, 70) * (power || 1); this.part('chunk', x, y, z + rand(0, 8), Math.cos(a) * v, Math.sin(a) * v * RATIO, rand(60, 150) * (power || 1), rand(520, 880), { tint: tints[i % tints.length], g: 420, s0: rand(0.5, 1.1), s1: 0.5, a0: 1, a1: 0.2, vr: rand(-9, 9), rot: rand(0, TAU) }); }
     }
     ring(x, y, r, tint, dur, o) { o = o || {}; const k = r / 56; return this.part('ring', x, y, 0, 0, 0, 0, dur, { tint, ground: !o.over, add: !!o.add, s0: k * (o.from == null ? 0.15 : o.from), s1: k, a0: o.a0 == null ? 0.95 : o.a0, flat: RATIO, delay: o.delay || 0 }); }
-    glow(x, y, z, size, tint, dur, a) { return this.part('glow', x, y, z, 0, 0, 0, dur, { tint, add: true, s0: size * 0.6, s1: size, a0: Math.min(0.72, a == null ? 0.9 : a) }); }
+    glow(x, y, z, size, tint, dur, a) { size = this.lightCap(size * 32) / 32; return this.part('glow', x, y, z, 0, 0, 0, dur, { tint, add: true, s0: size * 0.6, s1: size, a0: Math.min(0.72, a == null ? 0.9 : a) }); }
+    // Light is capped on the screen (release 1210): no glow or burst is ever wider than about a quarter of the phone's
+    // short side, however close the camera is, so a hit never whites out the field. R and the result are world px.
+    lightCap(R) { const cap = Math.min(this.vw || 390, this.vh || 844) * (this.phone ? 0.12 : 0.1) / Math.max(0.05, this.cam.z); return Math.max(2, Math.min(R, cap)); }
+    // How many bursts lit this spot in the last fifth of a second: light on top of light is what turned into white blots
+    lit(x, y, r) {
+      const L = this.lights || (this.lights = []), vt = this.vt; let n = 0;
+      for (let i = L.length - 1; i >= 0; i--) { const q = L[i]; if (vt - q.t > 200 || vt < q.t) { L[i] = L[L.length - 1]; L.pop(); continue; } if (Math.hypot(q.x - x, q.y - y) < (r + q.r) * 0.8) n++; }
+      if (L.length < 40) L.push({ x, y, r, t: vt });
+      return n;
+    }
+    // One explosion, the same everywhere (release 1210): a tight hot core and a short orange body, tongues of flame, sparks,
+    // debris, a quick shock ring and dark smoke, all gone within a second; sized to what was hit (R, world px) and capped on
+    // screen. A second or third burst on the same spot adds flame and smoke but no more light. Port Solace: ice blue light.
+    explode(x, y, z, R, o) {
+      o = o || {}; R = this.lightCap(R);
+      const space = this.look === 'space', q = this.q, k = R / 32, crowd = this.lit(x, y, R);
+      if (crowd < 2) {
+        this.part('glow', x, y, z, 0, 0, 0, 130, { tint: space ? 0x8CEBFF : 0xFFE7B0, add: true, s0: k * 0.3, s1: k * 0.45, a0: crowd ? 0.35 : space ? 0.55 : 0.68 });
+        this.part('glow', x, y, z, 0, 0, 0, 240, { tint: space ? 0x2FB8FF : 0xFF6A14, add: true, s0: k * 0.45, s1: k * 0.85, a0: crowd ? 0.22 : 0.42 });
+      }
+      const nf = crowd < 3 ? Math.max(2, Math.round((o.flames || 5) * q)) : 1;
+      for (let i = 0; i < nf && this.budget(); i++) { const a = rand(0, TAU), d = rand(0.1, 0.45) * R; this.part('flame', x + Math.cos(a) * d, y + Math.sin(a) * d * RATIO, z + rand(0, 0.3) * R, Math.cos(a) * R * 0.9, Math.sin(a) * R * 0.45 * RATIO, rand(0.9, 1.7) * R, rand(200, 320), { tint: space ? [0x2FB8FF, 0x8CF2FF, 0xFF9A3D][i % 3] : [0xFF4A10, 0xFF7E1A, 0xFFB43A][i % 3], add: true, s0: k * rand(0.32, 0.46), s1: k * 0.1, a0: 0.8, a1: 0, drag: 3 }); }
+      const ns = Math.round((o.sparks == null ? 6 : o.sparks) * q);
+      for (let i = 0; i < ns && this.budget(); i++) { const a = rand(0, TAU), v = rand(1.6, 3.2) * R; this.part('spark', x, y, z, Math.cos(a) * v, Math.sin(a) * v * RATIO, rand(0.8, 2.2) * R, rand(260, 380), { tint: space ? 0xBFF6FF : 0xFFC860, add: true, s0: 0.8, s1: 0.15, g: 300, drag: 1.4 }); }
+      if (o.chunks !== 0) this.chips(x, y, z, o.chunks || 4, space ? [0x5E6A7A, 0x3C4654, 0xFF8A3D] : [0x5A4636, 0x8A6A48, 0x3A2E24], clamp(R / 28, 0.6, 1.4));
+      if (o.ring !== false) this.ring(x, y, R * 1.2, space ? 0x8CF2FF : 0xFFD6A0, 240, { from: 0.25, a0: 0.5, add: true });
+      const nm = Math.max(1, Math.round((o.smoke == null ? 3 : o.smoke) * q));
+      for (let i = 0; i < nm && this.budget(); i++) this.part('puff', x + rand(-0.3, 0.3) * R, y + rand(-0.2, 0.2) * R * RATIO, z + rand(0, 0.2) * R, rand(-6, 6), rand(-3, 3), rand(14, 26), rand(620, 900), { tint: space ? 0x2A3038 : [0x3A3430, 0x4A423A, 0x2E2A26][i % 3], s0: k * 0.22, s1: k * 0.7, a0: 0.42, drag: 1.2, delay: 60 + i * 50 });
+    }
     // The ground remembers the fight (BATTLES.md 24): trodden earth where the army walked, burnt patches where shot
     // landed and pieces fell, stones thrown about, arrows left standing. Still pictures on the ground, a few hundred at
     // most (the oldest goes first), all from the one effects sheet: one batch, nothing to compute a frame.
@@ -1475,14 +1504,15 @@ const BattleView = (() => {
       if (v.kind !== 4) this.showBar(v);
       let px = v.x, py = v.y + 4; if (striker && !striker.gone) { const dx = striker.wx - v.x, dy = striker.wy - v.y, d = Math.hypot(dx, dy) || 1; px = v.x + dx / d * 14; py = v.y + dy / d * 10; }
       const space = this.look === 'space';
-      if (this.budget()) { this.part('spark', px, py, v.top * rand(0.25, 0.6), rand(-20, 20), rand(-10, 10), rand(20, 60), 220, { tint: space ? 0xBFF6FF : 0xFFF2C4, add: true, s0: 1.3, s1: 0.3 }); if (heavy || Math.random() < 0.35) this.chips(px, py, v.top * 0.4, heavy ? 4 : 1, space ? [0xB9C4D0, 0x6F7C8C, 0x8FE6FF] : [0xD8CDB4, 0xA8926C, 0xC26A44], 0.7); }
+      // one spark a piece every 90 ms at most, warm and small (release 1210: a dozen pale sparks a second stacked into a white column)
+      if (this.budget()) { if (vt - (v.sparkAt || -1e9) > 90) { v.sparkAt = vt; this.part('spark', px, py, v.top * rand(0.25, 0.6), rand(-24, 24), rand(-10, 10), rand(20, 60), 200, { tint: space ? 0x9CEEFF : 0xFFC468, add: true, s0: 0.95, s1: 0.2, a0: 0.85 }); } if (heavy || Math.random() < 0.35) this.chips(px, py, v.top * 0.4, heavy ? 4 : 1, space ? [0xB9C4D0, 0x6F7C8C, 0x8FE6FF] : [0xD8CDB4, 0xA8926C, 0xC26A44], 0.7); }
       // a station's pieces stand behind energy shields: a hit lights the shield's skin where it lands (BATTLES.md 23)
       if (space && v.kind !== 4 && vt - (v.shieldAt || -1e9) > 260 && this.budget()) {
         v.shieldAt = vt; const r = (v.big ? 1.25 : v.kind === 1 ? 0.62 : 0.9) * HW;
         this.ring(v.x, v.y, r, 0x5CE8FF, 320, { from: 0.82, a0: 0.75, add: true });
         this.glow(px, py, v.top * 0.45, v.big ? 1.1 : 0.75, 0x7FEFFF, 200, 0.7);
-      } else if (!space && heavy && this.budget()) this.dust(px, py - 2, 1, 0.45, 0xCFBF9C, 1.2);
-      if (heavy) { this.dust(px, py, 2, 0.6); cue('thud'); } else cue('hit');
+      } else if (!space && heavy && this.budget()) this.dust(px, py - 2, 1, 0.45, 0x9C8C70, 1.2);
+      if (heavy) { this.dust(px, py, 1, 0.6, 0x8E7E64); cue('thud'); }   // (release 1210: darker and fewer: pale dust stacked into a white column) else cue('hit');
     }
     hitUnit(v, hp) {
       if (v.gone || !v.alive) return;
@@ -1504,14 +1534,16 @@ const BattleView = (() => {
       if (!v.alive) return;
       const vt = this.vt, s = this.battle.S[v.i], wall = v.kind === 1, size = v.big ? 1.9 : wall ? 0.6 : 1;
       v.alive = false; v.hp = 0; v.fall = vt; v.downAt = vt; if (v.bar) this.freeBar(v); if (v.crack) { v.crack.destroy(); v.crack = null; }
-      this.dust(v.x, v.y, wall ? 5 : 12, size, 0xE2D2AE, 1.4);
-      this.dust(v.x, v.y - v.top * 0.4, wall ? 2 : 6, size * 0.8, 0xCFC3A6, 2);
-      this.chips(v.x, v.y, v.top * 0.5, wall ? 5 : 12, this.look === 'space' ? [0xB9C4D0, 0x6F7C8C, 0x3C4654, 0xFF9A3D] : wall ? [0xD8CDB4, 0xA8926C] : [0xD8CDB4, 0xC26A44, 0x9A6C3A, 0xEDE4CF], size * 0.9 + 0.3);
-      if (this.look === 'space' && !wall) { this.ring(v.x, v.y, HW * 1.9 * size, 0x5CE8FF, 520, { from: 0.4, a0: 0.9, add: true }); this.glow(v.x, v.y, v.top * 0.5, 1.6 * size, 0x9CF4FF, 320, 0.8); }   // its shield bursts
-      this.glow(v.x, v.y, v.top * 0.4, 1.3 * size, 0xFFE9B0, 260, 0.75);
-      if (!wall) { const n = Math.round((v.big ? 16 : 9) * this.q); for (let i = 0; i < n && this.budget(); i++) { const a = rand(0, TAU), sp = rand(30, 90) * size; this.part('glow', v.x, v.y, v.top * rand(0.2, 0.6), Math.cos(a) * sp, Math.sin(a) * sp * RATIO, rand(30, 80), rand(300, 520), { tint: [0xFF5A14, 0xFF9A22, 0xFFD24A][i % 3], add: true, s0: 0.45 * size, s1: 0.95 * size, a0: 0.72, drag: 2.5 }); }
-        for (let i = 0; i < Math.round(6 * this.q); i++) this.part('puff', v.x + rand(-12, 12) * size, v.y, v.top * 0.5, rand(-6, 6), 0, rand(24, 44), rand(1600, 2400), { tint: 0x3A3632, s0: 0.3 * size, s1: 1.1 * size, a0: 0.55, drag: 0.5, delay: 120 + i * 90 }); }
-      this.ring(v.x, v.y, HW * 1.5 * size, 0xFFF4D6, 420, { a0: 0.6 });
+      this.dust(v.x, v.y, wall ? 4 : 7, size, 0xBCA987, 1.4);   // (release 1210: fewer and darker: pale dust on top of light read as a white blot)
+      this.dust(v.x, v.y - v.top * 0.4, wall ? 1 : 3, size * 0.8, 0xA89A80, 2);
+      this.chips(v.x, v.y, v.top * 0.5, wall ? 5 : 12, this.look === 'space' ? [0xB9C4D0, 0x6F7C8C, 0x3C4654, 0xFF9A3D] : wall ? [0xD8CDB4, 0xA8926C] : [0x8A7A62, 0xA2563A, 0x6E4E2C, 0xB8A888], size * 0.9 + 0.3);
+      // its shield bursts: a thin ring of ice blue that opens and is gone (the light itself is the explosion's, capped)
+      if (this.look === 'space' && !wall) this.ring(v.x, v.y, HW * 1.6 * size, 0x5CE8FF, 380, { from: 0.4, a0: 0.75, add: true });
+      // the explosion (release 1210): a tight core, flame, sparks, a shock ring and smoke, sized to the piece and capped
+      // on screen; a wall only crumbles. It used to be a pale glow plus up to 16 orange glows that summed to white.
+      if (!wall) { this.explode(v.x, v.y, v.top * 0.4, HW * (v.big ? 1.5 : 1.05), { flames: v.big ? 10 : 7, sparks: v.big ? 10 : 6, chunks: 0, smoke: 0 });
+        for (let i = 0; i < Math.round(5 * this.q); i++) this.part('puff', v.x + rand(-12, 12) * size, v.y, v.top * 0.5, rand(-6, 6), 0, rand(24, 44), rand(1100, 1600), { tint: 0x3A3632, s0: 0.3 * size, s1: 0.95 * size, a0: 0.5, drag: 0.5, delay: 120 + i * 90 }); }
+      this.ring(v.x, v.y, HW * 1.3 * size, 0xFFF4D6, 360, { a0: 0.4 });
       // what it leaves on the ground: a burnt patch and its stones thrown about (BATTLES.md 24)
       if (!wall) this.burn(v.x, v.y + 2, HW * (v.big ? 1.7 : 1.15), 0.6);
       this.strew(v.x, v.y, HW * (v.big ? 1.6 : wall ? 0.8 : 1.15), v.big ? 14 : wall ? 4 : 8, this.look === 'space' ? [0xB9C4D0, 0x6F7C8C, 0x3C4654] : wall ? [0xC9BDA2, 0x9C8C6E, 0x7A6A50] : [0xC9BDA2, 0xB2643E, 0x8A6236, 0x6E5A44]);
@@ -1537,13 +1569,14 @@ const BattleView = (() => {
       const r = radius / FX * 2 * HW * 0.72;
       if (v) { v.alive = false; this.trapDecal(v); v.shake = this.vt; }
       this.ring(p.x, p.y, r, 0xFFE08A, 380, { a0: 1 }); this.ring(p.x, p.y, r * 0.6, 0xFFFFFF, 300, { delay: 60 });
-      this.dust(p.x, p.y, 9, 1, 0xD9C59A, 1.5); this.chips(p.x, p.y, 4, 8, [0xD9C59A, 0x8A6A3C, 0x6E5234], 1.1);
-      this.glow(p.x, p.y, 8, 1.2, 0xFFF0C0, 200, 0.8); this.shake(3.5); cue('trap');
+      this.dust(p.x, p.y, 5, 1, 0xB9A47E, 1.5); this.chips(p.x, p.y, 4, 6, [0xD9C59A, 0x8A6A3C, 0x6E5234], 1.1);
+      this.explode(p.x, p.y, 8, Math.max(12, r * 0.45), { flames: 4, chunks: 0, ring: false }); this.shake(3.5); cue('trap');
     }
     blast(x, y, radius, onUnits) {
       const r = radius / FX * 2 * HW * 0.72;
-      this.ring(x, y, r, onUnits ? 0xFFD9A0 : 0xFFF4D6, 360, { a0: 0.8 }); this.glow(x, y, 6, 1.1, 0xFFE2A0, 200, 0.85);
-      this.dust(x, y, 6, 0.9, 0xE2D2AE, 1.5); this.chips(x, y, 3, 5, [0x8A8478, 0xB8AE98], 0.9);
+      this.ring(x, y, r, this.look === 'space' ? 0x5CC8E8 : onUnits ? 0xFFD9A0 : 0xFFF4D6, 300, { a0: this.look === 'space' ? 0.4 : 0.55 });
+      this.explode(x, y, 6, clamp(r * 0.5, 10, HW * 0.9), { flames: 4, sparks: 5, chunks: 4, ring: false, smoke: 2 });   // (release 1210: was a pale glow and a pale dust cloud)
+      this.dust(x, y, 2, 0.8, 0xB9A47E, 1.5);
       this.burn(x, y, Math.max(14, r * 0.7), 0.42); this.strew(x, y, r * 0.6, 3, this.look === 'space' ? [0x6F7C8C, 0x3C4654] : [0x8A8478, 0x6E604C]);
       this.shake(2.2); cue('boom');
     }
@@ -1574,9 +1607,10 @@ const BattleView = (() => {
       const n = Math.round(22 * this.q); for (let i = 0; i < n; i++) { const a = i / n * TAU; this.part('star', x + Math.cos(a) * 10, y + Math.sin(a) * 8, 14, Math.cos(a) * 90, Math.sin(a) * 90 * RATIO, rand(30, 90), 760, { tint: colour, add: true, s0: 0.7, s1: 0.2, vr: 6, drag: 1.6 }); }
       if (e.ability === 'fire') {
         const u = this.battle.U[e.u], t = u && u.tgt >= 0 ? this.S[u.tgt] : null, fx = t ? t.x : x, fy = t ? t.y : y;
-        this.ring(fx, fy, r, 0xFFB03D, 520, { add: true }); this.glow(fx, fy, 10, 3.2, 0xFF7A2B, 520, 1);
-        const m = Math.round(26 * this.q); for (let i = 0; i < m; i++) { const a = rand(0, TAU), d = rand(0, r * 0.8); this.part('puff', fx + Math.cos(a) * d, fy + Math.sin(a) * d * RATIO, rand(0, 10), 0, 0, rand(40, 120), rand(420, 800), { tint: [0xFF7A2B, 0xFFB03D, 0xFFE08A][i % 3], add: true, s0: 0.25, s1: 0.6, a0: 0.9, delay: rand(0, 160) }); }
-        this.dust(fx, fy, 10, 1.6, 0x6A5A4A, 2);
+        this.ring(fx, fy, r, 0xFFB03D, 520, { add: true, a0: 0.7 });
+        // (release 1210) a rain of small bursts across the ring, each capped, instead of 26 additive puffs that summed to white
+        const m = Math.max(3, Math.round(6 * this.q)); for (let i = 0; i < m; i++) { const a = rand(0, TAU), d = rand(0, r * 0.75); this.after(i * 70 + rand(0, 40), () => this.explode(fx + Math.cos(a) * d, fy + Math.sin(a) * d * RATIO, 6, HW * 0.6, { flames: 4, sparks: 3, chunks: 2, smoke: 2 })); }
+        this.dust(fx, fy, 5, 1.4, 0x6A5A4A, 2);
       }
     }
 
