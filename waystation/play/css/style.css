@@ -3248,6 +3248,14 @@ body:not([data-kit]) .bt-portrait { border-radius: 6px; }
 @media (max-height: 480px) {
   .bv-top .bv-clock { margin-top: calc(-5px - var(--bv-st)); padding-top: calc(5px + var(--bv-st)); }
 }
+/* tablets and computers: the wide top bar keeps the safe areas (an app shell on a tablet has them), and the close button
+   stands a little in from the edge with room for its shadow (the store pictures showed it cut at the right on tablets) */
+@media (min-width: 560px) {
+  .bv-top .bv-x { margin-right: 4px; }
+}
+@media (min-width: 900px) and (min-height: 600px) {
+  .bv-top { padding-top: calc(12px + var(--bv-st)); padding-right: calc(18px + var(--bv-sr)); padding-left: calc(18px + var(--bv-sl)); }
+}
 @media (prefers-reduced-motion: reduce) {
   .bv.bv-enter .bv-canvas, .bv-stars i.bv-landed, .bv-res-row b.bv-landed, .bv-veil::before { animation: none; }
   .bv-banner[data-kind="star"].on { animation: bv-pop .9s both; }
