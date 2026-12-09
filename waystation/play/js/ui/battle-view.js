@@ -204,7 +204,7 @@ const BattleView = (() => {
     const cv = canvas(256, 256), g = cv.getContext('2d');
     const radial = (x, y, r, stops) => { const gr = g.createRadialGradient(x, y, 0, x, y, r); stops.forEach(([o, c]) => gr.addColorStop(o, c)); g.fillStyle = gr; g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill(); };
     radial(32, 32, 31, [[0, 'rgba(255,255,255,.95)'], [0.45, 'rgba(255,255,255,.6)'], [0.8, 'rgba(255,255,255,.16)'], [1, 'rgba(255,255,255,0)']]);                       // puff
-    radial(96, 32, 31, [[0, 'rgba(255,255,255,1)'], [0.25, 'rgba(255,255,255,.55)'], [0.6, 'rgba(255,255,255,.14)'], [1, 'rgba(255,255,255,0)']]);                      // glow
+    radial(96, 32, 31, [[0, 'rgba(255,255,255,.82)'], [0.3, 'rgba(255,255,255,.42)'], [0.62, 'rgba(255,255,255,.1)'], [1, 'rgba(255,255,255,0)']]);   // (softer at the heart since BATTLES.md 23: tinted light, never a white blot)                      // glow
     g.save(); g.translate(192, 64); g.lineWidth = 7; g.strokeStyle = 'rgba(255,255,255,.95)'; g.beginPath(); g.arc(0, 0, 56, 0, TAU); g.stroke(); g.lineWidth = 14; g.strokeStyle = 'rgba(255,255,255,.18)'; g.stroke(); g.restore();   // ring
     g.save(); g.translate(32, 80); g.scale(1, 0.5); radial(0, 0, 31, [[0, 'rgba(10,22,12,.9)'], [0.55, 'rgba(10,22,12,.5)'], [1, 'rgba(10,22,12,0)']]); g.restore();           // shade
     g.save(); g.translate(96, 80); g.scale(1, 0.5); g.lineWidth = 5; g.strokeStyle = '#fff'; g.beginPath(); g.arc(0, 0, 26, 0, TAU); g.stroke(); g.globalAlpha = 0.28; g.fillStyle = '#fff'; g.fill(); g.restore();   // tring
@@ -1167,14 +1167,14 @@ const BattleView = (() => {
     }
     dust(x, y, n, size, tint, up) {
       n = Math.max(1, Math.round(n * this.q));
-      for (let i = 0; i < n && this.budget(); i++) { const a = rand(0, TAU), v = rand(8, 38) * size; this.part('puff', x + Math.cos(a) * 4 * size, y + Math.sin(a) * 3 * size, rand(0, 6) * size, Math.cos(a) * v, Math.sin(a) * v * RATIO, rand(6, 26) * (up || 1), rand(480, 900), { tint: tint || 0xE8D9B4, s0: 0.14 * size, s1: 0.5 * size, a0: 0.75, drag: 2.2, delay: rand(0, 90) }); }
+      for (let i = 0; i < n && this.budget(); i++) { const a = rand(0, TAU), v = rand(8, 38) * size; this.part('puff', x + Math.cos(a) * 4 * size, y + Math.sin(a) * 3 * size, rand(0, 6) * size, Math.cos(a) * v, Math.sin(a) * v * RATIO, rand(6, 26) * (up || 1), rand(480, 900), { tint: tint || 0xE8D9B4, s0: 0.12 * size, s1: 0.4 * size, a0: 0.6, drag: 2.4, delay: rand(0, 90) }); }
     }
     chips(x, y, z, n, tints, power) {
       n = Math.max(1, Math.round(n * this.q));
       for (let i = 0; i < n && this.budget(); i++) { const a = rand(0, TAU), v = rand(20, 70) * (power || 1); this.part('chunk', x, y, z + rand(0, 8), Math.cos(a) * v, Math.sin(a) * v * RATIO, rand(60, 150) * (power || 1), rand(520, 880), { tint: tints[i % tints.length], g: 420, s0: rand(0.5, 1.1), s1: 0.5, a0: 1, a1: 0.2, vr: rand(-9, 9), rot: rand(0, TAU) }); }
     }
     ring(x, y, r, tint, dur, o) { o = o || {}; const k = r / 56; return this.part('ring', x, y, 0, 0, 0, 0, dur, { tint, ground: !o.over, add: !!o.add, s0: k * (o.from == null ? 0.15 : o.from), s1: k, a0: o.a0 == null ? 0.95 : o.a0, flat: RATIO, delay: o.delay || 0 }); }
-    glow(x, y, z, size, tint, dur, a) { return this.part('glow', x, y, z, 0, 0, 0, dur, { tint, add: true, s0: size * 0.6, s1: size, a0: a == null ? 0.9 : a }); }
+    glow(x, y, z, size, tint, dur, a) { return this.part('glow', x, y, z, 0, 0, 0, dur, { tint, add: true, s0: size * 0.6, s1: size, a0: Math.min(0.72, a == null ? 0.9 : a) }); }
     drawParts(dt) {
       const vt = this.vt, P = this.parts, s = dt / 1000;
       for (let i = P.length - 1; i >= 0; i--) {
@@ -1330,7 +1330,7 @@ const BattleView = (() => {
       this.chips(v.x, v.y, v.top * 0.5, wall ? 5 : 12, this.look === 'space' ? [0xB9C4D0, 0x6F7C8C, 0x3C4654, 0xFF9A3D] : wall ? [0xD8CDB4, 0xA8926C] : [0xD8CDB4, 0xC26A44, 0x9A6C3A, 0xEDE4CF], size * 0.9 + 0.3);
       if (this.look === 'space' && !wall) { this.ring(v.x, v.y, HW * 1.9 * size, 0x5CE8FF, 520, { from: 0.4, a0: 0.9, add: true }); this.glow(v.x, v.y, v.top * 0.5, 1.6 * size, 0x9CF4FF, 320, 0.8); }   // its shield bursts
       this.glow(v.x, v.y, v.top * 0.4, 1.3 * size, 0xFFE9B0, 260, 0.75);
-      if (!wall) { const n = Math.round((v.big ? 16 : 9) * this.q); for (let i = 0; i < n && this.budget(); i++) { const a = rand(0, TAU), sp = rand(30, 90) * size; this.part('glow', v.x, v.y, v.top * rand(0.2, 0.6), Math.cos(a) * sp, Math.sin(a) * sp * RATIO, rand(30, 80), rand(300, 520), { tint: [0xFF5A14, 0xFF9A22, 0xFFD24A][i % 3], add: true, s0: 0.5 * size, s1: 1.1 * size, a0: 0.95, drag: 2.5 }); }
+      if (!wall) { const n = Math.round((v.big ? 16 : 9) * this.q); for (let i = 0; i < n && this.budget(); i++) { const a = rand(0, TAU), sp = rand(30, 90) * size; this.part('glow', v.x, v.y, v.top * rand(0.2, 0.6), Math.cos(a) * sp, Math.sin(a) * sp * RATIO, rand(30, 80), rand(300, 520), { tint: [0xFF5A14, 0xFF9A22, 0xFFD24A][i % 3], add: true, s0: 0.45 * size, s1: 0.95 * size, a0: 0.72, drag: 2.5 }); }
         for (let i = 0; i < Math.round(6 * this.q); i++) this.part('puff', v.x + rand(-12, 12) * size, v.y, v.top * 0.5, rand(-6, 6), 0, rand(24, 44), rand(1600, 2400), { tint: 0x3A3632, s0: 0.3 * size, s1: 1.1 * size, a0: 0.55, drag: 0.5, delay: 120 + i * 90 }); }
       this.ring(v.x, v.y, HW * 1.5 * size, 0xFFF4D6, 420, { a0: 0.6 });
       this.shake(v.big ? 11 : wall ? 1.2 : 4.5); if (v.big) this.punch = vt;
