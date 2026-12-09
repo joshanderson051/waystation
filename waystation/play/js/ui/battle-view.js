@@ -38,6 +38,7 @@ const BattleView = (() => {
   const BAKE = 3;                                            // stand-in pictures are drawn at this many texture px per world px
   const PX_M = 26, UNIT_K = 0.84;                                           // world px a metre, for units photographed from models (a man of 1.75 m: 54 px)
   const ATK_MS = 560, FALL_MS = 900;                         // how long a modelled unit's attack and fall play
+  const BIG3D = { breaker: 1, siege: 1, cavalry: 1 };        // modelled units drawn large: a phone takes their full sheet, not the lighter one (they blurred)
 
   const clamp = (v, a, b) => v < a ? a : v > b ? b : v, lerp = (a, b, t) => a + (b - a) * t;
   const ease = t => 1 - (1 - t) * (1 - t) * (1 - t), rand = (a, b) => a + Math.random() * (b - a);
@@ -450,6 +451,7 @@ const BattleView = (() => {
       this.o = o; this.B = globalThis.BattleCore; this.world = o.world || {}; this.words = this.world.words || {};
       this.mode = o.mode === 'replay' ? 'replay' : o.mode === 'edit' ? 'edit' : 'fight';
       this.isFort = !!(o.base && o.base.fort);
+      this.look = this.world.style === 'space' || this.world.field ? 'space' : 'old';   // the premium look (BATTLES.md 23): holographic plates for a station, carved and gilded for the ancient worlds
       this.team = this.world.teamColour || '#D8342C'; this.rival = this.world.rivalColour || rivalOf(this.team); this.teamInt = toInt(this.team);
       this.given = this.mode === 'replay' ? (Array.isArray(o.commands) ? o.commands.slice() : []) : null;
       this.commands = [];                                    // every command the core accepted, in order: what the server replays
@@ -493,7 +495,7 @@ const BattleView = (() => {
       const o = this.o, op = o.opponent || {}, W = this.words, replay = this.mode === 'replay';
       const stars = `<span class="bv-stars" aria-hidden="true">${[0, 1, 2].map(() => `<i>${SVG.star}</i>`).join('')}</span>`;
       const sub = [op.trophies != null ? `<span class="bv-tr">${SVG.trophy}<b class="num">${number(op.trophies)}</b></span>` : '', op.league ? `<span>${esc(op.league)}</span>` : ''].filter(Boolean).join('');
-      const html = `<div class="bv" data-mode="${this.mode}" data-phase="load" style="--bv-team:${esc(this.team)};--bv-rival:${esc(this.rival)}">` +
+      const html = `<div class="bv" data-mode="${this.mode}" data-phase="load" data-look="${this.look}" style="--bv-team:${esc(this.team)};--bv-rival:${esc(this.rival)}">` +
         `<div class="bv-stage"><canvas class="bv-canvas" role="img" aria-label="${esc((W.battle || 'Battle') + ': ' + (op.name || W.rival || 'Rival Town'))}"></canvas></div>` +
         `<div class="bv-top">` +
           `<div class="bv-rival"><span class="bv-kicker">${esc(replay ? (W.replay || 'Replay') : (W.rival || 'Rival Town'))}</span><span class="bv-name">${esc(op.name || W.rival || 'Rival Town')}</span>${sub ? `<span class="bv-sub">${sub}</span>` : ''}</div>` +
@@ -545,7 +547,7 @@ const BattleView = (() => {
     // the editor fills (ui/fort-editor.js): editTop under the top bar, edit at the bottom.
     buildEditDom() {
       const o = this.o, title = o.title || this.fortWord(), sub = o.subtitle || '';
-      const html = `<div class="bv" data-mode="edit" data-phase="load" style="--bv-team:${esc(this.team)};--bv-rival:${esc(this.rival)}">` +
+      const html = `<div class="bv" data-mode="edit" data-phase="load" data-look="${this.look}" style="--bv-team:${esc(this.team)};--bv-rival:${esc(this.rival)}">` +
         `<div class="bv-stage"><canvas class="bv-canvas" role="img" aria-label="${esc(title)}"></canvas></div>` +
         `<div class="bv-top"><div class="bv-rival"><span class="bv-kicker">${esc(o.kicker || 'Your battle base')}</span><span class="bv-name">${esc(title)}</span>${sub ? `<span class="bv-sub">${esc(sub)}</span>` : ''}</div>` +
         `<button type="button" class="bv-btn bv-x" data-bv="close" aria-label="Close">${SVG.close}</button></div>` +
@@ -699,6 +701,7 @@ const BattleView = (() => {
       this.ready = true;
       this.root.dataset.phase = this.battle.phase;
       if (this.el.veil) { this.el.veil.classList.add('bv-out'); setTimeout(() => { if (this.el && this.el.veil) this.el.veil.remove(); }, 420); }
+      if (!this.reduced) { this.root.classList.add('bv-enter'); setTimeout(() => { if (this.root) this.root.classList.remove('bv-enter'); }, 900); }   // the field settles in as the veil lifts
       this.town = glob.townTicker; if (this.town && this.town.started) { try { this.town.stop(); } catch (e) { this.town = null; } } else this.town = null;   // the town is covered: its frames are saved for the fight
       if (this.mode === 'fight') { cue('horn'); this.startCoach(false); }
       if (this.mode === 'edit') { this.drawMarks(); if (typeof this.o.onReady === 'function') { try { this.o.onReady(this); } catch (e) { try { console.warn('[battle-view] onReady', e); } catch (x) { /* no console */ } } } }
@@ -735,6 +738,24 @@ const BattleView = (() => {
         const nd = (x, y) => x >= 0 && y >= 0 && x < W && y < H && !!b.nodrop[y * W + x], pad = toInt(F.pad || '#161C26'), panel = toInt(F.panel || '#222A36'), rim = toInt(F.light || '#8FD8FF');
         for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (nd(x, y)) quad(t, x, y, x + 1, y + 1).fill({ color: pad, alpha: 0.97 });
         for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (nd(x, y)) quad(t, x + 0.06, y + 0.06, x + 0.94, y + 0.94).fill({ color: panel, alpha: 0.9 });
+        // hull plating (BATTLES.md 23): each plate bevelled, its upper edges lit by the scene's one sun and its lower ones
+        // in shade, a brushed sheen across it and four bolts; every third plate a vent grille
+        { const lit = new PIXI.Graphics(), dk = new PIXI.Graphics(), bolts = new PIXI.Graphics(), sheen = new PIXI.Graphics(), vent = new PIXI.Graphics();
+          for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+            if (!nd(x, y)) continue;
+            lit.moveTo(...P(x + 0.07, y + 0.93)).lineTo(...P(x + 0.07, y + 0.07)).lineTo(...P(x + 0.93, y + 0.07));
+            dk.moveTo(...P(x + 0.93, y + 0.07)).lineTo(...P(x + 0.93, y + 0.93)).lineTo(...P(x + 0.07, y + 0.93));
+            quad(sheen, x + 0.07, y + 0.07, x + 0.93, y + 0.42);
+            for (const [i, j] of [[0.16, 0.16], [0.84, 0.16], [0.16, 0.84], [0.84, 0.84]]) bolts.circle(...P(x + i, y + j), 1.15);
+            if ((x * 7 + y * 3) % 5 === 0) for (let k = 0; k < 4; k++) vent.moveTo(...P(x + 0.3, y + 0.34 + k * 0.1)).lineTo(...P(x + 0.7, y + 0.34 + k * 0.1));
+          }
+          sheen.fill({ color: 0xBFD9F2, alpha: 0.05 }); lit.stroke({ width: 1.3, color: 0xD6ECFF, alpha: 0.3 }); dk.stroke({ width: 1.6, color: 0x000000, alpha: 0.5 });
+          bolts.fill({ color: 0xA9BCD0, alpha: 0.45 }); vent.stroke({ width: 1.6, color: 0x02060C, alpha: 0.55 });
+          this._deck = [sheen, vent, lit, dk, bolts]; }
+        // the outpost's energy shield: its edge glows and breathes (draw())
+        { const sh = new PIXI.Graphics();
+          for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { if (!nd(x, y)) continue; for (const [a, c, d, e, f] of [[!nd(x, y - 1), x, y, x + 1, y], [!nd(x, y + 1), x, y + 1, x + 1, y + 1], [!nd(x - 1, y), x, y, x, y + 1], [!nd(x + 1, y), x + 1, y, x + 1, y + 1]]) if (a) sh.moveTo(...P(c, d)).lineTo(...P(e, f)); }
+          sh.stroke({ width: 7, color: rim, alpha: 0.35, cap: 'round', join: 'round' }); sh.blendMode = 'add'; this.shieldRim = sh; this._deck.push(sh); }
         for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { if (!nd(x, y)) continue; for (const [a, c, d, e, f] of [[!nd(x, y - 1), x, y, x + 1, y], [!nd(x, y + 1), x, y + 1, x + 1, y + 1], [!nd(x - 1, y), x, y, x, y + 1], [!nd(x + 1, y), x + 1, y, x + 1, y + 1]]) if (a) t.moveTo(...P(c, d)).lineTo(...P(e, f)); }
         t.stroke({ width: 1.6, color: rim, alpha: 0.6 });
         quad(t, 0, 0, W, H).stroke({ width: 1.5, color: rim, alpha: 0.35 });
@@ -743,7 +764,7 @@ const BattleView = (() => {
         for (let i = 0; i <= W; i++) t.moveTo(...P(i, 0)).lineTo(...P(i, H)); for (let j = 0; j <= H; j++) t.moveTo(...P(0, j)).lineTo(...P(W, j)); t.stroke({ width: 1, color: toInt(F.light || '#8FD8FF'), alpha: 0.1 });
         for (let i = 0; i < W; i++) t.circle(...P(i + 0.5, H), 2.2).circle(...P(i + 0.5, 0), 2.2); for (let j = 0; j < H; j++) t.circle(...P(0, j + 0.5), 2.2).circle(...P(W, j + 0.5), 2.2); t.fill({ color: toInt(F.light), alpha: 0.55 });
       }
-      L.tint.addChild(t);
+      L.tint.addChild(t); if (this._deck) { L.tint.addChild(...this._deck); this._deck = null; }
       // where no one may be dropped: red when a tap lands there, and its edge always in sight while units are left
       const fill = new PIXI.Graphics(), line = new PIXI.Graphics(), under = new PIXI.Graphics(), no = (x, y) => x >= 0 && y >= 0 && x < W && y < H && !!b.nodrop[y * W + x];
       for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
@@ -1032,7 +1053,7 @@ const BattleView = (() => {
         const m3 = B3 && B3.units[role === 'guard' ? 'line' : role];
         jobs.push((async () => {
           if (m3 && !own) {                                   // photographed from a model: nine headings of walk, attack, fall
-            const small = this.phone && !(this.vw > 700), g = B3.grid, k = small ? g.small : 1;   // phones take the lighter sheet (three quarters of the size); a desktop the full one
+            const small = this.phone && !(this.vw > 700) && !BIG3D[role], g = B3.grid, k = small ? g.small : 1;   // phones take the lighter sheet (three quarters of the size); a desktop the full one
             const t = await this.load(P.base + B3.dir + (role === 'guard' ? 'line' : role) + (small ? '-s' : '') + '.webp');
             if (t && !this.dead) {
               const cell = m3.cell || g.cell, cw = Math.round(cell[0] * k), ch = Math.round(cell[1] * k), cols = m3.idle + 1, rows = [];
@@ -1275,7 +1296,14 @@ const BattleView = (() => {
       v.hp = Math.min(v.hp, hp); v.shake = vt; v.flash = vt; v.barAt = vt; v.heavy = heavy;
       if (v.kind !== 4) this.showBar(v);
       let px = v.x, py = v.y + 4; if (striker && !striker.gone) { const dx = striker.wx - v.x, dy = striker.wy - v.y, d = Math.hypot(dx, dy) || 1; px = v.x + dx / d * 14; py = v.y + dy / d * 10; }
-      if (this.budget()) { this.part('spark', px, py, v.top * rand(0.25, 0.6), rand(-20, 20), rand(-10, 10), rand(20, 60), 220, { tint: 0xFFF2C4, add: true, s0: 1.3, s1: 0.3 }); if (heavy || Math.random() < 0.35) this.chips(px, py, v.top * 0.4, heavy ? 4 : 1, [0xD8CDB4, 0xA8926C, 0xC26A44], 0.7); }
+      const space = this.look === 'space';
+      if (this.budget()) { this.part('spark', px, py, v.top * rand(0.25, 0.6), rand(-20, 20), rand(-10, 10), rand(20, 60), 220, { tint: space ? 0xBFF6FF : 0xFFF2C4, add: true, s0: 1.3, s1: 0.3 }); if (heavy || Math.random() < 0.35) this.chips(px, py, v.top * 0.4, heavy ? 4 : 1, space ? [0xB9C4D0, 0x6F7C8C, 0x8FE6FF] : [0xD8CDB4, 0xA8926C, 0xC26A44], 0.7); }
+      // a station's pieces stand behind energy shields: a hit lights the shield's skin where it lands (BATTLES.md 23)
+      if (space && v.kind !== 4 && vt - (v.shieldAt || -1e9) > 260 && this.budget()) {
+        v.shieldAt = vt; const r = (v.big ? 1.25 : v.kind === 1 ? 0.62 : 0.9) * HW;
+        this.ring(v.x, v.y, r, 0x5CE8FF, 320, { from: 0.82, a0: 0.75, add: true });
+        this.glow(px, py, v.top * 0.45, v.big ? 1.1 : 0.75, 0x7FEFFF, 200, 0.7);
+      } else if (!space && heavy && this.budget()) this.dust(px, py - 2, 1, 0.45, 0xCFBF9C, 1.2);
       if (heavy) { this.dust(px, py, 2, 0.6); cue('thud'); } else cue('hit');
     }
     hitUnit(v, hp) {
@@ -1299,7 +1327,8 @@ const BattleView = (() => {
       v.alive = false; v.hp = 0; v.fall = vt; v.downAt = vt; if (v.bar) this.freeBar(v); if (v.crack) { v.crack.destroy(); v.crack = null; }
       this.dust(v.x, v.y, wall ? 5 : 12, size, 0xE2D2AE, 1.4);
       this.dust(v.x, v.y - v.top * 0.4, wall ? 2 : 6, size * 0.8, 0xCFC3A6, 2);
-      this.chips(v.x, v.y, v.top * 0.5, wall ? 5 : 12, wall ? [0xD8CDB4, 0xA8926C] : [0xD8CDB4, 0xC26A44, 0x9A6C3A, 0xEDE4CF], size * 0.9 + 0.3);
+      this.chips(v.x, v.y, v.top * 0.5, wall ? 5 : 12, this.look === 'space' ? [0xB9C4D0, 0x6F7C8C, 0x3C4654, 0xFF9A3D] : wall ? [0xD8CDB4, 0xA8926C] : [0xD8CDB4, 0xC26A44, 0x9A6C3A, 0xEDE4CF], size * 0.9 + 0.3);
+      if (this.look === 'space' && !wall) { this.ring(v.x, v.y, HW * 1.9 * size, 0x5CE8FF, 520, { from: 0.4, a0: 0.9, add: true }); this.glow(v.x, v.y, v.top * 0.5, 1.6 * size, 0x9CF4FF, 320, 0.8); }   // its shield bursts
       this.glow(v.x, v.y, v.top * 0.4, 1.3 * size, 0xFFE9B0, 260, 0.75);
       if (!wall) { const n = Math.round((v.big ? 16 : 9) * this.q); for (let i = 0; i < n && this.budget(); i++) { const a = rand(0, TAU), sp = rand(30, 90) * size; this.part('glow', v.x, v.y, v.top * rand(0.2, 0.6), Math.cos(a) * sp, Math.sin(a) * sp * RATIO, rand(30, 80), rand(300, 520), { tint: [0xFF5A14, 0xFF9A22, 0xFFD24A][i % 3], add: true, s0: 0.5 * size, s1: 1.1 * size, a0: 0.95, drag: 2.5 }); }
         for (let i = 0; i < Math.round(6 * this.q); i++) this.part('puff', v.x + rand(-12, 12) * size, v.y, v.top * 0.5, rand(-6, 6), 0, rand(24, 44), rand(1600, 2400), { tint: 0x3A3632, s0: 0.3 * size, s1: 1.1 * size, a0: 0.55, drag: 0.5, delay: 120 + i * 90 }); }
@@ -1337,8 +1366,12 @@ const BattleView = (() => {
     }
     star(n) {
       if (n <= this.shownStars) return;
-      for (let i = this.shownStars; i < n; i++) if (this.el.stars[i]) { this.el.stars[i].classList.add('on'); }
-      this.shownStars = n; this.banner(`<span class="bv-bigstar">${SVG.star}</span>`, 'star', 1100); cue('star', n);
+      const from = this.shownStars;
+      this.shownStars = n; this.banner(`<span class="bv-bigstar">${SVG.star}</span><span class="bv-star-word">${esc(['', 'First', 'Second', 'Third'][n] || '')} ${esc(String(this.word('star', 'star')).toLowerCase())}!</span>`, 'star', 1300); cue('star', n);
+      // the big star flies up into its place in the top bar, which lights as it lands (BATTLES.md 23)
+      { const ban = this.el.banner, slot = this.el.stars[n - 1];
+        if (ban && slot && !this.reduced) { const a = ban.getBoundingClientRect(), s = slot.getBoundingClientRect(); ban.style.setProperty('--fly-x', Math.round(s.left + s.width / 2 - (a.left + a.width / 2)) + 'px'); ban.style.setProperty('--fly-y', Math.round(s.top + s.height / 2 - (a.top + a.height / 2)) + 'px'); }
+        for (let i = from; i < n; i++) { const st = this.el.stars[i]; if (!st) continue; if (this.reduced) st.classList.add('on'); else setTimeout(() => { if (!this.dead && st.isConnected) { st.classList.add('on'); st.classList.add('bv-landed'); } }, 900); } }
       if (n >= 3 && !this.reduced) {                         // the third star: a burst of gold over the field
         const x = this.cam.x, y = this.cam.y, m = Math.round(46 * this.q);
         this.glow(x, y, 40, 4, 0xFFD23F, 700, 0.7); for (let i = 0; i < 3; i++) this.ring(x, y, 160 + i * 70, 0xFFE27A, 760 + i * 120, { delay: i * 120, add: true, a0: 0.8, over: true });
@@ -1508,6 +1541,7 @@ const BattleView = (() => {
       { const wave = this.reduced ? 0.5 : 0.5 + 0.5 * Math.sin(this.vt / 380), want = !left ? 0 : b.start < 0 ? 0.3 + 0.16 * wave : this.hold || this.vt - (this.dropAt || -1e9) < 1500 ? 0.3 : 0.2;
         this.zone.band.alpha = lerp(this.zone.band.alpha, want, 0.12); this.zone.edge.alpha = lerp(this.zone.edge.alpha, left ? (b.start < 0 ? 0.6 + 0.4 * wave : 0.6) : 0, 0.12); }
       if (this.follow && b.start >= 0 && !b.over && !this.ptr.size) { let n = 0, fx = 0, fy = 0; for (const u of this.U) if (u && !u.gone && u.team === 0 && u.alive) { fx += u.wx; fy += u.wy; n++; } if (n) { c.x = lerp(c.x, fx / n, 0.05); c.y = lerp(c.y, fy / n - 14, 0.05); this.clampCam(); } }
+      if (this.shieldRim && !this.shieldRim.destroyed) this.shieldRim.alpha = this.reduced ? 0.7 : 0.55 + 0.35 * Math.sin(this.vt / 520);
       this.drawNums(sdt); this.placeChip();
       this.hud();
       try { this.app.renderer.render(this.app.stage); } catch (e) { if (!this.lost) { this.lost = true; this.lostAt = performance.now() - 2000; } }
@@ -1525,7 +1559,7 @@ const BattleView = (() => {
       this.rebuilding = false;
     }
     freeScene() {
-      this.S = []; this.U = []; this.parts = []; this.shots = []; this.timers = []; this.pool = []; this.barPool = []; this.nums = []; this.hubView = null; if (this.chip) { this.chip.ring = null; this.hideChip(); }
+      this.S = []; this.U = []; this.parts = []; this.shots = []; this.timers = []; this.pool = []; this.barPool = []; this.nums = []; this.hubView = null; this.shieldRim = null; if (this.chip) { this.chip.ring = null; this.hideChip(); }
       try { if (this.app) this.app.destroy({ removeView: false }, { children: true, texture: false, textureSource: false, context: true }); } catch (e) { /* already gone */ }
       this.app = null;
       for (const t of this.tex.own.slice().reverse()) { try { t.destroy(t.source && t.frame && t.frame.width === t.source.width && t.frame.height === t.source.height); } catch (e) { /* shared source already freed */ } }
@@ -1958,8 +1992,27 @@ const BattleView = (() => {
       if (o.moneyText || L.money > 0) out.push(`<div class="bv-res-row" data-k="money" data-up="1">${SVG.coin}<span>${esc(W.loot || 'Loot')}</span><b class="num">${esc(o.moneyText || '+' + number(L.money))}</b></div>`);
       if (L.medals > 0) out.push(`<div class="bv-res-row" data-k="medals" data-up="1">${SVG.medal}<span>${esc(W.medals || 'Medals')}</span><b class="num">+${number(L.medals)}</b>${o.streak >= 2 ? `<small class="num">${number(o.streak)} in a row</small>` : ''}</div>`);
       if (o.league) out.push(`<div class="bv-res-row" data-k="league" data-up="1">${SVG.flag}<span>${esc(W.league || 'League')}</span><b>${esc(o.league)}</b>${o.promoted ? '<small>Promoted</small>' : ''}</div>`);
-      rows.innerHTML = out.join('');
+      const was = rows.dataset.sig, sig = out.join('');
+      rows.innerHTML = sig; rows.dataset.sig = sig;
       if (note) note.textContent = o.note || '';
+      if (was !== sig) this.countUp(rows);
+    }
+    // the rewards count up from nothing, one row after another, and land on their own words exactly (a ping on each)
+    countUp(rows) {
+      if (this.reduced) return;
+      [...rows.querySelectorAll('.bv-res-row b.num')].forEach((b, i) => {
+        const text = b.textContent, m = /^([+−-]?)([\d,]+)$/.exec(text); if (!m) return;
+        const n = Number(m[2].replace(/,/g, '')); if (!(n > 0)) return;
+        const t0 = performance.now() + 350 + i * 260, dur = Math.min(1100, 500 + n * 2);
+        b.textContent = m[1] + '0'; b.classList.add('bv-counting');
+        const step = () => {
+          if (this.dead || !b.isConnected) return;
+          const p = clamp((performance.now() - t0) / dur, 0, 1);
+          if (p >= 1) { b.textContent = text; b.classList.remove('bv-counting'); b.classList.add('bv-landed'); if (i < 3) cue('ui'); return; }
+          b.textContent = m[1] + number(Math.round(n * ease(p))); requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+      });
     }
     // a replay, from the top
     restart() {

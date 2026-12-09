@@ -2501,6 +2501,103 @@ body:not([data-battle]) .rail-btn[data-panel="battle"] { display: none; }
 body[data-sheet] #fort-fab, body[data-bt-edit] #fort-fab { display: none; }
 body[data-panel] #fort-fab { display: none; }   /* an open panel has the way in itself (its Fort tab), and the button would sit over it */
 /*]btf*/
+/*btp[*/
+/* ---- the premium look of the battle screens (BATTLES.md 23, 2026-12-08): the Battle panel and its tabs, its cards and
+   sheets, the placing strip and the Fort button in one game style with the fight. Buttons are bevelled slabs with a sheen
+   and a lip they sink onto when pressed; tabs are plates in a carved groove; cards sit in a thin frame with a lit edge.
+   The ancient worlds (body[data-kit]) are gilded; Port Solace (no kit) is cyan steel on navy glass. ---- */
+:root { --pm-rim: #C99540; --pm-rim-hi: #FFE2A0; --pm-rim-lo: #5A3A10; --pm-hi: rgba(255, 226, 160, .2); --pm-r: 10px; --pm-r-btn: 10px;
+  --pm-ink: #FFF4DA; --pm-ink-2: #E0CCA4;
+  --pm-gold: linear-gradient(180deg, #FFEDAE 0%, #F8C54C 46%, #E0961E 54%, #C9791A 100%); --pm-gold-ink: #3A2104; --pm-gold-lip: #6E4206;
+  --pm-go: linear-gradient(180deg, #FFA27A 0%, #F2612E 46%, #CF3A18 54%, #A9290E 100%); --pm-go-lip: #561204;
+  --pm-good: linear-gradient(180deg, #C2F28A 0%, #73C53E 46%, #55A426 54%, #418E1A 100%); --pm-good-lip: #1E480A;
+  --pm-stone: linear-gradient(180deg, #7A654C 0%, #56442F 46%, #46372A 54%, #392C20 100%); --pm-stone-lip: #150F08;
+  --pm-bad: linear-gradient(180deg, #FF9A8A 0%, #E0443A 46%, #BC2A22 54%, #951A14 100%); --pm-bad-lip: #4A0804;
+  --pm-am: linear-gradient(180deg, #E6C8FF 0%, #B07CF2 46%, #8C52D6 54%, #6E38B4 100%); --pm-am-lip: #2E0E54;
+  --pm-groove: linear-gradient(rgba(0, 0, 0, .46), rgba(0, 0, 0, .3)); --pm-glow: rgba(255, 200, 90, .5); }
+body:not([data-kit]) { --pm-rim: #4FB8E8; --pm-rim-hi: #B4F0FF; --pm-rim-lo: #12405E; --pm-hi: rgba(140, 220, 255, .18); --pm-r: 6px; --pm-r-btn: 5px;
+  --pm-ink: #EAF8FF; --pm-ink-2: #A3C3D8;
+  --pm-gold: linear-gradient(180deg, #FFE6AE 0%, #FFB84A 46%, #F08C14 54%, #CF6C08 100%); --pm-gold-ink: #2A1400; --pm-gold-lip: #6A3600;
+  --pm-go: linear-gradient(180deg, #A6F8FF 0%, #36CAF0 46%, #1296CE 54%, #0C74AC 100%); --pm-go-lip: #05304C;
+  --pm-stone: linear-gradient(180deg, #45607F 0%, #2C405A 46%, #22334B 54%, #19263B 100%); --pm-stone-lip: #050A14;
+  --pm-groove: linear-gradient(rgba(0, 6, 16, .6), rgba(0, 6, 16, .4)); --pm-glow: rgba(92, 220, 255, .5); }
+
+/* tabs: plates in a groove; the open one raised and lit */
+.bt-panel .panel-tabs { margin: 8px 10px 2px; padding: 4px; gap: 3px; border: 1px solid rgba(0, 0, 0, .6); border-radius: calc(var(--pm-r) + 3px); background: var(--pm-groove); box-shadow: inset 0 2px 6px rgba(0, 0, 0, .6), 0 1px 0 var(--pm-hi); }
+.bt-panel .ptab { height: 40px; border-radius: var(--pm-r); color: var(--pm-ink-2); text-shadow: 0 1px 0 rgba(0, 0, 0, .8); transition: background-color var(--dur-micro) var(--ease-out), color var(--dur-micro) var(--ease-out); }
+.bt-panel .ptab:hover { color: var(--pm-ink); background: rgba(255, 255, 255, .05); }
+.bt-panel .ptab.active { color: var(--pm-gold-ink); background: var(--pm-gold); text-shadow: 0 1px 0 rgba(255, 255, 255, .4); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .6), inset 0 -2px 0 rgba(0, 0, 0, .16), 0 2px 0 var(--pm-gold-lip), 0 0 14px var(--pm-glow); }
+.bt-panel .ptab.active::after { display: none; }
+.bt-panel .ptab-badge { min-width: 18px; height: 18px; border: 1px solid rgba(0, 0, 0, .6); background: radial-gradient(circle at 35% 30%, #FFA898, #E2342C 55%, #8A0C10); color: #fff; font: 700 11px/1 var(--font-cond); box-shadow: 0 1px 2px rgba(0, 0, 0, .6), inset 0 1px 0 rgba(255, 255, 255, .45); }
+
+/* buttons: one slab for every battle screen */
+:is(.bt-panel, #sheet .bt-info, #bt-strip) .btn { border-radius: var(--pm-r-btn); border: 1px solid var(--pm-stone-lip); background: var(--pm-stone); color: var(--pm-ink); font-weight: 700; text-shadow: 0 1px 0 rgba(0, 0, 0, .7);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .26), inset 0 -2px 0 rgba(0, 0, 0, .26), 0 3px 0 var(--pm-stone-lip), 0 5px 10px rgba(0, 0, 0, .32); }
+:is(.bt-panel, #sheet .bt-info, #bt-strip) .btn::before, :is(.bt-panel, #sheet .bt-info, #bt-strip) .btn.primary::before, :is(.bt-panel, #sheet .bt-info, #bt-strip) .btn.bt-train::before {
+  display: block; content: ''; position: absolute; left: 2px; right: 2px; top: 1px; bottom: auto; width: auto; height: 46%; border-radius: calc(var(--pm-r-btn) - 1px) calc(var(--pm-r-btn) - 1px) 40% 40% / calc(var(--pm-r-btn) - 1px) calc(var(--pm-r-btn) - 1px) 6px 6px;
+  background: linear-gradient(rgba(255, 255, 255, .3), rgba(255, 255, 255, .04)); box-shadow: none; pointer-events: none; }
+:is(.bt-panel, #sheet .bt-info, #bt-strip) .btn:hover:not(:disabled) { filter: brightness(1.08); border-color: var(--pm-stone-lip); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .26), inset 0 -2px 0 rgba(0, 0, 0, .26), 0 3px 0 var(--pm-stone-lip), 0 5px 12px rgba(0, 0, 0, .36); }
+:is(.bt-panel, #sheet .bt-info, #bt-strip) .btn:active:not(:disabled):not([aria-disabled="true"]) { transform: translateY(2px) scale(1); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .2), inset 0 -1px 0 rgba(0, 0, 0, .2), 0 1px 0 var(--pm-stone-lip), 0 2px 4px rgba(0, 0, 0, .3); filter: brightness(.95); }
+:is(.bt-panel, #sheet .bt-info, #bt-strip) .btn.primary { background: var(--pm-gold); border-color: var(--pm-gold-lip); color: var(--pm-gold-ink); text-shadow: 0 1px 0 rgba(255, 255, 255, .45);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .6), inset 0 -2px 0 rgba(0, 0, 0, .18), 0 3px 0 var(--pm-gold-lip), 0 4px 14px var(--pm-glow); }
+:is(.bt-panel, #sheet .bt-info, #bt-strip) .btn.primary:active:not(:disabled):not([aria-disabled="true"]) { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .5), 0 1px 0 var(--pm-gold-lip), 0 2px 8px var(--pm-glow); }
+:is(.bt-panel, #sheet .bt-info, #bt-strip) .btn.bt-go { background: var(--pm-go); border-color: var(--pm-go-lip); color: #fff; text-shadow: 0 1px 0 rgba(0, 0, 0, .55), 0 0 8px rgba(0, 0, 0, .25);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .55), inset 0 -2px 0 rgba(0, 0, 0, .2), 0 3px 0 var(--pm-go-lip), 0 4px 16px var(--pm-glow); }
+:is(.bt-panel, #sheet .bt-info, #bt-strip) .btn.bt-train { background: var(--pm-good); border-color: var(--pm-good-lip); color: #fff; text-shadow: 0 1px 0 rgba(0, 0, 0, .6); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .5), inset 0 -2px 0 rgba(0, 0, 0, .2), 0 3px 0 var(--pm-good-lip), 0 4px 10px rgba(0, 0, 0, .3); }
+:is(.bt-panel, #sheet .bt-info, #bt-strip) .btn.bt-train .bt-cost { color: #fff; }
+:is(.bt-panel, #sheet .bt-info, #bt-strip) .btn.danger { background: var(--pm-bad); border-color: var(--pm-bad-lip); color: #fff; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .45), inset 0 -2px 0 rgba(0, 0, 0, .2), 0 3px 0 var(--pm-bad-lip), 0 5px 10px rgba(0, 0, 0, .3); }
+:is(.bt-panel, #sheet .bt-info, #bt-strip) .btn.am { background: var(--pm-am); border-color: var(--pm-am-lip); color: #fff; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .5), inset 0 -2px 0 rgba(0, 0, 0, .2), 0 3px 0 var(--pm-am-lip), 0 4px 12px rgba(160, 100, 255, .4); }
+:is(.bt-panel, #sheet .bt-info, #bt-strip) .btn.am .bt-cost, :is(.bt-panel, #sheet .bt-info, #bt-strip) .btn.danger .bt-cost { color: #fff; }
+:is(.bt-panel, #sheet .bt-info, #bt-strip) .btn.ghost { background: rgba(0, 0, 0, .28); border-color: rgba(0, 0, 0, .5); color: var(--pm-ink-2); box-shadow: inset 0 1px 0 var(--pm-hi), 0 2px 0 rgba(0, 0, 0, .35); }
+:is(.bt-panel, #sheet .bt-info, #bt-strip) .btn.ghost::before { opacity: .45; }
+:is(.bt-panel, #sheet .bt-info, #bt-strip) .btn.active { border-color: var(--pm-rim); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .26), 0 3px 0 var(--pm-stone-lip), 0 0 0 1px var(--pm-rim), 0 0 14px var(--pm-glow); color: var(--pm-rim-hi); }
+:is(.bt-panel, #sheet .bt-info, #bt-strip) .btn:disabled, :is(.bt-panel, #sheet .bt-info, #bt-strip) .btn[aria-disabled="true"] { filter: grayscale(.75) brightness(.8); opacity: .62; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .12), 0 2px 0 rgba(0, 0, 0, .4); }
+:is(.bt-panel, #sheet .bt-info, #bt-strip) .btn .bt-cost { border-left-color: currentColor; border-left-color: color-mix(in srgb, currentColor 30%, transparent); }
+
+/* words that act are buttons too: a small pill, never an underlined link */
+:is(.bt-panel, #bt-strip) .linkish, .btd-guide-top .linkish { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 14px; border: 1px solid rgba(0, 0, 0, .55); border-radius: 18px; background: rgba(0, 0, 0, .3); box-shadow: inset 0 1px 0 var(--pm-hi), 0 2px 0 rgba(0, 0, 0, .35); color: var(--pm-rim-hi); font: 700 13px/1 var(--font-cond); letter-spacing: .08em; text-transform: uppercase; text-decoration: none; }
+:is(.bt-panel, #bt-strip) .linkish:hover, .btd-guide-top .linkish:hover { color: #fff; text-decoration: none; background: rgba(255, 255, 255, .06); }
+body:not([data-kit]) :is(.bt-panel, #bt-strip) .linkish, body:not([data-kit]) .btd-guide-top .linkish { border-radius: 4px; }
+
+/* cards: a plate with a lit top edge and a thin frame; the important ones in the frame's metal */
+.bt-panel :is(.bt-unit, .bt-def, .bt-log, .bt-invite, .bt-daily, .bt-queue, .bt-scout, .btd-glance, .btd-prop, .btd-empty, .bt-seek, .bt-mode, .tile, .bt-rung, .bt-steps, .bt-note, .btd-kind, .bt-up, .btd-jump, .bt-learn, .btd-weak) {
+  border-radius: var(--pm-r); border-color: rgba(0, 0, 0, .55); box-shadow: inset 0 0 0 1px var(--pm-hi), inset 0 1px 0 rgba(255, 255, 255, .1), inset 0 -12px 20px rgba(0, 0, 0, .16), 0 2px 0 rgba(0, 0, 0, .35), 0 6px 14px rgba(0, 0, 0, .28); }
+.bt-panel :is(.bt-rival, .bt-crest, .bt-hero, .bt-reward, .btd-entry, .btd-guide, .bt-piece) {
+  border-radius: var(--pm-r); border: 1px solid var(--pm-rim); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .55), inset 0 0 0 2px var(--pm-hi), inset 0 1px 0 rgba(255, 255, 255, .12), 0 0 0 1px rgba(0, 0, 0, .55), 0 3px 0 rgba(0, 0, 0, .35), 0 10px 22px rgba(0, 0, 0, .32); }
+.bt-panel .bt-rung.here { border-color: var(--pm-rim-hi); }
+.bt-panel .bt-unit { background: radial-gradient(120% 70% at 50% 0%, color-mix(in srgb, var(--bt-team) 22%, transparent), transparent 70%), linear-gradient(180deg, rgba(255, 255, 255, .05), rgba(0, 0, 0, .2)), var(--glass-2); }
+.bt-thumb { border-bottom: 1px solid var(--pm-rim); }
+.bt-thumb::after { box-shadow: inset 0 0 44px rgba(0, 0, 0, .6), inset 0 -1px 0 var(--pm-hi), inset 0 0 0 1px rgba(0, 0, 0, .5); }
+.bt-rival-name { font-size: 21px; text-shadow: 0 2px 0 rgba(0, 0, 0, .6); }
+.bt-rival-kind { color: var(--pm-rim-hi); }
+.bt-portrait { border: 2px solid var(--pm-rim); box-shadow: 0 0 0 1px rgba(0, 0, 0, .7), inset 0 1px 0 rgba(255, 255, 255, .22), inset 0 -10px 16px rgba(0, 0, 0, .4), 0 3px 8px rgba(0, 0, 0, .5); }
+.bt-lvl { border: 1px solid rgba(0, 0, 0, .55); background: var(--pm-gold); color: var(--pm-gold-ink); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .55), 0 1px 3px rgba(0, 0, 0, .55); }
+.bt-count { border: 1px solid var(--pm-gold-lip); background: var(--pm-gold); color: var(--pm-gold-ink); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .55), 0 2px 4px rgba(0, 0, 0, .55); }
+.bt-tier { background: linear-gradient(#2A1F14, #120C06); box-shadow: 0 1px 3px rgba(0, 0, 0, .6); }
+.bt-bar { border: 1px solid rgba(0, 0, 0, .6); box-shadow: inset 0 1px 3px rgba(0, 0, 0, .7), 0 1px 0 var(--pm-hi); }
+.btd-entry-ic, .bt-log-ic { border: 1px solid var(--pm-rim); background: radial-gradient(circle at 50% 35%, rgba(255, 255, 255, .12), rgba(0, 0, 0, .45) 75%); box-shadow: 0 2px 4px rgba(0, 0, 0, .5), inset 0 1px 0 rgba(255, 255, 255, .15); }
+.btd-entry:active { transform: translateY(1px); }
+.btd-entry-n i, .btd-jump i { border-radius: 6px; }
+.btd-entry.none .btd-entry-n i, .btd-jump.none i { background: var(--pm-gold); color: var(--pm-gold-ink); border: 1px solid var(--pm-gold-lip); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .5), 0 2px 0 var(--pm-gold-lip); }
+.bt-steps li > i { background: rgba(0, 0, 0, .3); }
+.bt-steps li.now > i { background: var(--pm-gold); color: var(--pm-gold-ink); border-color: var(--pm-gold-lip); }
+.bt-new, .bt-rev-mark { box-shadow: 0 1px 2px rgba(0, 0, 0, .5), inset 0 1px 0 rgba(255, 255, 255, .35); }
+.btf-meter-bar { height: 10px; border: 1px solid rgba(0, 0, 0, .55); background: rgba(0, 0, 0, .4); box-shadow: inset 0 1px 2px rgba(0, 0, 0, .7); }
+.btf-meter-bar i { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .45); }
+#fort-fab { border: 1px solid var(--pm-rim); background: var(--pm-stone); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .26), 0 3px 0 var(--pm-stone-lip), 0 6px 14px rgba(0, 0, 0, .4); color: var(--pm-ink); text-shadow: 0 1px 0 rgba(0, 0, 0, .7); }
+#fort-fab:active { transform: translateY(2px); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .2), 0 1px 0 var(--pm-stone-lip); }
+#fort-fab .ic { color: var(--pm-rim-hi); }
+#fort-fab.weak { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .26), 0 3px 0 var(--pm-stone-lip), 0 0 0 2px rgba(232, 85, 60, .85), 0 0 14px rgba(232, 85, 60, .5); }
+#bt-strip:not([hidden]) { border-radius: var(--pm-r); border-color: var(--pm-rim); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .5), inset 0 0 0 2px var(--pm-hi), 0 8px 20px rgba(0, 0, 0, .45); }
+body:not([data-kit]) .bt-panel :is(.bt-rival, .bt-crest, .bt-hero, .bt-reward, .btd-entry, .btd-guide, .bt-piece) { background-image: repeating-linear-gradient(180deg, rgba(150, 230, 255, .045) 0 1px, rgba(0, 0, 0, 0) 1px 3px), linear-gradient(180deg, var(--glass-3), var(--glass-2)); }
+body:not([data-kit]) .bt-portrait { border-radius: 6px; }
+@media (max-width: 760px), ((pointer: coarse) and (max-width: 1023px)) {
+  .bt-panel .panel-tabs { margin: 6px 8px 2px; padding: 3px; gap: 2px; }
+  .bt-panel .ptab { height: 44px; padding-left: 3px; padding-right: 3px; }
+  :is(.bt-panel, #bt-strip) .linkish, .btd-guide-top .linkish { min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) { :is(.bt-panel, #sheet .bt-info, #bt-strip) .btn:active:not(:disabled) { transform: none; } }
+/*]btp*/
 /*]bt*/
 
 /*bv[*/
@@ -2954,6 +3051,193 @@ body[data-panel] #fort-fab { display: none; }   /* an open panel has the way in 
   .fe-card { width: 72px; min-height: 64px; padding: 3px; }
   .fe-card .fe-pic { --s: 26px !important; }
 }
+/*bvp[*/
+/* ---- the premium look (BATTLES.md 23, 2026-12-08): one game style for the whole fight. Every surface is a plate in a
+   metal frame (carved walnut and gold for the ancient worlds, holographic navy glass and cyan steel for a station:
+   .bv[data-look=space]), every button a bevelled slab with a sheen and a lip that it sinks onto when pressed, the scene
+   graded by one sun (upper left) with a vignette, the stars flying into the top bar, the spoils counting up. ---- */
+.bv { --pv-plate: linear-gradient(180deg, rgba(62, 45, 28, .95), rgba(27, 19, 11, .96)); --pv-plate-solid: linear-gradient(180deg, #3D2C1B, #1C130B);
+  --pv-metal: linear-gradient(180deg, #FFF1BC 0%, #EBBA55 26%, #A56C1B 52%, #D9A443 76%, #FFE7A4 100%);
+  --pv-rim: #C99540; --pv-rim-lo: #5A3A10; --pv-ink: #FFF4DA; --pv-ink-2: #E2CDA2; --pv-accent: #FFCB4A; --pv-r: 14px; --pv-r-sm: 11px;
+  --pv-stone: linear-gradient(180deg, #7D6850 0%, #58462F 47%, #46372A 53%, #3A2D21 100%); --pv-glow: rgba(255, 200, 90, .62); --pv-scan: none;
+  --pv-shade: rgba(12, 8, 3, .78); --pv-good: #8EF06A; --pv-bad: #FF8F7A; --pv-hole: rgba(0, 0, 0, .34); }
+.bv[data-look="space"] { --pv-plate: linear-gradient(180deg, rgba(22, 38, 62, .9), rgba(6, 12, 26, .94)); --pv-plate-solid: linear-gradient(180deg, #15263F, #060C1A);
+  --pv-metal: linear-gradient(180deg, #DDF8FF 0%, #74D6FF 26%, #1D6696 52%, #56BDEB 76%, #CDF3FF 100%);
+  --pv-rim: #4FC3F7; --pv-rim-lo: #0B3350; --pv-ink: #EAF8FF; --pv-ink-2: #A3C8DF; --pv-accent: #66EBFF; --pv-r: 6px; --pv-r-sm: 5px;
+  --pv-stone: linear-gradient(180deg, #45607F 0%, #2B3F59 47%, #213149 53%, #18243A 100%); --pv-glow: rgba(92, 232, 255, .6);
+  --pv-scan: repeating-linear-gradient(180deg, rgba(150, 230, 255, .07) 0 1px, rgba(0, 0, 0, 0) 1px 3px); --pv-shade: rgba(2, 6, 16, .84); }
+
+/* the scene: one sun from the upper left, cool shade to the lower right, the edges falling away */
+.bv-stage::after { background: radial-gradient(ellipse 88% 72% at 50% 47%, rgba(0, 0, 0, 0) 50%, rgba(18, 11, 4, .52) 100%), radial-gradient(ellipse 70% 52% at 8% 4%, rgba(255, 214, 150, .17), rgba(255, 214, 150, 0) 70%), radial-gradient(ellipse 70% 52% at 96% 98%, rgba(40, 60, 120, .14), rgba(40, 60, 120, 0) 70%); }
+.bv[data-look="space"] .bv-stage::after { background: radial-gradient(ellipse 88% 72% at 50% 47%, rgba(0, 0, 0, 0) 46%, rgba(0, 3, 12, .62) 100%), radial-gradient(ellipse 62% 48% at 10% 6%, rgba(120, 220, 255, .13), rgba(120, 220, 255, 0) 70%), radial-gradient(ellipse 62% 48% at 92% 96%, rgba(190, 80, 255, .11), rgba(190, 80, 255, 0) 70%), repeating-linear-gradient(180deg, rgba(120, 220, 255, .025) 0 1px, rgba(0, 0, 0, 0) 1px 4px); }
+.bv.bv-enter .bv-canvas { animation: bv-enter .65s cubic-bezier(.16, 1, .3, 1) both; }
+@keyframes bv-enter { 0% { transform: scale(1.07); filter: brightness(.55) saturate(.7); } }
+
+/* plates in a metal frame */
+.bv-rival, .bv-clock, .bv-score, .bv-goal, .bv-chip, .bv-legend, .bv-brief, .bv-coach, .bv-card, .bv-noarmy, .fe-meter, .fe-guide, .fe-mode, .fe-sel, .fe-test, .fe-busy {
+  border: 2px solid transparent; background: var(--pv-scan) padding-box, var(--pv-plate) padding-box, var(--pv-metal) border-box; color: var(--pv-ink);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .16), inset 0 -6px 12px rgba(0, 0, 0, .22), 0 3px 0 rgba(0, 0, 0, .4), 0 8px 18px rgba(0, 0, 0, .32); -webkit-text-stroke: 0; text-shadow: 0 1px 0 rgba(0, 0, 0, .8); }
+
+/* the top bar: whose town, the clock hanging from the top edge, the score */
+.bv-top { background: linear-gradient(var(--pv-shade), rgba(0, 0, 0, 0)); padding-bottom: 14px; }
+.bv-top .bv-rival { padding: 5px 10px 6px; border-radius: var(--pv-r-sm); max-width: 100%; }
+.bv-top .bv-clock { margin-top: calc(-8px - var(--bv-st)); padding: calc(8px + var(--bv-st)) 12px 6px; border-top: 0; border-radius: 0 0 var(--pv-r) var(--pv-r); min-width: 84px; }
+.bv-top .bv-score { padding: 4px 8px 4px 6px; border-radius: var(--pv-r-sm); gap: 6px; }
+.bv-kicker, .bv-clock-label { color: var(--pv-accent); }
+.bv-clock-time { text-shadow: 0 2px 0 rgba(0, 0, 0, .7), 0 0 14px var(--pv-glow); }
+.bv-stars svg { fill: rgba(0, 0, 0, .45); stroke: rgba(255, 236, 190, .45); }
+.bv[data-look="space"] .bv-stars svg { stroke: rgba(170, 230, 255, .5); }
+.bv-stars i.bv-landed { animation: bv-slot .55s cubic-bezier(.2, .9, .3, 1.3) both; }
+@keyframes bv-slot { 0% { transform: scale(1.9); filter: brightness(2); } 100% { transform: none; } }
+
+/* buttons: a bevelled slab, a sheen across its upper half, a lip it sinks onto */
+.bv-btn { position: relative; overflow: hidden; border: 2px solid rgba(12, 7, 2, .9); border-radius: 12px; box-shadow: inset 0 2px 0 rgba(255, 255, 255, .5), inset 0 -3px 0 rgba(0, 0, 0, .24), 0 3px 0 rgba(0, 0, 0, .6), 0 6px 12px rgba(0, 0, 0, .3); }
+.bv-btn::after { content: ''; position: absolute; left: 3px; right: 3px; top: 2px; height: 44%; border-radius: 9px 9px 14px 14px / 8px 8px 6px 6px; background: linear-gradient(rgba(255, 255, 255, .42), rgba(255, 255, 255, .05)); pointer-events: none; }
+.bv-btn:active { transform: translateY(2px); box-shadow: inset 0 2px 0 rgba(255, 255, 255, .35), inset 0 -1px 0 rgba(0, 0, 0, .2), 0 1px 0 rgba(0, 0, 0, .6), 0 2px 5px rgba(0, 0, 0, .3); filter: brightness(.96); }
+.bv-round, .bv-x, .bv-tool { border-radius: 50%; }
+.bv-round::after, .bv-x::after, .bv-tool::after { left: 5px; right: 5px; border-radius: 50% 50% 40% 40% / 60% 60% 30% 30%; }
+.bv-ghost, .bv-speed { background: var(--pv-stone); color: var(--pv-ink); }
+.bv-speed[aria-pressed="true"] { background: linear-gradient(#FFE07A, #F2A620 52%, #D98A12); }
+.bv[data-look="space"] .bv-btn { border-radius: 6px; border-color: rgba(2, 8, 18, .92); }
+.bv[data-look="space"] .bv-btn::after { border-radius: 4px 4px 8px 8px / 4px 4px 4px 4px; }
+.bv[data-look="space"] .bv-round, .bv[data-look="space"] .bv-x, .bv[data-look="space"] .bv-tool { border-radius: 50%; }
+.bv[data-look="space"] .bv-primary { background: linear-gradient(#9AF8FF, #2CC8F0 48%, #0F92C8 54%, #0C77AA); box-shadow: inset 0 2px 0 rgba(255, 255, 255, .5), inset 0 -3px 0 rgba(0, 0, 0, .24), 0 3px 0 rgba(0, 0, 0, .6), 0 0 16px rgba(92, 232, 255, .45); }
+.bv[data-look="space"] .bv-end, .bv[data-look="space"] .bv-danger, .bv[data-look="space"] .bv-x { background: linear-gradient(#FF8FA0, #F0384E 50%, #C01C36 54%, #9E1028); }
+
+/* the round tools at the side */
+.bv-tool { border: 2px solid transparent; background: radial-gradient(circle at 50% 34%, #62503A, #241A10 82%) padding-box, var(--pv-metal) border-box; color: var(--pv-ink); }
+.bv-tool svg { fill: var(--pv-ink); filter: drop-shadow(0 1px 0 rgba(0, 0, 0, .7)); }
+.bv[data-look="space"] .bv-tool { background: radial-gradient(circle at 50% 34%, #2C4766, #08111F 82%) padding-box, var(--pv-metal) border-box; }
+.bv-tool[aria-pressed="true"] { background: radial-gradient(circle at 50% 34%, #FFF0B0, #E9A62A 80%) padding-box, var(--pv-metal) border-box; color: #2B1B08; box-shadow: inset 0 2px 0 rgba(255, 255, 255, .6), 0 0 0 2px rgba(0, 0, 0, .6), 0 0 14px var(--pv-glow), 0 3px 0 rgba(0, 0, 0, .5); }
+.bv[data-look="space"] .bv-tool[aria-pressed="true"] { background: radial-gradient(circle at 50% 34%, #C8FAFF, #2AB8E8 80%) padding-box, var(--pv-metal) border-box; color: #04121E; }
+.bv-tool[aria-pressed="true"] svg { fill: currentColor; filter: none; }
+
+/* the goals under the top bar */
+.bv-goal { border-radius: 14px; }
+.bv[data-look="space"] .bv-goal { border-radius: 5px; }
+.bv-goal svg { fill: rgba(255, 255, 255, .18); stroke: rgba(255, 236, 190, .6); }
+.bv-goal.on { background: var(--pv-metal) padding-box, var(--pv-metal) border-box; color: #241404; text-shadow: 0 1px 0 rgba(255, 255, 255, .45); box-shadow: 0 0 12px var(--pv-glow), 0 3px 0 rgba(0, 0, 0, .4); }
+.bv[data-look="space"] .bv-goal.on { color: #021422; }
+.bv-goal.on svg { fill: #fff; stroke: rgba(40, 24, 4, .8); }
+
+/* the army's cards: a portrait on the team's colour in a gilded (or steel) frame, the name on a dark band */
+.bv-bar, .bv-replay { background: linear-gradient(rgba(0, 0, 0, 0), var(--pv-shade) 48%); }
+.bv-unit { border: 2px solid transparent; background: radial-gradient(115% 82% at 50% 26%, color-mix(in srgb, var(--bv-team) 58%, #40301C) 0%, #1D140B 80%) padding-box, var(--pv-metal) border-box;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .55), inset 0 1px 0 rgba(255, 255, 255, .22), 0 3px 0 rgba(0, 0, 0, .62), 0 6px 12px rgba(0, 0, 0, .4); }
+.bv[data-look="space"] .bv-unit { background: var(--pv-scan) padding-box, radial-gradient(115% 82% at 50% 26%, color-mix(in srgb, var(--bv-team) 50%, #142844) 0%, #050B16 80%) padding-box, var(--pv-metal) border-box; }
+.bv-unit[aria-pressed="true"] { border-color: transparent; background: radial-gradient(115% 82% at 50% 26%, color-mix(in srgb, var(--bv-team) 70%, #FFE9A8) 0%, color-mix(in srgb, var(--bv-team) 30%, #2A1C0C) 82%) padding-box, linear-gradient(#FFFBE0, #FFD24A 40%, #E08E12) border-box;
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, .6), 0 0 20px 5px var(--pv-glow), 0 7px 0 rgba(0, 0, 0, .42); }
+.bv[data-look="space"] .bv-unit[aria-pressed="true"] { background: var(--pv-scan) padding-box, radial-gradient(115% 82% at 50% 26%, color-mix(in srgb, var(--bv-team) 66%, #9FE8FF) 0%, #0A1A30 82%) padding-box, linear-gradient(#E8FDFF, #5CE8FF 45%, #1A8CC8) border-box; }
+.bv-hero { background: radial-gradient(115% 82% at 50% 26%, #8E6418 0%, #2A1A06 80%) padding-box, linear-gradient(#FFF6C8, #FFCF3A 35%, #B8780C 60%, #FFE38A) border-box; }
+.bv-nm, .bv-unit.bv-hero .bv-nm { background: linear-gradient(rgba(0, 0, 0, .5), rgba(0, 0, 0, .86)); border-top: 1px solid rgba(255, 226, 160, .35); }
+.bv-nm { color: var(--pv-ink); }
+.bv[data-look="space"] .bv-nm { border-top-color: rgba(120, 220, 255, .45); }
+.bv-lv { border-color: rgba(4, 10, 24, .9); background: radial-gradient(circle at 35% 28%, #A6CCFF, #3566D0 58%, #1B3C86); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .45), 0 1px 3px rgba(0, 0, 0, .6); }
+.bv-n { color: #fff; }
+.bv-unit[data-state="out"] .bv-pic::after { border-color: var(--pv-rim); background: rgba(10, 8, 6, .82); }
+
+/* the confirm and the outcome: a dark plate in a heavy frame */
+.bv-card { border-width: 3px; background: var(--pv-scan) padding-box, var(--pv-plate-solid) padding-box, var(--pv-metal) border-box; box-shadow: inset 0 2px 0 rgba(255, 255, 255, .14), inset 0 0 0 1px rgba(0, 0, 0, .6), inset 0 -10px 24px rgba(0, 0, 0, .3), 0 7px 0 rgba(0, 0, 0, .45), 0 24px 60px rgba(0, 0, 0, .55); }
+.bv[data-look="space"] .bv-card { border-radius: 10px; }
+.bv-q { color: var(--pv-ink); }
+.bv-res-pct, .bv-res-pct b { color: var(--pv-ink); }
+.bv-res-pct span { color: var(--pv-ink-2); }
+.bv-res-stars svg { fill: rgba(0, 0, 0, .5); stroke: rgba(255, 230, 170, .35); }
+.bv[data-look="space"] .bv-res-stars svg { stroke: rgba(150, 225, 255, .4); }
+.bv-res-row { border: 1px solid rgba(255, 226, 160, .16); background: var(--pv-hole); box-shadow: inset 0 2px 6px rgba(0, 0, 0, .35); }
+.bv[data-look="space"] .bv-res-row { border-color: rgba(120, 220, 255, .2); border-radius: 5px; }
+.bv-res-row span { color: var(--pv-ink); }
+.bv-res-row b { color: var(--pv-good); text-shadow: 0 1px 0 rgba(0, 0, 0, .7); }
+.bv-res-row[data-up="0"] b { color: var(--pv-bad); }
+.bv-res-row small { color: var(--pv-ink-2); }
+.bv-res-row svg { fill: var(--pv-accent); filter: drop-shadow(0 1px 0 rgba(0, 0, 0, .6)); }
+.bv-res-row b.bv-landed { animation: bv-bump .35s var(--ease-back, cubic-bezier(.34, 1.4, .64, 1)); }
+.bv-res-why li { border: 1px solid rgba(255, 255, 255, .08); background: var(--pv-hole); color: var(--pv-ink-2); }
+.bv-res-why svg { fill: rgba(255, 255, 255, .35); }
+.bv-res-why li[data-on="1"] { border-color: rgba(130, 235, 100, .55); background: rgba(80, 190, 60, .2); color: #D8FFCA; }
+.bv-res-why li[data-on="1"] svg { fill: var(--pv-good); }
+.bv-res-note, .bv-res-wait { color: var(--pv-ink-2); }
+.bv-res-acts .bv-ghost { color: var(--pv-ink); -webkit-text-stroke: 0; text-shadow: 0 1px 0 rgba(0, 0, 0, .75); }
+.bv-res-acts .bv-ghost svg { fill: var(--pv-ink); }
+.bv[data-look="space"] .bv-res-ribbon { background: linear-gradient(#D2F7FF, #46CBF4 52%, #1585BE); border-color: #062B46; border-radius: 6px; }
+.bv[data-look="space"] .bv-res-ribbon::before, .bv[data-look="space"] .bv-res-ribbon::after { background: #0E6A9A; border-color: #062B46; }
+.bv[data-look="space"] .bv-res-ribbon .bv-res-title { -webkit-text-stroke-color: #062B46; }
+.bv[data-look="space"] .bv-res[data-win="0"] .bv-res-ribbon { background: linear-gradient(#E0B8C8, #A86A86 55%, #7A4862); border-color: #2A0E1C; }
+.bv[data-look="space"] .bv-res-rays { background: repeating-conic-gradient(rgba(92, 232, 255, .3) 0 12deg, rgba(92, 232, 255, 0) 12deg 24deg); }
+.bv[data-look="space"] .bv-result[data-win="1"] { background: radial-gradient(circle at 50% 40%, rgba(92, 232, 255, .34), rgba(150, 80, 255, .16) 34%, rgba(2, 6, 18, .78) 72%); }
+
+/* notes, the chip, the key and the coach on the same plates */
+.bv-chip b, .bv-legend b, .bv-noarmy b, .bv-coach b { color: var(--pv-ink); }
+.bv-brief b { color: var(--pv-accent); }
+.bv-brief-how, .bv-coach-n { color: var(--pv-ink-2); }
+.bv-coach-n { color: var(--pv-accent); }
+.bv-coach { box-shadow: 0 5px 0 rgba(0, 0, 0, .45), 0 0 0 3px rgba(0, 0, 0, .35), 0 0 22px var(--pv-glow); }
+.bv-coach-arrow { border-color: var(--pv-rim); background: #2B1E12; }
+.bv-coach[data-step="2"] .bv-coach-arrow { background: #3A2A1A; }
+.bv[data-look="space"] .bv-coach-arrow { background: #0A1424; }
+.bv[data-look="space"] .bv-coach[data-step="2"] .bv-coach-arrow { background: #142640; }
+.bv-chip[data-kind="tower"], .bv-chip[data-kind="artillery"], .bv-chip[data-kind="guard"], .bv-chip[data-kind="security"] { background: var(--pv-scan) padding-box, var(--pv-plate) padding-box, linear-gradient(#FFB0A0, #D8382A 45%, #7A1008) border-box; }
+.bv-chip-reach { color: var(--pv-bad); }
+.bv-chip-hp { border-color: rgba(0, 0, 0, .8); background: rgba(0, 0, 0, .5); }
+.bv-legend, .bv-chip, .bv-brief { border-radius: var(--pv-r); }
+.bv-dot { border-color: rgba(0, 0, 0, .8); }
+
+/* a star won: the big star bursts in the middle, then flies up into its place in the top bar */
+.bv-banner[data-kind="star"] { top: 34%; display: grid; justify-items: center; }
+.bv-banner[data-kind="star"].on { animation: bv-starfly 1.3s cubic-bezier(.3, .7, .2, 1) both; }
+.bv-star-word { display: block; margin-top: 2px; font-size: 26px; color: var(--pv-accent); }
+.bv-banner[data-kind="star"].on .bv-star-word { animation: bv-wordout 1.3s linear both; }
+.bv-bigstar { position: relative; }
+.bv-bigstar::before { content: ''; position: absolute; inset: -40%; border-radius: 50%; background: radial-gradient(circle, rgba(255, 236, 160, .75), rgba(255, 200, 80, .25) 40%, rgba(255, 200, 80, 0) 68%); }
+.bv[data-look="space"] .bv-bigstar::before { background: radial-gradient(circle, rgba(200, 250, 255, .7), rgba(92, 232, 255, .22) 40%, rgba(92, 232, 255, 0) 68%); }
+@keyframes bv-starfly { 0% { opacity: 0; transform: translate(-50%, -50%) scale(.3) rotate(-35deg); } 14% { opacity: 1; transform: translate(-50%, -50%) scale(1.16) rotate(6deg); } 24% { transform: translate(-50%, -50%) scale(1) rotate(0); } 56% { opacity: 1; transform: translate(-50%, -50%) scale(1); } 100% { opacity: .85; transform: translate(calc(-50% + var(--fly-x, 0px)), calc(-50% + var(--fly-y, -200px))) scale(.24); } }
+@keyframes bv-wordout { 0%, 50% { opacity: 1; } 62%, 100% { opacity: 0; } }
+
+/* the veil while the field is made: dark, a turning ring of the frame's metal */
+.bv-veil { background: radial-gradient(ellipse at 50% 42%, #4C3820, #120C06 76%); }
+.bv[data-look="space"] .bv-veil { background: radial-gradient(ellipse at 50% 42%, #153255, #02050C 76%); }
+.bv-veil::before { content: ''; width: 64px; height: 64px; border-radius: 50%; border: 4px solid var(--pv-rim); border-top-color: transparent; border-right-color: rgba(0, 0, 0, 0); box-shadow: 0 0 18px var(--pv-glow); animation: bv-spin 1s linear infinite; }
+
+/* the fort editor on the same plates */
+.bv-edit { background: linear-gradient(rgba(0, 0, 0, 0), var(--pv-shade) 32%); }
+.fe-meter-l b, .fe-guide-r, .fe-mode-m b small, .fe-cant, .fe-c-lock, .fe-c-full { color: var(--pv-ink-2); }
+.fe-meter-l b { color: var(--pv-accent); }
+.fe-meter-bar { background: rgba(0, 0, 0, .45); box-shadow: inset 0 1px 2px rgba(0, 0, 0, .6); }
+.fe-stars svg { fill: rgba(255, 255, 255, .14); stroke: rgba(255, 236, 190, .45); }
+.fe-guide li i { border-color: var(--pv-ink-2); }
+.fe-guide li.now i { border-color: rgba(0, 0, 0, .8); background: var(--pv-accent); color: #1C1206; }
+.fe-warn { color: var(--pv-bad); }
+.fe-spin { border-color: rgba(255, 255, 255, .2); border-top-color: var(--pv-accent); }
+.fe-link { margin: 0; padding: 0 14px; border: 1px solid var(--pv-rim-lo); border-radius: 22px; background: rgba(0, 0, 0, .35); color: var(--pv-accent); text-decoration: none; font: 700 13px/1 var(--font-cond, 'Barlow Condensed', sans-serif); letter-spacing: .08em; text-transform: uppercase; }
+.bv[data-look="space"] .fe-link { border-radius: 4px; }
+.fe-card { border: 2px solid transparent; background: var(--pv-scan) padding-box, var(--pv-plate) padding-box, var(--pv-metal) border-box; color: var(--pv-ink); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .16), 0 3px 0 rgba(0, 0, 0, .55), 0 5px 10px rgba(0, 0, 0, .35); text-shadow: 0 1px 0 rgba(0, 0, 0, .8); }
+.fe-card:active { transform: translateY(2px); box-shadow: 0 1px 0 rgba(0, 0, 0, .55); }
+.fe-card.on { background: radial-gradient(110% 80% at 50% 25%, rgba(255, 220, 120, .35), rgba(0, 0, 0, 0) 70%) padding-box, var(--pv-plate) padding-box, linear-gradient(#FFFBE0, #FFD24A 40%, #E08E12) border-box; box-shadow: 0 0 0 2px rgba(0, 0, 0, .55), 0 0 16px 3px var(--pv-glow), 0 3px 0 rgba(0, 0, 0, .5); }
+.bv[data-look="space"] .fe-card { border-radius: 6px; }
+.bv[data-look="space"] .fe-card.on { background: radial-gradient(110% 80% at 50% 25%, rgba(92, 232, 255, .3), rgba(0, 0, 0, 0) 70%) padding-box, var(--pv-plate) padding-box, linear-gradient(#E8FDFF, #5CE8FF 45%, #1A8CC8) border-box; }
+.fe-c-k { background: rgba(0, 0, 0, .6); color: var(--pv-ink-2); }
+.fe-c-free { color: var(--pv-good); }
+.fe-pic img { filter: drop-shadow(0 2px 2px rgba(0, 0, 0, .55)); }
+.fe-dot { background: var(--pv-rim); }
+.fe-gate { color: var(--pv-ink-2); }
+.bv[data-look="space"] .fe-meter, .bv[data-look="space"] .fe-guide, .bv[data-look="space"] .fe-mode, .bv[data-look="space"] .fe-sel, .bv[data-look="space"] .fe-test, .bv[data-look="space"] .fe-busy,
+.bv[data-look="space"] .bv-chip, .bv[data-look="space"] .bv-legend, .bv[data-look="space"] .bv-brief, .bv[data-look="space"] .bv-coach, .bv[data-look="space"] .bv-noarmy { border-radius: 6px; }
+
+@media (max-width: 560px) {
+  .bv-top .bv-clock { min-width: 74px; padding-left: 9px; padding-right: 9px; }
+  .bv-top .bv-score { padding: 3px 6px 3px 4px; gap: 4px; }
+  .bv-stars i { width: 20px; height: 20px; }
+  .bv-pct { min-width: 38px; font-size: 20px; }
+  .bv-top .bv-rival { padding: 4px 8px 5px; }
+}
+@media (max-height: 480px) {
+  .bv-top .bv-clock { margin-top: calc(-5px - var(--bv-st)); padding-top: calc(5px + var(--bv-st)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bv.bv-enter .bv-canvas, .bv-stars i.bv-landed, .bv-res-row b.bv-landed, .bv-veil::before { animation: none; }
+  .bv-banner[data-kind="star"].on { animation: bv-pop .9s both; }
+}
+/*]bvp*/
 /*]bv*/
 /* Port Solace: the fight screen's bars and veils in the cold of space, not the green of a field (outside the copied
    section above, so a new copy of it keeps these) */
