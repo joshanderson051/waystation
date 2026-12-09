@@ -710,7 +710,10 @@ const UI = {
   // A guest is asked at quiet moments only: a notice a few seconds after a level is reached, and a card on a later day's
   // visit (at most once in twenty hours, six times in all). The cloud glyph keeps its dot until they sign in.
   ACCOUNT_BONUS: 30,
-  isGuest() { return AccountAdapter.available() && !AccountAdapter.state().signedIn; },
+  // QA 2026-12-09: where sign-in is required (Gate.required(), live since release 1208) nobody plays as a guest, so no nudge
+  // says "saved on this device only" or asks to "Save it" (a signed-in player whose accounts host was slow to answer saw them)
+  signInRequired() { try { return typeof Gate !== 'undefined' && !!Gate && typeof Gate.required === 'function' && Gate.required(); } catch (e) { return false; } },
+  isGuest() { return !this.signInRequired() && AccountAdapter.available() && !AccountAdapter.state().signedIn; },
   payAccountBonus() {
     const m = typeof Meta !== 'undefined' ? Meta : null;
     if (!m || !m.profile || typeof m.addAM !== 'function' || !AccountAdapter.state().signedIn) return false;
@@ -1622,7 +1625,7 @@ const UI = {
     this.refresh();
   },
   /*qa:L3fn*/ saveFailNotice() {
-    /*qa:L3fn2*/ const signedIn = !!AccountAdapter.state().signedIn, canSignIn = !signedIn && AccountAdapter.available();
+    /*qa:L3fn2*/ const signedIn = !!AccountAdapter.state().signedIn, canSignIn = !signedIn && AccountAdapter.available() && !this.signInRequired();
     this.toast(signedIn ? 'This device would not store the save. Your cloud save still holds your station.' : 'This device would not store the save. Free some space or allow site data for this page, or what you build will not be here next time.', 'bad',
       { chip: 'Saving', ms: 12000, action: canSignIn ? { label: 'Save it', fn: () => this.accountCard() } : undefined });
   },

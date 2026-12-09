@@ -1338,8 +1338,8 @@ body:not([data-screen="title"]) #title { display: none; }
 .name-row input { font-size: 16px; }
 #title-registry { margin: 10px 0 16px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .title-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
-#title-move { margin-top: 6px; }
-#title-move .linkish { min-height: 44px; padding: 0 2px; }   /* QA 2026-12-09: the old-address link was a 32 px tap on a phone held sideways */
+#title-move .linkish { display: inline-flex; align-items: center; min-height: 44px; padding: 0 2px; }   /* QA 2026-12-09: the old-address link was a 32 px tap on a phone held sideways */
+@media (max-height: 500px) { #title-registry { margin: 6px 0 10px; } #title-move { margin-top: 4px; } }   /* a phone held sideways: the link sat half under the screen's foot */
 .title-confirm { margin: 14px 0 0; padding-top: 12px; border-top: 1px solid var(--edge); }
 .title-confirm .confirm-text { color: var(--warn); margin: 0 0 8px; }
 .title-confirm .confirm-text::before { content: '\25A0'; font-size: 8px; margin-right: 6px; vertical-align: 1px; }
@@ -3244,7 +3244,7 @@ body[data-crisis="bad"] #crisis .cr-ic { animation: pulse-edge 1.6s ease-in-out 
 }
 @media (max-width: 760px), ((pointer: coarse) and (max-width: 1023px)) {
   #crisis { padding: 6px 6px 6px 14px; gap: 8px; }
-  #crisis .cr-line { font-size: 13px; line-height: 16px; }
+  #crisis .cr-line { font-size: 13px; line-height: 16px; -webkit-line-clamp: 3; }   /* QA 2026-12-09: "3 who left are coming home · 28 of 75 homes filled" was cut to "· 28 o..." beside the recruit button */
   #crisis .btn { min-height: 44px; }
   #crisis .cr-main { min-height: 44px; justify-content: center; }
   #crisis .cr-x { width: 44px; height: 44px; }
