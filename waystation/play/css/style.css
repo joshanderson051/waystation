@@ -3964,8 +3964,13 @@ body #statusbar::after { content: ''; position: absolute; left: 0; right: 0; top
   :is(#panel:not(.bt-panel), #modal) .ptab { height: 46px; padding: 0 4px; }
 }
 @media ((pointer: coarse) and (max-width: 1023px) and (max-height: 500px) and (orientation: landscape)), ((max-width: 760px) and (max-height: 500px) and (orientation: landscape)) {
-  #panel:not(.bt-panel) .panel-head { padding-top: 16px; }
-  #panel:not(.bt-panel) .panel-head::before { top: 8px; }
+  #panel:not(.bt-panel) .panel-head { padding-top: 14px; padding-bottom: 4px; }
+  #panel:not(.bt-panel) .panel-head::before { top: 6px; }
+  /* a phone held sideways has little height: the plate stays slim so the panel's rows keep their room */
+  #panel:not(.bt-panel) .panel-head-main { min-height: 40px; padding-left: 42px; padding-bottom: calc(var(--orn-h) - 6px); }
+  #panel:not(.bt-panel) .panel-crest { width: 34px; height: 34px; margin-top: calc(-17px - var(--orn-h) / 2 + 3px); }
+  #panel:not(.bt-panel) .panel-crest .ic { width: 18px; height: 18px; }
+  :is(#panel:not(.bt-panel), #modal) .ptab { height: 44px; }
   #rail::before { display: none; }
   #rail .rail-btn { margin: 0 2px; }   /* the low dock keeps its whole height for the touch */
 }
