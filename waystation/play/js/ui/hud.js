@@ -420,7 +420,7 @@ const UI = {
     this.titleReady = ready;
     // the opening screen (boot.js) follows the same numbers and goes when the title is whole
     if (typeof Boot !== 'undefined' && Boot) { if (L) Boot.progress(L.pct); if (ready) Boot.done(); }
-    if (!ready) this._loadTimer = setTimeout(() => this.titleLoading(), 150);
+    if (!ready) this._loadTimer = setTimeout(() => this.titleLoading(), 50);   // speed-1210: the button goes live within 50 ms of the last picture (was 150)
   },
 
   // ---------------------------------------------------------- DOM builders (2.4)

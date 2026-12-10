@@ -26,7 +26,7 @@ const EngineFolk = (() => {
     if (!cast.length) return null;
     const id = cast[Math.floor((seed == null ? Math.random() : seed) * cast.length) % cast.length];
     const url = ART() + 'town/people/' + id + (K !== 1 ? '-s' : '') + '.webp';
-    if (!asked.has(url)) { asked.add(url); ST.assets.load(url); }
+    if (!asked.has(url)) { asked.add(url); ST.assets.soon(url); }   // soon: not ahead of the title's pictures
     return { model: id, url, stride: (T3.people[id].stride || 0.9) * 1.7 * UNIT };   // world px of ground to one whole stride
   }
   // The heading of a step across the screen as the model's yaw: 0 comes down the screen, a quarter turn goes right.
