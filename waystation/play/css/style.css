@@ -3753,3 +3753,222 @@ body[data-motion="reduced"] #crisis, body[data-motion="reduced"] #crisis .cr-ic 
 @media (max-height: 520px) {
   .sheet-box > .sheet-content > .sheet-actions { position: sticky; bottom: calc(-18px - var(--sab, 0px)); z-index: 2; margin-top: 12px; padding: 10px 0 calc(10px + var(--sab, 0px)); background: linear-gradient(to bottom, transparent, var(--glass-3) 10px); }
 }
+
+/*tp[*/
+/* ---- the town look (town polish, 2026-12-10): the everyday screens in the battles' language (BATTLES.md 23-24). The
+   owner: "get everything looking better". Every panel's title on a carved plate in the frame's metal with its own crest
+   and the world's ornament along its foot; tabs as plates in a groove with an icon over the word; buttons as bevelled
+   slabs that sink onto their lip; cards as plates with a lit edge (the ones that want a tap in the frame's metal); the
+   top bar and the dock edged in metal with the ornament as a frieze; sheets, dialogs, notices and the shortage banner in
+   a gilded (Port Solace: cyan steel) frame. Drawn in CSS from the battle blocks' tokens (--pm-*, --orn, btp and btq
+   above): no pictures. The ancient worlds are body[data-kit]; Port Solace (no kit) is navy glass in cyan steel with
+   holographic plates. The same text in both repositories. ---- */
+body[data-kit] { --tp-plate: linear-gradient(180deg, #4C3621, #2A1C10 70%, #1C1209); --tp-metal: linear-gradient(180deg, #FFF1BC, #EBBA55 26%, #A56C1B 52%, #D9A443 76%, #FFE7A4);
+  --tp-grain: repeating-linear-gradient(177deg, rgba(255, 220, 170, .035) 0 2px, rgba(0, 0, 0, .06) 2px 5px); --tp-title: linear-gradient(180deg, #FFFBE6 0%, #FFE08A 38%, #F0A72C 62%, #FFE9A6 100%);
+  --tp-title-fx: drop-shadow(0 2px 0 rgba(20, 10, 2, .85)) drop-shadow(0 0 10px rgba(255, 190, 80, .25)); --tp-crest: radial-gradient(circle at 50% 32%, #7A5430, #2A1A0C 78%); --tp-crest-ink: #F8D27A;
+  --tp-line: linear-gradient(90deg, rgba(0, 0, 0, 0), #A56C1B 6%, #FFE7A4 30%, #EBBA55 50%, #FFE7A4 70%, #A56C1B 94%, rgba(0, 0, 0, 0)); --tp-crest-r: 50%; --tp-fz: .62; }
+body:not([data-kit]) { --tp-plate: linear-gradient(180deg, rgba(20, 44, 74, .96), rgba(5, 13, 28, .97)); --tp-metal: linear-gradient(180deg, #DDF8FF, #74D6FF 26%, #1D6696 52%, #56BDEB 76%, #CDF3FF);
+  --tp-grain: repeating-linear-gradient(180deg, rgba(150, 230, 255, .06) 0 1px, rgba(0, 0, 0, 0) 1px 3px); --tp-title: linear-gradient(180deg, #FFFFFF 0%, #C8F6FF 45%, #5CD6FF 70%, #E6FCFF 100%);
+  --tp-title-fx: drop-shadow(0 2px 0 rgba(0, 6, 16, .85)) drop-shadow(0 0 10px rgba(92, 220, 255, .35)); --tp-crest: radial-gradient(circle at 50% 32%, #1F4A72, #061224 78%); --tp-crest-ink: #A8F0FF;
+  --tp-line: linear-gradient(90deg, rgba(0, 0, 0, 0), #1A7FB0 6%, #CDF3FF 30%, #5CD6FF 50%, #CDF3FF 70%, #1A7FB0 94%, rgba(0, 0, 0, 0)); --tp-crest-r: 10px; --tp-fz: .78; }
+
+/* -- the panel: a frame in the metal; the title on a carved plate with a crest, the ornament along its foot */
+#panel { border-color: color-mix(in srgb, var(--pm-rim) 60%, transparent); box-shadow: inset 0 1px 0 var(--pm-hi), inset 0 0 0 1px rgba(0, 0, 0, .45), inset 0 0 44px rgba(0, 0, 0, .22); }
+#panel:not(.bt-panel) .panel-head { position: relative; z-index: 0; isolation: isolate; }
+#panel:not(.bt-panel) .panel-head::before { content: ''; position: absolute; left: 8px; right: 8px; top: 8px; bottom: 0; z-index: -1; pointer-events: none; border: 2px solid transparent; border-radius: calc(var(--pm-r) + 2px);
+  background: var(--orn) 0 calc(100% - 2px) / var(--orn-w) var(--orn-h) repeat-x padding-box, var(--tp-grain) padding-box, var(--tp-plate) padding-box, var(--tp-metal) border-box;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .16), inset 0 -18px 18px -10px rgba(0, 0, 0, .45), 0 3px 0 rgba(0, 0, 0, .4), 0 8px 18px rgba(0, 0, 0, .35); }
+body:not([data-kit]) #panel:not(.bt-panel) .panel-head::before { background-position: 0 calc(100% - 3px), 0 0, 0 0, 0 0; box-shadow: inset 0 1px 0 rgba(200, 245, 255, .25), 0 0 16px rgba(92, 220, 255, .25), 0 3px 0 rgba(0, 0, 0, .45); }
+/* a station's plate is a hologram: a band of light passes along it now and then */
+body:not([data-kit]) #panel.open:not(.bt-panel):not([data-panel="store"]) .panel-head::after { content: ''; position: absolute; top: 10px; bottom: 2px; left: 10px; right: 10px; z-index: -1; pointer-events: none; border-radius: var(--pm-r);
+  background: linear-gradient(100deg, rgba(150, 235, 255, 0), rgba(150, 235, 255, .16) 50%, rgba(150, 235, 255, 0)) -60% 0 / 34% 100% no-repeat; animation: tp-holo 6.5s ease-in-out 1.2s infinite; }
+@keyframes tp-holo { 0% { background-position: -60% 0; } 22%, 100% { background-position: 160% 0; } }
+#panel:not(.bt-panel) .panel-head-main { position: relative; padding-left: 50px; padding-bottom: calc(var(--orn-h) - 2px); min-height: 50px; }
+#panel:not(.bt-panel) .panel-head-main::after { display: none; }
+.panel-crest { position: absolute; left: 0; top: 50%; width: 42px; height: 42px; margin-top: calc(-21px - var(--orn-h) / 2 + 1px); display: grid; place-items: center; border-radius: var(--tp-crest-r); border: 2px solid transparent;
+  background: var(--tp-crest) padding-box, var(--tp-metal) border-box; color: var(--tp-crest-ink); box-shadow: inset 0 2px 0 rgba(255, 255, 255, .2), 0 2px 0 rgba(0, 0, 0, .5), 0 0 12px var(--pm-glow); }
+.panel-crest .ic { width: 22px; height: 22px; vertical-align: 0; filter: drop-shadow(0 1px 0 rgba(0, 0, 0, .85)) drop-shadow(0 0 5px var(--pm-glow)); }
+#panel:not(.bt-panel) .panel-title { width: fit-content; max-width: 100%; color: transparent; background: var(--tp-title); -webkit-background-clip: text; background-clip: text; text-shadow: none; filter: var(--tp-title-fx); }
+#panel:not(.bt-panel) .panel-sub { color: var(--pm-ink-2); }
+#panel:not(.bt-panel) .panel-close { position: relative; z-index: 1; margin-top: 8px; margin-right: 6px; }
+body[data-store="sandbox"] #panel[data-panel="store"] .panel-head::after { position: relative; z-index: 1; margin-top: 10px; }
+
+/* -- tabs: plates in a carved groove; the open one raised in the metal; an icon over every word */
+:is(#panel:not(.bt-panel), #modal) .panel-tabs { margin: 8px 8px 2px; padding: 4px; gap: 3px; border: 1px solid rgba(0, 0, 0, .6); border-radius: calc(var(--pm-r) + 3px); background: var(--pm-groove); box-shadow: inset 0 2px 6px rgba(0, 0, 0, .6), 0 1px 0 var(--pm-hi); }
+:is(#panel:not(.bt-panel), #modal) .ptab { flex: 1 1 0; justify-content: center; min-width: 0; height: 44px; padding: 0 8px; border-radius: var(--pm-r); color: var(--pm-ink-2); text-shadow: 0 1px 0 rgba(0, 0, 0, .8); transition: background-color var(--dur-micro) var(--ease-out), color var(--dur-micro) var(--ease-out); }
+#panel:not(.bt-panel) .ptab:has(.ptab-ic) { flex-direction: column; gap: 3px; line-height: 1; }
+:is(#panel:not(.bt-panel), #modal) .ptab:hover { color: var(--pm-ink); background: rgba(255, 255, 255, .05); }
+:is(#panel:not(.bt-panel), #modal) .ptab.active { color: var(--pm-gold-ink); background: var(--pm-gold) #EDB34A; text-shadow: 0 1px 0 rgba(255, 255, 255, .4); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .6), inset 0 -2px 0 rgba(0, 0, 0, .16), 0 2px 0 var(--pm-gold-lip), 0 0 14px var(--pm-glow); }
+:is(#panel:not(.bt-panel), #modal) .ptab.active::after { display: none; }
+.ptab-ic { display: inline-flex; line-height: 0; opacity: .9; }
+.ptab-ic .ic { width: 16px; height: 16px; vertical-align: 0; }
+.ptab.active .ptab-ic { opacity: 1; filter: drop-shadow(0 1px 0 rgba(255, 255, 255, .45)); }
+:is(#panel:not(.bt-panel), #modal) .ptab .ptab-badge { position: absolute; top: 2px; right: 4px; min-width: 18px; height: 18px; border: 1px solid rgba(0, 0, 0, .6); background: radial-gradient(circle at 35% 30%, #FFA898, #E2342C 55%, #8A0C10); color: #fff; font: 700 12px/1 var(--font-cond); box-shadow: 0 1px 2px rgba(0, 0, 0, .6), inset 0 1px 0 rgba(255, 255, 255, .45); }
+:is(#panel:not(.bt-panel), #modal) .panel-tabs { position: relative; }
+
+/* -- buttons: the battles' slab on every screen (a gradient body, a sheen over its upper half, a lip it sinks onto) */
+:is(#panel:not(.bt-panel), #sheet, #modal, #notices, #contextbar, .offer-pop) .btn:where(:not(.icon, .offer-buy, .pop-go)) { border-radius: var(--pm-r-btn); border: 1px solid var(--pm-stone-lip); background: var(--pm-stone); color: var(--pm-ink); font-weight: 700; text-shadow: 0 1px 0 rgba(0, 0, 0, .7);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .26), inset 0 -2px 0 rgba(0, 0, 0, .26), 0 3px 0 var(--pm-stone-lip), 0 5px 10px rgba(0, 0, 0, .32); }
+:is(#panel:not(.bt-panel), #sheet, #modal, #notices, #contextbar, .offer-pop) .btn:where(:not(.icon, .offer-buy, .pop-go))::before { display: block; content: ''; position: absolute; left: 2px; right: 2px; top: 1px; bottom: auto; width: auto; height: 46%;
+  border-radius: calc(var(--pm-r-btn) - 1px) calc(var(--pm-r-btn) - 1px) 40% 40% / calc(var(--pm-r-btn) - 1px) calc(var(--pm-r-btn) - 1px) 6px 6px; background: linear-gradient(rgba(255, 255, 255, .3), rgba(255, 255, 255, .04)); box-shadow: none; pointer-events: none; }
+:is(#panel:not(.bt-panel), #sheet, #modal, #notices, #contextbar, .offer-pop) .btn:where(:not(.icon, .offer-buy, .pop-go)):hover:not(:disabled) { filter: brightness(1.08); border-color: var(--pm-stone-lip); background: var(--pm-stone); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .26), inset 0 -2px 0 rgba(0, 0, 0, .26), 0 3px 0 var(--pm-stone-lip), 0 5px 12px rgba(0, 0, 0, .36); }
+:is(#panel:not(.bt-panel), #sheet, #modal, #notices, #contextbar, .offer-pop) .btn:where(:not(.icon, .offer-buy, .pop-go)):active:not(:disabled):not([aria-disabled="true"]) { transform: translateY(2px) scale(1); filter: brightness(.95); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .2), inset 0 -1px 0 rgba(0, 0, 0, .2), 0 1px 0 var(--pm-stone-lip), 0 2px 4px rgba(0, 0, 0, .3); }
+:is(#panel:not(.bt-panel), #sheet, #modal, #notices, #contextbar, .offer-pop) .btn.primary:where(:not(.icon, .offer-buy, .pop-go)) { background: var(--pm-gold) #EDB34A; border-color: var(--pm-gold-lip); color: var(--pm-gold-ink); text-shadow: 0 1px 0 rgba(255, 255, 255, .45); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .6), inset 0 -2px 0 rgba(0, 0, 0, .18), 0 3px 0 var(--pm-gold-lip), 0 4px 14px var(--pm-glow); }
+:is(#panel:not(.bt-panel), #sheet, #modal, #notices, #contextbar, .offer-pop) .btn.primary:where(:not(.icon, .offer-buy, .pop-go)):hover:not(:disabled) { background: var(--pm-gold) #EDB34A; border-color: var(--pm-gold-lip); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .6), inset 0 -2px 0 rgba(0, 0, 0, .18), 0 3px 0 var(--pm-gold-lip), 0 4px 18px var(--pm-glow); }
+:is(#panel:not(.bt-panel), #sheet, #modal, #notices, #contextbar, .offer-pop) .btn.primary:where(:not(.icon, .offer-buy, .pop-go)):active:not(:disabled):not([aria-disabled="true"]) { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .5), 0 1px 0 var(--pm-gold-lip), 0 2px 8px var(--pm-glow); }
+:is(#panel:not(.bt-panel), #sheet, #modal, #notices, #contextbar, .offer-pop) .btn.am:where(:not(.icon, .offer-buy, .pop-go)) { background: var(--pm-am); border-color: var(--pm-am-lip); color: #fff; text-shadow: 0 1px 0 rgba(30, 0, 60, .6); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .5), inset 0 -2px 0 rgba(0, 0, 0, .2), 0 3px 0 var(--pm-am-lip), 0 4px 12px rgba(160, 100, 255, .4); }
+:is(#panel:not(.bt-panel), #sheet, #modal, #notices, #contextbar, .offer-pop) .btn.am:where(:not(.icon, .offer-buy, .pop-go)):hover:not(:disabled) { background: var(--pm-am); border-color: var(--pm-am-lip); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .5), inset 0 -2px 0 rgba(0, 0, 0, .2), 0 3px 0 var(--pm-am-lip), 0 4px 16px rgba(160, 100, 255, .5); }
+:is(#panel:not(.bt-panel), #sheet, #modal, #notices, #contextbar, .offer-pop) .btn.danger:where(:not(.icon, .offer-buy, .pop-go)) { background: var(--pm-bad); border-color: var(--pm-bad-lip); color: #fff; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .45), inset 0 -2px 0 rgba(0, 0, 0, .2), 0 3px 0 var(--pm-bad-lip), 0 5px 10px rgba(0, 0, 0, .3); }
+:is(#panel:not(.bt-panel), #sheet, #modal, #notices, #contextbar, .offer-pop) .btn.ghost:where(:not(.icon, .offer-buy, .pop-go)) { background: rgba(0, 0, 0, .28); border-color: rgba(0, 0, 0, .5); color: var(--pm-ink-2); box-shadow: inset 0 1px 0 var(--pm-hi), 0 2px 0 rgba(0, 0, 0, .35); }
+:is(#panel:not(.bt-panel), #sheet, #modal, #notices, #contextbar, .offer-pop) .btn.ghost:where(:not(.icon, .offer-buy, .pop-go))::before { opacity: .45; }
+:is(#panel:not(.bt-panel), #sheet, #modal, #notices, #contextbar, .offer-pop) .btn.ghost.danger:where(:not(.icon, .offer-buy, .pop-go)) { color: #FF9C90; }
+:is(#panel:not(.bt-panel), #sheet, #modal, #notices, #contextbar, .offer-pop) .btn:where(:not(.icon, .offer-buy, .pop-go)):is(:disabled, [aria-disabled="true"]) { filter: grayscale(.75) brightness(.8); opacity: .62; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .12), 0 2px 0 rgba(0, 0, 0, .4); }
+:is(#panel:not(.bt-panel), #sheet, #modal, #notices, #contextbar, .offer-pop) .btn:where(:not(.icon, .offer-buy, .pop-go)) .ic { filter: drop-shadow(0 1px 0 rgba(0, 0, 0, .5)); }
+:is(#panel:not(.bt-panel), #sheet, #modal, #notices, #contextbar, .offer-pop) .btn.primary:where(:not(.icon, .offer-buy, .pop-go)) .ic { filter: none; }
+/* round and square tool buttons (close, show the password, a row's small tools): a small slab */
+:is(#panel, #sheet, #modal) .btn.icon:not(.peek) { border-radius: var(--pm-r-btn); border: 1px solid var(--pm-stone-lip); background: var(--pm-stone); color: var(--pm-ink); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .24), inset 0 -2px 0 rgba(0, 0, 0, .24), 0 2px 0 var(--pm-stone-lip), 0 4px 8px rgba(0, 0, 0, .3); }
+:is(#panel, #sheet, #modal) .btn.icon:not(.peek):hover:not(:disabled) { color: #fff; filter: brightness(1.1); background: var(--pm-stone); border-color: var(--pm-stone-lip); }
+:is(#panel, #sheet, #modal) .btn.icon:not(.peek):active:not(:disabled) { transform: translateY(2px); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .2), 0 0 0 var(--pm-stone-lip); }
+@media (prefers-reduced-motion: reduce) { :is(#panel, #sheet, #modal, #notices, #contextbar, .offer-pop) .btn:active:not(:disabled) { transform: none; } }
+
+/* -- cards: a plate with a lit top edge in a thin frame; the ones waiting on a tap in the frame's metal */
+:is(#panel:not(.bt-panel), #sheet, #modal) :is(.card, .block, .bank-card, .tile, .mission, .ach, .exp-card, .dest, .co, .sector-card, .sku, .ship-row, .sil-card, .kit-disc, .kit-prio-row, .pk-card, .pk-bar, .qol-card, .save-card, .menu-row, .more-row, .day-cell, .away-row, .level-strip, .tre-row, .acct, .livery-card, .mod-hero) {
+  border-radius: var(--pm-r); border-color: rgba(0, 0, 0, .55); clip-path: none;
+  box-shadow: inset 0 0 0 1px var(--pm-hi), inset 0 1px 0 rgba(255, 255, 255, .1), inset 0 -12px 20px rgba(0, 0, 0, .16), 0 2px 0 rgba(0, 0, 0, .35), 0 6px 14px rgba(0, 0, 0, .28); }
+:is(#panel:not(.bt-panel), #sheet, #modal) :is(.card, .block, .bank-card, .tile, .mission, .ach, .exp-card, .co, .sku, .ship-row, .kit-disc, .kit-prio-row, .qol-card, .save-card, .menu-row, .more-row, .day-cell, .away-row, .level-strip, .tre-row) { background-image: linear-gradient(180deg, rgba(255, 255, 255, .045), rgba(255, 255, 255, 0) 38%, rgba(0, 0, 0, .16)); }
+:is(#panel:not(.bt-panel), #sheet, #modal) :is(.card.selected, .mission.claimable, .ach.claimable, .bank-card.ready, .block.ready, .exp-card.ready, .day-cell.today, .kit-disc.ready, .sil-card.found.new) {
+  border: 1px solid var(--pm-rim); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .55), inset 0 0 0 2px var(--pm-hi), inset 0 1px 0 rgba(255, 255, 255, .12), 0 0 0 1px rgba(0, 0, 0, .55), 0 3px 0 rgba(0, 0, 0, .35), 0 0 18px var(--pm-glow); }
+:is(#panel, #sheet) :is(.card, .mission, .ach, .exp-card, .co, .sku, .bank-card, .block, .kit-disc, .kit-prio-row, .level-strip) > .spine { top: 10px; bottom: 10px; left: 3px; width: 3px; border-radius: 2px; }
+#panel .card:hover:not(.locked):not(.static) { transform: translateY(-1px); border-color: color-mix(in srgb, var(--pm-rim) 70%, transparent); }
+#panel .card:active:not(.locked):not(.static) { transform: translateY(1px); }
+/* a building's picture in a framed window */
+#panel .plate.art-plate, #panel .sil-art { border-radius: calc(var(--pm-r) - 2px); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .6), inset 0 0 18px rgba(0, 0, 0, .55), 0 0 0 1px color-mix(in srgb, var(--pm-rim) 65%, transparent), 0 2px 6px rgba(0, 0, 0, .5); }
+#panel .mod-hero { border: 1px solid var(--pm-rim); border-top: 2px solid var(--pm-rim-hi); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .5), inset 0 0 40px rgba(0, 0, 0, .45), 0 3px 0 rgba(0, 0, 0, .35), 0 8px 18px rgba(0, 0, 0, .35); }
+#panel .mod-hero-cap .name { color: transparent; background: var(--tp-title); -webkit-background-clip: text; background-clip: text; text-shadow: none; filter: var(--tp-title-fx); }
+/* the readings on a tile in the metal's light ink */
+#panel .tile-lbl { color: var(--pm-ink-2); }
+#panel .card .cost, #panel .mod-hero-cap .cost { color: var(--pm-rim-hi); text-shadow: 0 1px 0 rgba(0, 0, 0, .7), 0 0 10px var(--pm-glow); }
+
+/* -- section heads: an engraved line with a short run of the metal and a gem where it starts */
+:is(#panel, #sheet) .shelf { border-top: 1px solid rgba(0, 0, 0, .55); box-shadow: inset 0 1px 0 var(--pm-hi); }
+:is(#panel, #sheet) .shelf::before { left: 0; top: -1px; width: 96px; height: 2px; background: linear-gradient(90deg, var(--pm-rim-hi), var(--pm-rim) 40%, rgba(0, 0, 0, 0)); box-shadow: 0 0 6px var(--pm-glow); }
+:is(#panel, #sheet) .shelf.locked::before { background: linear-gradient(90deg, var(--ink-3), rgba(0, 0, 0, 0)); box-shadow: none; }
+:is(#panel, #sheet) .shelf-label::before { content: ''; flex: none; width: 7px; height: 7px; margin-right: 2px; transform: rotate(45deg); background: var(--pm-gold) #EDB34A; border: 1px solid rgba(0, 0, 0, .6); box-shadow: 0 0 6px var(--pm-glow); }
+body:not([data-kit]) :is(#panel, #sheet) .shelf-label::before { background: linear-gradient(135deg, #E4FCFF, #5CD6FF 50%, #1A7FB0); }
+:is(#panel, #sheet) .shelf.locked .shelf-label::before { background: var(--ink-3); box-shadow: none; }
+
+/* -- small controls: switches, segmented choices, fields, bars, chips */
+:is(#panel, #sheet, #modal, #statusbar) .seg { padding: 3px; gap: 3px; border: 1px solid rgba(0, 0, 0, .6); border-radius: calc(var(--pm-r-btn) + 2px); background: var(--pm-groove); box-shadow: inset 0 2px 5px rgba(0, 0, 0, .55), 0 1px 0 var(--pm-hi); }
+:is(#panel, #sheet, #modal, #statusbar) .seg > button { border: 0; border-radius: var(--pm-r-btn); background: transparent; color: var(--pm-ink-2); text-shadow: 0 1px 0 rgba(0, 0, 0, .7); }
+:is(#panel, #sheet, #modal, #statusbar) .seg > button::before { display: none; }
+:is(#panel, #sheet, #modal, #statusbar) .seg > button:hover:not(.on):not(:disabled) { background: rgba(255, 255, 255, .06); border-color: transparent; color: var(--pm-ink); }
+:is(#panel, #sheet, #modal, #statusbar) .seg > button.on { background: var(--pm-gold) #EDB34A; color: var(--pm-gold-ink); text-shadow: 0 1px 0 rgba(255, 255, 255, .4); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .6), 0 2px 0 var(--pm-gold-lip), 0 0 10px var(--pm-glow); }
+#panel .market .seg > button.on { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .5), 0 1px 0 var(--pm-gold-lip); }
+:is(#panel, #sheet, #modal) .switch {border-color: rgba(0, 0, 0, .6); background: rgba(0, 0, 0, .4); box-shadow: inset 0 2px 5px rgba(0, 0, 0, .6), 0 1px 0 var(--pm-hi); }
+:is(#panel, #sheet, #modal) .switch i { background: linear-gradient(#E8E2D6, #9A9184); box-shadow: 0 1px 2px rgba(0, 0, 0, .6), inset 0 1px 0 rgba(255, 255, 255, .7); }
+:is(#panel, #sheet, #modal) .switch.on { border-color: var(--pm-rim); background: color-mix(in srgb, var(--pm-rim) 34%, rgba(0, 0, 0, .45)); }
+:is(#panel, #sheet, #modal) .switch.on i { background: var(--pm-gold) #EDB34A; box-shadow: 0 1px 2px rgba(0, 0, 0, .6), inset 0 1px 0 rgba(255, 255, 255, .7), 0 0 10px var(--pm-glow); }
+:is(#panel, #sheet, #modal) :is(.input, input[type="text"], input[type="number"], input[type="email"], input[type="password"]) { border-color: rgba(0, 0, 0, .6); background: rgba(0, 0, 0, .36); border-radius: var(--pm-r-btn); box-shadow: inset 0 2px 5px rgba(0, 0, 0, .5), 0 1px 0 var(--pm-hi); }
+:is(#panel, #sheet, #modal) :is(.input, input[type="text"], input[type="number"], input[type="email"], input[type="password"]):focus { border-color: var(--pm-rim); box-shadow: inset 0 2px 5px rgba(0, 0, 0, .5), 0 0 0 1px var(--pm-rim), 0 0 12px var(--pm-glow); }
+:is(#panel, #sheet, #modal) .meter { height: 8px; border-radius: 4px; border: 1px solid rgba(0, 0, 0, .6); box-shadow: inset 0 1px 3px rgba(0, 0, 0, .7), 0 1px 0 var(--pm-hi); }
+:is(#panel, #sheet, #modal) .meter::before { border-radius: 3px; background-image: linear-gradient(rgba(255, 255, 255, .42), rgba(255, 255, 255, 0) 55%, rgba(0, 0, 0, .16)); }
+:is(#panel, #sheet, #modal, #celebrate) :is(.chip, .rchip, .val-chip) { border-radius: 5px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .14), inset 0 -1px 0 rgba(0, 0, 0, .25); }
+
+/* -- sheets and dialogs: a frame in the metal, the title in metal letters with the ornament under it */
+#sheet .sheet-box, #modal .box { box-shadow: inset 0 0 0 1px var(--pm-rim), inset 0 0 0 2px rgba(0, 0, 0, .5), inset 0 0 0 3px var(--pm-hi), inset 0 1px 0 var(--glass-hi), 0 30px 80px rgba(0, 0, 0, .6); }
+#sheet .sheet-kicker, #modal .modal-head #modal-tag { color: var(--pm-rim-hi); text-shadow: 0 1px 0 rgba(0, 0, 0, .7); }
+#sheet .sheet-title, #modal #modal-title { color: transparent; background: var(--tp-title); -webkit-background-clip: text; background-clip: text; text-shadow: none; filter: var(--tp-title-fx); }
+#sheet .sheet-title::after { content: ''; display: block; height: var(--orn-h); max-width: 320px; margin: 8px 0 2px; background: var(--orn) 0 0 / var(--orn-w) var(--orn-h) repeat-x; -webkit-mask: linear-gradient(90deg, #000 70%, transparent); mask: linear-gradient(90deg, #000 70%, transparent); }
+#sheet .sheet-close { border-radius: var(--pm-r-btn); }
+/* the More and menu rows: a plate each, the icon in a small crest */
+#sheet :is(.more-ic, .menu-ic) { display: grid; place-items: center; width: 38px; height: 38px; border-radius: var(--tp-crest-r); border: 1.5px solid transparent; background: var(--tp-crest) padding-box, var(--tp-metal) border-box; filter: none; box-shadow: 0 2px 0 rgba(0, 0, 0, .45), inset 0 1px 0 rgba(255, 255, 255, .18); }
+#sheet .menu-ic { width: 32px; height: 32px; }
+#sheet :is(.more-ic, .menu-ic) .ic { filter: drop-shadow(0 1px 0 rgba(0, 0, 0, .8)) drop-shadow(0 0 4px var(--hue)); }
+#sheet :is(.more-row, .menu-row) { min-height: 54px; }
+#sheet :is(.more-row, .menu-row):active { transform: translateY(1px); }
+#sheet :is(.more-row, .menu-row).active { border-color: var(--pm-rim); }
+#sheet .more-chev, #sheet .menu-chev { color: var(--pm-rim); }
+#sheet .day-cell.today { transform: translateY(-3px); }
+#sheet .day-cell.today .day-n { color: var(--pm-rim-hi); }
+
+/* -- the top bar: carved, lit from above, edged in the metal with the ornament hanging under it as a frieze */
+#statusbar::before { content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none; background: linear-gradient(180deg, rgba(255, 236, 200, .07), rgba(0, 0, 0, 0) 45%, rgba(0, 0, 0, .3)); }
+#statusbar { isolation: isolate; border-bottom-color: transparent; }
+body #statusbar::after { content: ''; position: absolute; left: 0; right: 0; top: 100%; bottom: auto; height: calc(var(--orn-h) * var(--tp-fz) + 3px); opacity: 1; pointer-events: none; z-index: 1;
+  background: var(--tp-line) 0 0 / 100% 2px no-repeat, var(--orn) 0 3px / calc(var(--orn-w) * var(--tp-fz)) calc(var(--orn-h) * var(--tp-fz)) repeat-x; filter: drop-shadow(0 2px 2px rgba(0, 0, 0, .55)); }
+#statusbar :is(.ro.credits, .ro.am) { background: linear-gradient(rgba(0, 0, 0, .42), rgba(0, 0, 0, .24)); border: 1px solid rgba(0, 0, 0, .6); border-radius: 9px; box-shadow: inset 0 2px 5px rgba(0, 0, 0, .55), 0 1px 0 var(--pm-hi); }
+#statusbar :is(.ro.credits, .ro.am) + .ro { border-left-color: transparent; }
+#statusbar .ro .plus { border-radius: var(--pm-r-btn); border: 1px solid var(--pm-am-lip); background: var(--pm-am); color: #fff; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .5), inset 0 -2px 0 rgba(0, 0, 0, .2), 0 2px 0 var(--pm-am-lip), 0 0 10px rgba(160, 100, 255, .35); }
+#statusbar .ro .plus .ic { filter: drop-shadow(0 1px 0 rgba(30, 0, 60, .6)); }
+#statusbar .ro .plus:active { transform: translateY(2px); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .4), 0 0 0 var(--pm-am-lip); }
+#statusbar :is(.sb-btn, .sb-hub) { border-radius: var(--pm-r-btn); border: 1px solid var(--pm-stone-lip); background: var(--pm-stone); color: var(--pm-ink); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .24), inset 0 -2px 0 rgba(0, 0, 0, .24), 0 2px 0 var(--pm-stone-lip), 0 4px 8px rgba(0, 0, 0, .3); }
+#statusbar :is(.sb-btn, .sb-hub):hover { color: #fff; border-color: var(--pm-stone-lip); filter: brightness(1.1); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .24), inset 0 -2px 0 rgba(0, 0, 0, .24), 0 2px 0 var(--pm-stone-lip), 0 4px 8px rgba(0, 0, 0, .3); }
+#statusbar :is(.sb-btn, .sb-hub):active { transform: translateY(2px); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .2), 0 0 0 var(--pm-stone-lip); }
+#statusbar .sb-hub .hub-mark { color: var(--pm-rim-hi); }
+#statusbar .sb-btn .dot { border: 1px solid rgba(0, 0, 0, .6); background: radial-gradient(circle at 35% 30%, #FFE7A4, #F0A72C 55%, #9A5A08); }
+#statusbar .ro:not(.credits):not(.am) { border-left-color: color-mix(in srgb, var(--pm-rim) 22%, transparent); }
+#statusbar .rank-ring { border-radius: 50%; box-shadow: 0 0 0 2px rgba(0, 0, 0, .55), 0 0 0 3px color-mix(in srgb, var(--pm-rim) 75%, transparent), 0 2px 6px rgba(0, 0, 0, .5); }
+
+/* -- the rail (the dock on a phone): the open one raised in the metal; counts as gems; a metal lip with the frieze */
+#rail { border-right: 1px solid color-mix(in srgb, var(--pm-rim) 45%, transparent); box-shadow: inset -1px 0 0 rgba(0, 0, 0, .5), inset 0 1px 0 var(--pm-hi); }
+#rail .rail-btn { border-radius: var(--pm-r); }
+#rail .rail-btn:hover:not(.active) { background: rgba(255, 255, 255, .05); color: var(--pm-ink); }
+#rail .rail-btn.active { color: var(--pm-gold-ink); background: var(--pm-gold) #EDB34A; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .6), inset 0 -2px 0 rgba(0, 0, 0, .16), 0 2px 0 var(--pm-gold-lip), 0 0 16px var(--pm-glow); }
+#rail .rail-btn.active .rail-ic { color: var(--pm-gold-ink); filter: drop-shadow(0 1px 0 rgba(255, 255, 255, .45)); }
+#rail .rail-btn.active .rail-ic :is(svg, .ic) { color: var(--pm-gold-ink); opacity: 1; }
+#rail .rail-btn.active .rail-lbl { text-shadow: 0 1px 0 rgba(255, 255, 255, .4); }
+#rail .rail-btn.active .spine { display: none; }
+#rail .rail-btn:active { transform: translateY(1px); }
+:is(#rail, #sheet) .rail-badge:not(.am):not(.dot) { border: 1px solid rgba(0, 0, 0, .6); background: radial-gradient(circle at 35% 30%, #FFA898, #E2342C 55%, #8A0C10); color: #fff; font-family: var(--font-cond); font-weight: 700; box-shadow: 0 1px 2px rgba(0, 0, 0, .6), inset 0 1px 0 rgba(255, 255, 255, .45); }
+:is(#rail, #sheet) .rail-badge.dot { border: 1px solid rgba(0, 0, 0, .55); background: radial-gradient(circle at 35% 30%, #FFE7A4, #F0A72C 55%, #9A5A08); }
+
+/* -- notices, the shortage banner, an offer, Collect all: plates in the frame */
+#toasts .toast { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pm-rim) 80%, transparent), inset 0 0 0 2px rgba(0, 0, 0, .45), inset 0 0 0 3px var(--pm-hi), inset 0 -14px 22px rgba(0, 0, 0, .2), 0 8px 22px rgba(0, 0, 0, .45); }
+#nextup { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pm-rim) 80%, transparent), inset 0 0 0 2px rgba(0, 0, 0, .45), inset 0 0 0 3px var(--pm-hi), 0 8px 22px rgba(0, 0, 0, .4); }
+#nextup .nu-title { color: var(--pm-rim-hi); text-shadow: 0 1px 0 rgba(0, 0, 0, .7); }
+#nextup .nu-row { border-radius: var(--pm-r-btn); }
+#nextup .nu-row:hover { background: rgba(255, 255, 255, .05); }
+#nextup .nu-row .chip { border-radius: 5px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .14), inset 0 -1px 0 rgba(0, 0, 0, .25); }
+#contextbar { box-shadow: inset 0 2px 0 rgba(0, 0, 0, .35); }
+#contextbar::after { content: ''; position: absolute; left: 0; right: 0; top: 0; height: 2px; pointer-events: none; background: var(--tp-line); }
+#toasts .toast .toast-ic { display: grid; place-items: center; width: 34px; height: 34px; border-radius: var(--tp-crest-r); border: 1.5px solid transparent; background: var(--tp-crest) padding-box, var(--tp-metal) border-box; box-shadow: 0 2px 0 rgba(0, 0, 0, .45); }
+#toasts .toast .toast-ic.has-img { background: none; border: 0; box-shadow: none; }
+#toasts .toast-chip { text-shadow: 0 1px 0 rgba(0, 0, 0, .7); }
+#crisis { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--spine) 75%, transparent), inset 0 0 0 2px rgba(0, 0, 0, .45), inset 0 0 26px color-mix(in srgb, var(--spine) 16%, transparent), 0 8px 22px rgba(0, 0, 0, .45); }
+#crisis .cr-ic { display: grid; place-items: center; width: 34px; height: 34px; border-radius: var(--tp-crest-r); border: 1.5px solid color-mix(in srgb, var(--spine) 80%, #000); background: radial-gradient(circle at 50% 35%, color-mix(in srgb, var(--spine) 30%, #2A1A0C), #120A04 80%); filter: none; box-shadow: 0 0 10px color-mix(in srgb, var(--spine) 45%, transparent); }
+.offer-pop { box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .5), inset 0 0 0 2px rgba(var(--am-rgb), .3), 0 12px 34px rgba(0, 0, 0, .5), 0 0 24px rgba(var(--am-rgb), .25); }
+.offer-pop .pop-name { color: transparent; background: var(--tp-title); -webkit-background-clip: text; background-clip: text; filter: var(--tp-title-fx); width: fit-content; max-width: 100%; }
+.offer-pop .pop-x { border-radius: var(--pm-r-btn); }
+#collect-fab.collect-fab { border: 1px solid var(--pm-rim); background: var(--pm-stone); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .26), inset 0 -2px 0 rgba(0, 0, 0, .24), 0 3px 0 var(--pm-stone-lip), 0 6px 16px rgba(0, 0, 0, .42), 0 0 14px var(--pm-glow); }
+#collect-fab.collect-fab:active { transform: translateX(-50%) translateY(2px); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .2), 0 1px 0 var(--pm-stone-lip), 0 2px 6px rgba(0, 0, 0, .4); }
+#collect-fab .cf-amt { color: var(--pm-rim-hi); text-shadow: 0 1px 0 rgba(0, 0, 0, .7), 0 0 8px var(--pm-glow); }
+#collect-fab .ic { color: var(--pm-rim-hi); }
+
+/* -- phones: the frieze hangs over the world from the dock's lip as well; the plate and the crest a little smaller */
+@media (max-width: 760px), ((pointer: coarse) and (max-width: 1023px)) {
+  #rail { border-top: 0; }
+  #rail::before { content: ''; position: absolute; left: 0; right: 0; bottom: 100%; height: calc(var(--orn-h) * var(--tp-fz) + 3px); pointer-events: none;
+    background: var(--tp-line) 0 100% / 100% 2px no-repeat, var(--orn) 0 0 / calc(var(--orn-w) * var(--tp-fz)) calc(var(--orn-h) * var(--tp-fz)) repeat-x; filter: drop-shadow(0 -1px 2px rgba(0, 0, 0, .5)); }
+  #rail .rail-btn { margin: 2px 2px 1px; }
+  #panel .panel-body { padding-bottom: calc(18px + var(--orn-h) * var(--tp-fz)); }
+  /* a row with a ring, its words and a button (a building going up, a bank): the button takes its own line */
+  #panel .block:has(> .btn) { flex-wrap: wrap; }
+  #panel .block:has(> .btn) > .block-main { flex: 1 1 0; min-width: 0; }
+  #panel .block:has(> .btn) > .btn { flex: 1 1 100%; }
+  #panel:not(.bt-panel) .panel-head::before { left: 6px; right: 6px; top: 14px; }
+  #panel:not(.bt-panel) .panel-head { padding-top: 22px; }
+  #panel:not(.bt-panel) .panel-head-main { padding-left: 46px; }
+  #panel:not(.bt-panel) .panel-crest { left: 2px; width: 38px; height: 38px; margin-top: calc(-19px - var(--orn-h) / 2 + 1px); }
+  #panel:not(.bt-panel) .panel-crest .ic { width: 20px; height: 20px; }
+  :is(#panel:not(.bt-panel), #modal) .panel-tabs { margin: 6px 6px 2px; padding: 3px; gap: 2px; }
+  :is(#panel:not(.bt-panel), #modal) .ptab { height: 46px; padding: 0 4px; }
+}
+@media ((pointer: coarse) and (max-width: 1023px) and (max-height: 500px) and (orientation: landscape)), ((max-width: 760px) and (max-height: 500px) and (orientation: landscape)) {
+  #panel:not(.bt-panel) .panel-head { padding-top: 16px; }
+  #panel:not(.bt-panel) .panel-head::before { top: 8px; }
+  #rail::before { display: none; }
+  #rail .rail-btn { margin: 0 2px; }   /* the low dock keeps its whole height for the touch */
+}
+@media (prefers-reduced-motion: reduce) { body:not([data-kit]) #panel.open:not(.bt-panel) .panel-head::after { animation: none; display: none; } }
+body[data-motion="reduced"] #panel .panel-head::after { animation: none !important; }
+/*]tp*/
