@@ -3678,6 +3678,7 @@ span.pile.plain .art { width: 44px; height: 44px; }
    ============================================================ */
 #boot { position: fixed; inset: 0; z-index: 70; display: flex; align-items: flex-end; justify-content: center; padding: 24px 24px calc(18vh + env(safe-area-inset-bottom, 0px)); background: var(--space-0, #05060a); overflow: hidden; opacity: 1; transition: opacity 480ms cubic-bezier(.4, 0, .2, 1); }
 #boot[hidden] { display: none; }
+html[data-opening] #title { visibility: hidden; }   /* covered by #boot anyway; while it is up the title settles unseen (boot.js) */
 #boot.out { opacity: 0; pointer-events: none; }
 #boot picture, #boot-art { position: absolute; inset: 0; width: 100%; height: 100%; }
 #boot-art { object-fit: cover; object-position: 50% 40%; opacity: 0; transform: scale(1.04); transition: opacity 700ms ease-out, transform 6s ease-out; }

@@ -568,6 +568,10 @@ const EngineStage = (() => {
     if (!A.open && !A.timer) A.timer = setTimeout(() => { A.open = true; pumpLater(); }, 20000);
     settleLater();
   }
+  // `soon`: a picture a layer wants on screen but the start button does not wait for (the town's walking people). While
+  // the pictures counted toward Engine.loading are still coming it joins the front of the `later` queue, so it does not share the
+  // connection with them (speed-1210); after that it is fetched at once, as `load` would.
+  function soon(url) { if (!url) return; if (A.open || A.done >= A.total) { loadTexture(url); return; } if (!A.textures.has(url) && !A.queue.includes(url)) A.queue.unshift(url); later([]); }
   function settleLater() { if (A.open) pumpLater(); else if (A.queue.length && A.done >= A.total) setTimeout(() => { if (A.done >= A.total) { A.open = true; clearTimeout(A.timer); A.timer = null; pumpLater(); } }, 0); }
   function pumpLater() { while (A.running < 4 && A.queue.length) { A.running++; loadTexture(A.queue.shift()).then(() => { A.running--; pumpLater(); }); } }
   // Sub-rectangle of a sprite sheet as its own texture (cached by url + rect).
@@ -583,7 +587,7 @@ const EngineStage = (() => {
     get active() { return hasPack(); },
     get loading() { return { done: A.done, total: A.total, pct: A.total ? Math.round(100 * A.done / A.total) : 100 }; },
     get laterLeft() { return A.queue.length + A.running; },   // pictures still to come in the background
-    url: packUrl, ids: packIds, sheet, texture, load: loadTexture, preload, later, frame: frameTexture,
+    url: packUrl, ids: packIds, sheet, texture, load: loadTexture, preload, later, soon, frame: frameTexture,
   };
 
   // Zoom band for a camera zoom: the bake scale (>= zoom) so sprites are never upscaled.

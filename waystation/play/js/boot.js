@@ -43,11 +43,15 @@ const Boot = (() => {
     shown = 100; paint();
     const b = el();
     if (doc && doc.documentElement) doc.documentElement.removeAttribute('data-boot');
+    if (doc && doc.documentElement) doc.documentElement.removeAttribute('data-opening');   // the title under it may be seen now (style.css)
     if (!b) return;
     b.classList.add('out');
     setTimeout(() => { b.hidden = true; }, 520);
   }
   if (doc) {
+    // speed-1210: the title lays itself out under this screen (the account line, the hub link, the old-address link arrive
+    // as the scripts run); it is kept out of sight meanwhile so those moves are not counted as layout shifts (style.css)
+    try { doc.documentElement.setAttribute('data-opening', ''); } catch (e) { /* no document */ }
     timer = setInterval(tick, 80);
     setTimeout(done, 25000);
     // the name is lettered in the game's own face: shown once that face is in (or after a moment, in whatever is there)
