@@ -233,7 +233,7 @@ const OfferPop = (() => {
   }
   // the countdown to an offer's real end ("23:59:41"), kept current while the notice is up
   // "23:59:41" to the second while under two days, so the card shows its time running; "3 d 4 h" beyond
-  const clock = ms => { const t = Math.max(0, Math.floor(ms / 1000)); if (t >= 48 * 3600) return Fmt.ms(ms); const p = n => String(n).padStart(2, '0'); return `${Math.floor(t / 3600)}:${p(Math.floor(t / 60) % 60)}:${p(t % 60)}`; };
+  const clock = clockOf;   // ui/panels.js (loaded before this file): h:mm:ss under two days, then Fmt.ms
   const ends = until => `<span class="num cd" data-until="${Math.round(until)}">${esc(clock(until - Date.now()))}</span>`;
   function tick() {
     if (!el) return;

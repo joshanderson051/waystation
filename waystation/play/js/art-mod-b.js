@@ -90,16 +90,7 @@ const _B = (() => {
 
   // ---- path helpers (path only; caller fills/strokes) ------------------
   function rect(g, x, y, w, h) { g.beginPath(); g.rect(x, y, w, h); }
-  function rrect(g, x, y, w, h, r) {
-    r = Math.min(r, w / 2, h / 2);
-    g.beginPath();
-    g.moveTo(x + r, y);
-    g.arcTo(x + w, y, x + w, y + h, r);
-    g.arcTo(x + w, y + h, x, y + h, r);
-    g.arcTo(x, y + h, x, y, r);
-    g.arcTo(x, y, x + w, y, r);
-    g.closePath();
-  }
+  const rrect = _A.rrect;   // the same path builder as art-mod-a.js (always loaded first)
   function poly(g, pts) {
     g.beginPath();
     for (let i = 0; i < pts.length; i += 2) {
