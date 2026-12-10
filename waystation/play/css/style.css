@@ -1587,6 +1587,16 @@ img.art { display: block; object-fit: contain; flex: none; user-select: none; -w
   .co-art { width: 64px; height: 64px; }
   .ship-art, .ship-art .art { width: 52px; height: 48px; }
 }
+/* Release 1210: a phone held sideways (667x375, 812x375) stacked the band over the commission card and left "Bring your
+   station from the old address" half under the screen's foot; the two now stand side by side there */
+@media (max-height: 500px) and (orientation: landscape) {
+  #title { flex-direction: row; align-items: flex-start; gap: 14px; padding: 12px 16px; }
+  .title-band, .commission { width: auto; max-width: none; flex: 1 1 0; min-width: 0; }
+  .title-band { padding: 16px 18px 14px; gap: 10px; }
+  .commission { padding: 14px 18px 10px 22px; }
+  .commission .title-actions { margin-top: 8px; }
+  #title-move { display: flex; justify-content: flex-end; margin-top: 4px; }   /* the link's 44 px box in a line of its own, not reaching up over the button */
+}
 
 /* --------------------------------------------------------------------------
    30. Responsive degradation (2.4)
@@ -1960,6 +1970,8 @@ body[data-motion="reduced"] #condition::before, body[data-motion="reduced"] #con
   .switch i { top: 11px; z-index: 1; }
   .linkish { position: relative; }
   .linkish::after { inset: -12px -2px; }
+  #title #title-move .linkish { min-height: 44px; }
+  #title-move .linkish::after { inset: 0; }   /* release 1210: it is 44 px tall already; the wider touch box reached over the Commission button */
   .sb-btn::after { inset: -5px; }
   .ro .plus { position: relative; }
   .ro .plus::after { inset: -11px; }
