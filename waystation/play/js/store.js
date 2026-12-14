@@ -827,7 +827,7 @@ const Store = (() => {
       emit('purchase', payload);
       return { ok: true, ...payload };
     } catch (err) {
-      const transient = err.code === 'network' || err.status >= 500 || err.code === 'bad-answer' || /^http-/.test(err.code || '');
+      const transient = err.code === 'network' || err.status === 429 || err.status >= 500 || err.code === 'bad-answer' || /^http-/.test(err.code || '');
       if (!transient) clearInflight();
       const payload = { sku: known.sku, granted: false, mode: 'native', error: err.code || 'network', message: transient ? 'Your purchase is safe. The store has not confirmed it yet; it will arrive the next time the game opens.' : err.message };
       emit('purchase', payload);
@@ -939,7 +939,7 @@ const Store = (() => {
       emit('purchase', payload);
       return { handled: true, ok: true, ...payload, ...extra };
     } catch (err) {
-      const transient = err.code === 'network' || err.status >= 500 || err.code === 'bad-answer' || /^http-/.test(err.code || '');   /*qa:M4keep*/ // a refusal that is not in the store's own words (a firewall, a proxy) is not a verdict: ask again
+      const transient = err.code === 'network' || err.status === 429 || err.status >= 500 || err.code === 'bad-answer' || /^http-/.test(err.code || '');   /*qa:M4keep*/ // a refusal that is not in the store's own words (a firewall, a proxy) is not a verdict: ask again
       if (transient) writeJson(KEYS.inflight, { ...known, sessionId, unclaimed: true, at: known.at || Date.now() });   // retried on the next resume()
       else clearInflight();
       /*qa:M4say*/ // someone who has just paid must hear that nothing is lost
