@@ -3897,6 +3897,9 @@ body:not([data-kit]) :is(#panel, #sheet) .shelf-label::before { background: line
 #statusbar { isolation: isolate; border-bottom-color: transparent; }
 body #statusbar::after { content: ''; position: absolute; left: 0; right: 0; top: 100%; bottom: auto; height: calc(var(--orn-h) * var(--tp-fz) + 3px); opacity: 1; pointer-events: none; z-index: 1;
   background: var(--tp-line) 0 0 / 100% 2px no-repeat, var(--orn) 0 3px / calc(var(--orn-w) * var(--tp-fz)) calc(var(--orn-h) * var(--tp-fz)) repeat-x; filter: drop-shadow(0 2px 2px rgba(0, 0, 0, .55)); }
+/* the frieze hangs under the top bar, so the condition strip (and a phone's notices under it) start below it: its words stay whole (release 1211) */
+body #condition { top: calc(var(--sb-h) + var(--orn-h) * var(--tp-fz) + 3px); }
+@media (max-width: 760px), ((pointer: coarse) and (max-width: 1023px)) { body[data-condition] #notices { top: calc(var(--sb-h) + var(--orn-h) * var(--tp-fz) + 39px); } }
 #statusbar :is(.ro.credits, .ro.am) { background: linear-gradient(rgba(0, 0, 0, .42), rgba(0, 0, 0, .24)); border: 1px solid rgba(0, 0, 0, .6); border-radius: 9px; box-shadow: inset 0 2px 5px rgba(0, 0, 0, .55), 0 1px 0 var(--pm-hi); }
 #statusbar :is(.ro.credits, .ro.am) + .ro { border-left-color: transparent; }
 #statusbar .ro .plus { border-radius: var(--pm-r-btn); border: 1px solid var(--pm-am-lip); background: var(--pm-am); color: #fff; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .5), inset 0 -2px 0 rgba(0, 0, 0, .2), 0 2px 0 var(--pm-am-lip), 0 0 10px rgba(160, 100, 255, .35); }
