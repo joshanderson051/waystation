@@ -76,8 +76,9 @@ const Tutorial = {
     this.active = false;
     // FEEL-1215: a replayed tour showed every step, and a skipped first tour says the player wants none: no tips then
     if (this._replay || !finished) { const set = this.settings(); if (Array.isArray(set.tips) || this._replay) set.tips = TOUR_LATER.slice(); }
-    this._tipLast = Date.now();   // the first tip waits its full minute after the tour
     this.markDone();
+    try { this.tips(); } catch (e) { /* no tips */ }   // a stopped tip timer (a reset profile's new tour) starts again
+    this._tipLast = Date.now();   // the first tip waits its full minute after the tour
     this.unbind();
     document.body.removeAttribute('data-tour');
     if (this._el) { this._el.classList.add('out'); const el = this._el; this._el = null; setTimeout(() => el.remove(), 260); }
@@ -253,17 +254,21 @@ const Tutorial = {
   },
 
   // ---------------------------------------------------------- FEEL-1215: the rest of the tour, one tip at a time
-  _tipEl: null, _tipTimer: 0, _tipIdle: 0, _tipLast: 0, _tipHide: 0, _tipCount: 0,
+  _tipEl: null, _tipTimer: 0, _tipIdle: 0, _tipLast: 0, _tipHide: 0, _tipCount: 0, _tipBound: false,
   pendingTips() {
     const set = this.settings(); if (!set.tutorialDone || !Array.isArray(set.tips)) return [];
     return TOUR_STEPS.filter(s => TOUR_LATER.includes(s.id) && !set.tips.includes(s.id));
   },
-  // called once by the HUD when the game has started; does nothing for a profile with no tips due
+  // called by the HUD when the game has started and again when a tour ends; the timer stops when a profile has no tips
+  // left and starts again here (a profile reset in the same page has its own tips)
   tips() {
     if (this._tipTimer) return;
-    this._tipIdle = this._tipLast = Date.now();
-    const touched = e => { this._tipIdle = Date.now(); if (this._tipEl && !(e.target && e.target.closest && e.target.closest('#tour-tip [data-tip-act]'))) this.hideTip(); };
-    for (const t of ['pointerdown', 'keydown', 'wheel']) window.addEventListener(t, touched, true);
+    this._tipIdle = this._tipLast = Date.now(); this._tipCount = 0;
+    if (!this._tipBound) {
+      this._tipBound = true;
+      const touched = e => { this._tipIdle = Date.now(); if (this._tipEl && !(e.target && e.target.closest && e.target.closest('#tour-tip [data-tip-act]'))) this.hideTip(); };
+      for (const t of ['pointerdown', 'keydown', 'wheel']) window.addEventListener(t, touched, true);
+    }
     this._tipTimer = setInterval(() => this.tipTick(), TIP_RULES.everyMs);
   },
   tipBusy() {
@@ -280,7 +285,7 @@ const Tutorial = {
   tipTick() {
     if (this._tipEl) { if (this.tipBusy()) this.hideTip(); return; }
     const now = Date.now(), list = this.pendingTips();
-    if (!list.length) { if (this.settings().tutorialDone) { clearInterval(this._tipTimer); this._tipTimer = -1; } return; }
+    if (!list.length) { if (this.settings().tutorialDone) { clearInterval(this._tipTimer); this._tipTimer = 0; } return; }
     if (now - this._tipLast < (this._tipCount ? TIP_RULES.gapMs : TIP_RULES.firstMs) || now - this._tipIdle < TIP_RULES.idleMs || this.tipBusy()) return;
     this.showTip(list[0]);
   },

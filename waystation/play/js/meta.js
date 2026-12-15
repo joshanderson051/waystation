@@ -29,7 +29,7 @@ const Meta = {
   // ---------------------------------------------------------- 4.12 profile: create, load, migrate, save, export, import
   _newProfile(now) {
     return {
-      v: 2, playerId: `p${now.toString(36)}${irnd(0, 2 ** 30).toString(36)}`, createdAt: now, lastSeenAt: now, savedAt: 0,
+      v: 2, playerId: `p${now.toString(36)}${irnd(0, 2 ** 30).toString(36)}`, createdAt: now, lastSeenAt: now, savedAt: 0, welcomeAt: 0,
       credits: TIMERS.START_CREDITS, am: TIMERS.START_AM,
       rank: { xp: 0, level: 1 },
       activeSector: 'home', unlocked: ['home'], sectors: {},
@@ -78,6 +78,8 @@ const Meta = {
     p.expeditions.list ||= []; p.expeditions.charts ||= {}; p.expeditions.runs ||= {};
     p.entitlements.history ||= []; p.entitlements.owned ||= {}; p.entitlements.liveries ||= []; p.entitlements.titles ||= []; p.entitlements.tokens ||= { livery: 0 };
     p.entitlements.redeemed ||= [];
+    // FEEL-1215 review: when the last welcome-back gift was given; a save from before it (or a broken value) has had none
+    if (!(typeof p.welcomeAt === 'number' && Number.isFinite(p.welcomeAt) && p.welcomeAt >= 0)) p.welcomeAt = 0;
     if (typeof p.settings.livery !== 'string' || !p.settings.livery) p.settings.livery = 'default';
     for (const id in p.sectors) { const st = Sim.sanitize(p.sectors[id]); if (!st) delete p.sectors[id]; else st.sector = SECTORS[id] ? id : st.sector; }
     if (!p.sectors[p.activeSector]) p.activeSector = p.sectors.home ? 'home' : Object.keys(p.sectors)[0];
@@ -454,8 +456,10 @@ const Meta = {
       /*qa:H2*/ // kept as well as sent: at the start this runs before the HUD listens, and the HUD picks it up from here (hud.js init)
       this._offlineEvent = { ms: elapsed, credits: summary.credits, banked: summary.banked, events: summary.events, builds: summary.builds.length, expeditions: summary.expeditions, served: summary.served, summary };
       /*fb:welcome*/ // FEEL-1215: back after three days or more: a calm welcome-back screen and a small gift in the main
-      // currency (an hour of the town's income, at least the second day's daily reward), taken once (claimWelcome)
-      if (elapsed >= WELCOME_BACK.awayMs) { this._welcome = { gift: Math.max(WELCOME_BACK.min, Math.round(this.totalRate() * WELCOME_BACK.rateMinutes)), claimed: false }; this._offlineEvent.welcome = this._welcome; }
+      // currency (an hour of the town's income, at least the second day's daily reward), taken once (claimWelcome).
+      // Also three days since the last gift (p.welcomeAt), so moving the device clock back and on again gives nothing; a
+      // clock that went back before that stamp leaves it as it is.
+      if (elapsed >= WELCOME_BACK.awayMs && now - (p.welcomeAt || 0) >= WELCOME_BACK.awayMs) { p.welcomeAt = now; this._welcome = { gift: Math.max(WELCOME_BACK.min, Math.round(this.totalRate() * WELCOME_BACK.rateMinutes)), claimed: false }; this._offlineEvent.welcome = this._welcome; }
       Sim.emit('offline', this._offlineEvent);
     }
     this._syncWallet();

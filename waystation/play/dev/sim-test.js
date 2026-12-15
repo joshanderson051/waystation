@@ -2224,10 +2224,74 @@ function testColonyDay() {
   check('two tributes and a supply run complete those two tasks (counted through Colonies.liveStats)', colTasks.length >= 2 && colTasks.every(x => x.done), t.tasks);
 }
 
+// ============================================================ release 1215 review fixes (colonies.js, meta.js welcome back)
+function testColonyReview() {
+  sec('Release 1215 review: colony timers in order, collects that count, clamped decisions, skip, welcome-back stamp');
+  if (!COLONY_SRC) { console.log('  (no colonies.js here: skipped)'); return; }
+  const clock = { now: START }, W = makeWorld({ storage: makeStorage(), clock, extra: COLONY_SRC }); W.Meta.init();
+  const C = W.G('Colonies'), p = W.Meta.profile, s = W.Sim.state, home = p.activeSector;
+  p.sectors[home].level = 3; p.unlocked.push(Object.keys(W.SECTORS).find(id => id !== home && !p.unlocked.includes(id)));
+  const site = C.sites[0], T0 = clock.now;
+  const TM = W.G('TIMERS'), MUL = (TM && TM.RATE_MUL) || [1, 1.6, 2.4];
+  const rate1 = W.Meta.expeditionCost(W.SECTORS[site.region]) / C.rules.tributeDiv;
+  const put = o => { p.colonies.list = [Object.assign({ site: site.id, region: site.region, status: 'settled', foundedAt: T0, arriveAt: T0, lvl: 1, up: null, readyAt: null, totalMs: 0,
+    bank: 0, goods: 0, at: T0, suppliedUntil: T0 + 48 * HOUR, quietUntil: 0, supplyAt: 0, shipAt: T0 + 100 * MIN, eventAt: T0 + 40 * HOUR, event: null, events: 0 }, o)]; return p.colonies.list[0]; };
+
+  // 1. a level 1 colony, supplies land at +1 h, level 2 at +3 h, settled at +4 h: 3 h at level 1 and 1 h at level 2
+  let x = put({ up: 2, readyAt: T0 + 3 * HOUR, totalMs: 12 * HOUR, supplyAt: T0 + HOUR, suppliedUntil: T0 + 2 * HOUR });
+  C.settle(T0 + 4 * HOUR);
+  const want = rate1 * 180 + rate1 * MUL[1] * 60;
+  check('a supply landing before a level-up is paid in time order (5,520 at a 20-a-minute site; the old order paid 8,760 here)', near(x.bank, want, 1) && x.lvl === 2 && x.supplyAt === 0 && x.suppliedUntil === T0 + 50 * HOUR, { bank: x.bank, want, rate1 });
+  const b4 = x.bank; C.settle(T0 + 4 * HOUR); C.settle(T0 + 2 * HOUR);
+  check('settling again, or at an earlier time, adds nothing', x.bank === b4, { was: b4, now: x.bank });
+
+  // 3. a collect counts for Colony day / Colony Week only when it takes a tenth of the bank
+  clock.now = T0 + 5 * HOUR; x = put({ at: clock.now, suppliedUntil: clock.now + 40 * HOUR, eventAt: clock.now + 40 * HOUR });
+  const cap = C.view().colonies[0].cap.money, n0 = C.liveStats().collects;
+  x.bank = 1; const r1 = C.collect(site.id);
+  check('a 1-credit collect is paid but does not count for live ops', r1.ok && r1.money === 1 && C.liveStats().collects === n0, { r1, collects: C.liveStats().collects });
+  x.bank = Math.ceil(cap * 0.1); const r2 = C.collect(site.id);
+  check('a collect of a tenth of the bank counts once', r2.ok && C.liveStats().collects === n0 + 1, { r2, cap, collects: C.liveStats().collects });
+
+  // 4. a decision taken with the clock far ahead: supplies, half pay and the next decision are clamped on the way back
+  s.credits = 5e6; x.event = { kind: 'harvest', n: 1, at: clock.now };
+  clock.now = T0 + 30 * DAY; const d = C.decide(site.id, true);
+  x.event = { kind: 'storm', n: 2, at: clock.now }; C.decide(site.id, false);
+  clock.now = T0 + 6 * HOUR; C.settle(clock.now);
+  check('clock back after a decision: suppliedUntil, quietUntil, eventAt and shipAt are no further off than their lengths',
+    d.ok && x.suppliedUntil - clock.now <= 2 * C.rules.supplyHours * HOUR + 1000 && x.quietUntil - clock.now <= 24 * HOUR + 1000 && x.eventAt - clock.now <= C.rules.eventHours[1] * HOUR + 1000 && x.shipAt - clock.now <= C.rules.shipEveryMinutes * MIN + 1000,
+    { su: (x.suppliedUntil - clock.now) / HOUR, quiet: (x.quietUntil - clock.now) / HOUR, ev: (x.eventAt - clock.now) / HOUR, ship: (x.shipAt - clock.now) / MIN });
+
+  // 5. skip on a timer that has already run out: it finishes for nothing
+  x = put({ at: clock.now, up: 2, readyAt: clock.now - 1000, totalMs: 12 * HOUR, suppliedUntil: clock.now + 40 * HOUR, eventAt: clock.now + 40 * HOUR });
+  W.Meta.addAM(50, 'test'); const am0 = p.am;
+  check('the view offers no skip for a timer that has run out', C.view().colonies[0].skipAM === 0);
+  const sk = C.skip(site.id);
+  check('skip() on a run-out timer charges nothing and the level is there', !sk.ok && p.am === am0 && x.lvl === 2 && x.readyAt == null, { sk, am: p.am, am0, lvl: x.lvl });
+
+  // 2. welcome back: three days away and three days since the last gift; a clock moved back and on again gives nothing
+  const st2 = makeStorage(), ck = { now: START };
+  const open = () => { const M = makeWorld({ storage: st2, clock: ck }); M.Meta.init(); return M; };
+  let M = open(); M.Meta.save();
+  check('a new profile has had no welcome-back gift (welcomeAt 0)', M.Meta.profile.welcomeAt === 0);
+  ck.now = START + 4 * DAY; M = open();
+  check('four days away: the welcome-back gift, stamped', !!M.Meta._welcome && M.Meta.profile.welcomeAt === ck.now);
+  M.Meta.claimWelcome(); M.Meta.save();
+  ck.now = START + HOUR; M = open(); M.Meta.save();
+  check('the clock moved back: no gift, and the stamp stays', !M.Meta._welcome && M.Meta.profile.welcomeAt === START + 4 * DAY);
+  ck.now = START + 4 * DAY + 2 * HOUR; M = open(); M.Meta.save();
+  check('and on again by four days: no second gift (not three real days since the last)', !M.Meta._welcome);
+  ck.now = START + 8 * DAY + 3 * HOUR; M = open();
+  check('three days after the last gift and three days away: a gift again', !!M.Meta._welcome);
+  const old = JSON.parse(JSON.stringify(M.Meta.profile)); delete old.welcomeAt; old.lastSeenAt = ck.now - 5 * DAY;
+  M.Meta._fixup(old, ck.now);
+  check('an old save without the stamp gets welcomeAt 0', old.welcomeAt === 0);
+}
+
 (async function main() {
   console.log(`Port Solace v2 sim-test  (${FILES.join(', ')})`);
   const tests = [testNewProfileAndTutorial, testHoppers, testOffline, testExpeditions, testMissions, testDaily, testRanks, testSectors, testExportImportAndReset, testMigration, testV1Sim, testStore, testConvoyAndMisc, testShippedPreset, testPlots, testAchievements, testLiveries, testMigrateScript, testImportPage, testGifts, testTreasuryStore, testRecovery, testFort];
-  tests.push(testColonies, testColonyDay);
+  tests.push(testColonies, testColonyDay, testColonyReview);
   tests.push(testLiveOpsCalendar, testLiveOpsDays, testLiveOpsWeeks, testLiveOpsSeason, testLiveOpsCaps);   // js/liveops.js
   for (const t of tests) {
     try { await t(); } catch (e) { results.fail++; results.failures.push(`${t.name}: threw ${e && e.stack}`); console.log(`  THREW ${e && e.stack}`); }

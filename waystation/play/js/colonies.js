@@ -124,6 +124,8 @@ const Colonies = (() => {
   const capOf = x => ({ money: Math.round(fullRate(x) * R.bankHours * 60), goods: Math.round(goodsRate(x) * R.bankHours * 60) });
   const thriving = (x, t = now()) => t < x.suppliedUntil && t >= (x.quietUntil || 0);
   const levelMs = toLvl => Math.round(R.levelHours[Math.max(1, Math.min(3, toLvl)) - 1] * HOUR);
+  const QUIET_MAX = Math.max(0, ...Object.values(EFFECT).map(e => Math.max(num(e.yes.quiet), num(e.no.quiet)))) * HOUR;   // the longest half-pay day
+  const COUNTS = 0.1;      // a collect counts for the live-ops Colony day and Colony Week when it takes at least this share of the bank
 
   function realm() {
     const p = Meta.profile; if (!p) return { level: 1, regions: 1 };
@@ -139,10 +141,12 @@ const Colonies = (() => {
   }
 
   // ---------------------------------------------------------------- the clock: accrue, settle timers
-  // Tribute from x.at to t: full while thriving, quietMul after; capped at the bank's size.
+  // Tribute from x.at to t: full while thriving, quietMul after; capped at the bank's size. Never backwards: up to x.at is
+  // paid already (a clock that went back is met in settle(), which brings x.at back to now first).
   function accrue(x, t) {
+    if (!(t > x.at)) return;
     if (x.status !== 'settled' || x.lvl < 1) { x.at = t; return; }
-    const from = Math.min(x.at, t), cap = capOf(x);
+    const from = x.at, cap = capOf(x);
     // full pay only while supplied and past any half-pay day from a decision
     const fullFrom = Math.max(from, x.quietUntil || 0), fullTo = Math.min(t, x.suppliedUntil);
     const minFull = Math.max(0, fullTo - fullFrom) / MIN, minQuiet = (t - from) / MIN - minFull;
@@ -158,6 +162,12 @@ const Colonies = (() => {
       if (x.status === 'voyage' && x.arriveAt - t > R.foundMinutes * MIN + 1000) x.arriveAt = t + R.foundMinutes * MIN;
       if (x.readyAt != null && x.totalMs > 0 && x.readyAt - t > x.totalMs + 1000) x.readyAt = t + x.totalMs;
       if (x.supplyAt && x.supplyAt - t > R.supplyMinutes * MIN + 1000) x.supplyAt = t + R.supplyMinutes * MIN;
+      // and what a decision taken with the clock far ahead left behind: supplies (48 h, a harvest's day on top, at most
+      // twice the supply time), the half-pay day, the next decision and the next ship
+      if (x.suppliedUntil - t > 2 * R.supplyHours * HOUR + 1000) x.suppliedUntil = t + 2 * R.supplyHours * HOUR;
+      if ((x.quietUntil || 0) - t > QUIET_MAX + 1000) x.quietUntil = t + QUIET_MAX;
+      if (x.eventAt - t > R.eventHours[1] * HOUR + 1000) x.eventAt = t + R.eventHours[1] * HOUR;
+      if (x.shipAt - t > R.shipEveryMinutes * MIN + 1000) x.shipAt = t + R.shipEveryMinutes * MIN;
       if (x.at > t) x.at = t;
       if (x.status === 'voyage' && x.arriveAt <= t) {
         x.status = 'settled'; x.lvl = 0; x.up = 1; x.at = x.arriveAt;
@@ -167,18 +177,23 @@ const Colonies = (() => {
         emit('arrived', { site: x.site, at: x.arriveAt });
       }
       if (x.status !== 'settled') continue;
-      if (x.readyAt != null && x.readyAt <= t) {
-        accrue(x, x.readyAt);                              // the old level up to the moment the new one starts
-        const was = x.lvl; x.lvl = x.up || x.lvl + 1; x.up = null; x.readyAt = null; x.totalMs = 0;
-        if (x.lvl > was) c.stats.levels++;
-        Meta._dirty();
-        emit('level', { site: x.site, lvl: x.lvl });
-      }
-      if (x.supplyAt && x.supplyAt <= t) {
-        accrue(x, x.supplyAt);
-        x.suppliedUntil = Math.max(x.suppliedUntil, x.supplyAt) + R.supplyHours * HOUR; x.supplyAt = 0;
-        Meta._dirty();
-        emit('supplied', { site: x.site });
+      // the timers that ran out, in the order they ran out (a level first on a tie), so each stretch of tribute is paid at
+      // the level and the supply it really had
+      for (;;) {
+        const lv = x.readyAt != null && x.readyAt <= t ? x.readyAt : Infinity, sp = x.supplyAt && x.supplyAt <= t ? x.supplyAt : Infinity;
+        if (lv === Infinity && sp === Infinity) break;
+        if (lv <= sp) {
+          accrue(x, x.readyAt);                              // the old level up to the moment the new one starts
+          const was = x.lvl; x.lvl = x.up || x.lvl + 1; x.up = null; x.readyAt = null; x.totalMs = 0;
+          if (x.lvl > was) c.stats.levels++;
+          Meta._dirty();
+          emit('level', { site: x.site, lvl: x.lvl });
+        } else {
+          accrue(x, x.supplyAt);
+          x.suppliedUntil = Math.max(x.suppliedUntil, x.supplyAt) + R.supplyHours * HOUR; x.supplyAt = 0;
+          Meta._dirty();
+          emit('supplied', { site: x.site });
+        }
       }
       accrue(x, t);
       if (!x.event && x.lvl >= 1 && t >= x.eventAt) {
@@ -263,7 +278,7 @@ const Colonies = (() => {
   }
   const skipAM = (x, t) => {
     const end = x.status === 'voyage' ? x.arriveAt : x.readyAt != null ? x.readyAt : null;
-    return end == null ? 0 : Meta.skipCost(end - t);
+    return end == null || end <= t ? 0 : Meta.skipCost(end - t);   // a timer that has run out costs nothing: settle() finishes it
   };
   const canSupply = (x, t) => x.status === 'settled' && !x.supplyAt && x.suppliedUntil - t < R.supplyHours * HOUR / 2;
   const supplyBill = x => { const b = goodsBill(R.supplyGoods); b.money += Math.round(voyageCost(regionDef(x)) * R.supplyCost); return b; };
@@ -302,14 +317,16 @@ const Colonies = (() => {
   function collect(id) {
     const c = P(), x = c && c.list.find(y => y.site === id); if (!x || !Sim.state) return { ok: false, why: 'Nothing to collect' };
     accrue(x, now());
-    const money = Math.floor(x.bank), qty = Math.floor(x.goods), good = goodOf(SITE[id]);
+    const money = Math.floor(x.bank), qty = Math.floor(x.goods), good = goodOf(SITE[id]), cap = capOf(x);
     if (money < 1 && qty < 1) return { ok: false, why: 'The bank is empty' };
     x.bank -= money; x.goods -= qty;
     let brokered = 0;
     if (qty > 0) brokered = Meta._stow([{ good, qty }]);
     if (money > 0) { Sim.state.credits += money; Sim.earn(money, 'colonies'); }
     Meta._syncWallet();
-    c.stats.collected += money; c.stats.goods += qty; c.stats.collects = (c.stats.collects | 0) + 1;   // collects: the live-ops Colony day counts each tribute taken
+    c.stats.collected += money; c.stats.goods += qty;
+    // collects: the live-ops Colony day and Colony Week count a tribute taken, but only one worth taking (a tenth of the bank)
+    if (money >= cap.money * COUNTS) c.stats.collects = (c.stats.collects | 0) + 1;
     Meta._dirty(); emit('collected', { site: id, money, qty, good }); Sim.emit('change');
     return { ok: true, money, qty, good, brokered };
   }
@@ -337,8 +354,10 @@ const Colonies = (() => {
 
   function skip(id) {
     const c = P(), x = c && c.list.find(y => y.site === id); if (!x) return { ok: false, why: 'Unknown colony' };
-    const t = now(), cost = skipAM(x, t);
-    if (!cost) return { ok: false, why: 'Nothing to skip' };
+    const t = now();
+    lastTick = 0; settle(t);                               // a timer that has run out finishes here, for nothing
+    const cost = skipAM(x, t);
+    if (!cost) { Sim.emit('change'); return { ok: false, why: 'Nothing to skip' }; }
     if (!Meta.spendAM(cost, 'skip colony')) return { ok: false, cost, why: 'Not enough Antimatter' };
     Meta.profile.stats.skips++;
     if (x.status === 'voyage') x.arriveAt = t; else x.readyAt = t;
