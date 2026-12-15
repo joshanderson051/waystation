@@ -19,6 +19,7 @@ const BATTLE = {
   projectile: 'laser',   // cyan laser bolts from troops and turrets (ui/battle-view.js)
   teamColour: '#FF7A1A',            // the player's own: hot orange, the colour of Port Solace's hazard paint
   rivalColour: '#2FB4FF',           // the defenders': electric blue
+  walls: { set: 2, space: true, crown: 'tex', top: true, rubble: true },   // one wall material at every level (BATTLES.md 25): hull plating of set 2 with an energy barrier on top; js/battle-pieces.js look()
   field: {
     background: '#04060C',          // open space round the station (behind the nebula)
     deck: '#9DB0C4',                // the deck plates under the battle map: bright, so the troops stand out
