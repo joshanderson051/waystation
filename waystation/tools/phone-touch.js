@@ -1,5 +1,5 @@
 // A4 phone layout: drives the REAL game (play/, PixiJS engine) with puppeteer touch emulation at a phone
-// viewport and checks what a phone player does first: the title screen and commission by tap, the tour's
+// viewport and checks what a phone player does first (the sign-in gate switched off, as in journey.js): the title screen and commission by tap, the tour's
 // first steps (open Build from the dock, pick the Docking Bay, the sheet peeks, tap a bracketed cell), the
 // status-bar menu and the daily sheet by tap, drag-pan and pinch-zoom on the world, and a tap on a bank chip
 // through the widened touch targets (input.js). Prints a step log, console / page errors and screenshots.
@@ -34,6 +34,10 @@ const frames = (page, ms) => page.evaluate(ms => new Promise(res => { const t0 =
   const tap = async sel => { const c = await centre(sel); await page.touchscreen.tap(c.x, c.y); return c; };
 
   // ---- title screen and commission by tap (a fresh browser context: no profile)
+  // the required sign-in (js/gate.js) came after this tool: as tools/journey.js does, the gate and the notification card
+  // are switched off for this walk by the localhost-only override gate.js reads (the gate itself is walked by
+  // tools/signin-push-check.mjs in the buildtheages repository)
+  await page.evaluateOnNewDocument(() => { if (!sessionStorage.getItem('phone-touch')) { localStorage.clear(); localStorage.setItem('bta.flags', JSON.stringify({ requireSignIn: { app: false, web: false }, push: false })); sessionStorage.setItem('phone-touch', '1'); } });
   await page.goto(BASE + 'play/', { waitUntil: 'domcontentloaded' });
   await page.waitForSelector('#btn-commission', { visible: true, timeout: 30000 });
   await page.waitForFunction(() => typeof Engine !== 'undefined' && Engine.ready === true, { timeout: 30000 });
@@ -56,16 +60,17 @@ const frames = (page, ms) => page.evaluate(ms => new Promise(res => { const t0 =
   const callFits = await page.evaluate(() => { const r = document.querySelector('.tour-callout').getBoundingClientRect(); const d = getComputedStyle(document.querySelector('.tour-dim')).clipPath; return r.left >= 0 && r.right <= innerWidth && d.startsWith('polygon'); });
   ok('tour callout fits and the spotlight is cut', callFits);
 
-  // ---- tour steps 1..3 by tap, then Build from the dock (step 3 waits for the panel)
-  await tap('#tour-next'); await frames(page, 450);
-  await tap('#tour-next'); await frames(page, 450);
-  ok('tour at step 3 (Open Build)', await page.evaluate(() => Tutorial.step === 2));
+  // ---- the tour by tap up to Open Build, then Build from the dock (that step waits for the panel). Steps are found by
+  // id: the first tour is 8 cards since release 1215 (FEEL-1215), the others come later as tips
+  const tourId = () => page.evaluate(() => Tutorial.active ? Tutorial.steps[Tutorial.step].id : null);
+  for (let i = 0; i < 4 && (await tourId()) !== 'build-open'; i++) { await tap('#tour-next'); await frames(page, 450); }
+  ok('tour at Open Build', (await tourId()) === 'build-open', await tourId());
   await shot('tour-3');
   await tap('.rail-btn[data-panel="build"]');
   await page.waitForFunction(() => UI.panel === 'build', { timeout: 3000 }).catch(() => {});
   ok('Build sheet opened from the dock by tap', await page.evaluate(() => UI.panel === 'build' && !document.getElementById('panel-host').hidden));
-  await page.waitForFunction(() => Tutorial.step === 3, { timeout: 3000 }).catch(() => {});
-  ok('tour advanced to step 4 (Docking Bay)', await page.evaluate(() => Tutorial.step === 3));
+  await page.waitForFunction(() => Tutorial.active && Tutorial.steps[Tutorial.step].id === 'dock', { timeout: 3000 }).catch(() => {});
+  ok('tour advanced to the Docking Bay step', (await tourId()) === 'dock', await tourId());
   await frames(page, 500);
   await shot('tour-4-sheet');
   // ---- pick the Docking Bay card: the sheet peeks, the placing strip shows, the spotlight moves to the dock
@@ -81,8 +86,8 @@ const frames = (page, ms) => page.evaluate(ms => new Promise(res => { const t0 =
   await frames(page, 600);
   const after = await page.evaluate(() => Sim.cells().length);
   ok('bracketed cell tap places the Docking Bay', after === before + 1, `${before} -> ${after}`);
-  await page.waitForFunction(() => Tutorial.step === 4, { timeout: 3000 }).catch(() => {});
-  ok('tour advanced to step 5 and lifted the sheet', await page.evaluate(() => Tutorial.step === 4 && !document.getElementById('panel-host').hasAttribute('data-peek')));
+  await page.waitForFunction(() => Tutorial.active && Tutorial.steps[Tutorial.step].id !== 'dock', { timeout: 3000 }).catch(() => {});
+  ok('tour advanced past the dock and lifted the sheet', await page.evaluate(() => Tutorial.active && Tutorial.steps[Tutorial.step].id === 'solar' && !document.getElementById('panel-host').hasAttribute('data-peek')), await tourId());
   await shot('tour-5');
   // ---- skip the rest of the tour by tap, close the sheet by dragging its head down
   await frames(page, 500);   // the card slides to its place on each step (320 ms)
