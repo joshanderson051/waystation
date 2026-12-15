@@ -1603,6 +1603,12 @@ const UI = {
     if (d.treasury) { this.treasurySheet(d); this.refresh(); return; }   // signed in: it went into the Treasury
     if (d.pending && !d.granted) { this.toast(`${item.title || 'Purchase'} recorded. It is applied when your profile loads.`, 'info', { chip: 'Store' }); return; }
     if (!d.granted) return;
+    if (d.pass) {   // the season pass (PASS-1218.md): its keepsakes are in; the premium lane opens in Events
+      if (d.restored) { this.toast(`Restored: ${d.title || 'Season Pass'}`, 'good', { chip: 'Store' }); this.refresh(); return; }
+      this.celebrate('purchase', { sku: d.sku, title: d.title || 'Season Pass', reward: { label: 'The premium lane is open in Missions, Events' } });
+      this.refresh();
+      return;
+    }
     if (d.offer) {   // a special applied to this world: its own content and title
       const g = d.granted, reward = {};
       if (g.am) reward.am = g.am; if (g.credits) reward.credits = g.credits; if (g.items && g.items.length) reward.items = g.items.map(shopItemName);

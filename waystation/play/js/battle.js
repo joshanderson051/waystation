@@ -204,6 +204,15 @@ const Battle = (() => {
     settleQueue(now());
     return { ok: true, cost };
   }
+  // A recruit drive (the season pass and the medal shop, liveops.js): the training queue moves on by up to ms, free. It buys
+  // no unit, level or stat; it only saves waiting, as premium currency may (finishTraining). Returns the ms it saved.
+  function rush(ms) {
+    const b = P(); if (!b || !b.queue.length || !(ms > 0)) return 0;
+    const t = now(), d = Math.min(ms, trainingLeft(t)); if (!(d > 0)) return 0;
+    for (const q of b.queue) q.readyAt -= d;
+    settleQueue(t); Meta._dirty(); emit('queue');
+    return d;
+  }
   function settleQueue(t) {
     const b = P(); if (!b || !b.queue.length) return 0;
     const head = b.queue[0];
@@ -1083,7 +1092,7 @@ const Battle = (() => {
     // money and medals
     refPrice, addMedals, get medals() { return P() ? P().medals : 0; },
     // the army
-    armyCap, armySpace: () => spaceOf(P().army), queuedSpace: () => spaceOf(queued()), unitLevel, unitCost, trainMs, canTrain, train, cancelTraining, finishTraining, trainingLeft, dismiss,
+    armyCap, armySpace: () => spaceOf(P().army), queuedSpace: () => spaceOf(queued()), unitLevel, unitCost, trainMs, canTrain, train, cancelTraining, finishTraining, trainingLeft, rush, dismiss,
     upgradeInfo, upgradeUnit, hero, army: armyNow, get queue() { return P() ? P().queue : []; }, get units() { return P() ? P().army : {}; },
     // defence pieces
     pieceAt, pieces, blocks, defCounts, defLimit, defLevelCap, defCost, defRefund, canPlaceDef, canStandDef: (r, c) => !cellFree(r, c), placeDef, moveDef, upgradeDef, defUpgradeInfo, removeDef,

@@ -808,6 +808,9 @@ const Account = (() => {
     get resetToken() { return resetToken; },                 // the token from ?reset=<token>, until it is used or cleared
     clearResetToken() { resetToken = null; return api; },
     syncNow,
+    // the signed-in account's bearer header, for the store Worker's season pass routes only (store.js; PASS-1218.md): the store
+    // asks the account Worker whether this account already holds the season's pass, so it is never sold twice
+    storeAuth: () => (state.signedIn && session && session.token ? `Bearer ${session.token}` : null),
     treasury: () => treasuryCall('/treasury'),                                   // -> {ok, gold, hours, items, log}
     deposit: body => treasuryCall('/treasury/deposit', body),                    // {game, playerId, sessionId | sandbox} -> {ok, deposited, treasury, duplicate?}
     withdraw: body => treasuryCall('/treasury/withdraw', body),                  // {game, playerId, gold, hours} -> {ok, giftId, treasury}

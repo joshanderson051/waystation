@@ -1,8 +1,10 @@
 // ============================================================
 // BUILD THE AGES — ui/liveops-panel.js: the calendar's face (LIVEOPS-1215.md). The rules and the state are liveops.js.
 // One more tab in the Missions panel, "Events": today's theme with its three tasks and its chest, this week's event with
-// its five milestones, and the season track. The rail's Missions badge counts what is waiting; Next up and the phone's
-// menu carry one row. Nothing opens by itself and nothing here sells: no pop-up, no price, no offer.
+// its five milestones, the season track with the season pass's premium lane beside it, and the medal shop. The rail's
+// Missions badge counts what is waiting; Next up and the phone's menu carry one row. Nothing opens by itself: no pop-up.
+// The one thing sold here is the season pass (PASS-1218.md), and only where Store.pass() says a product is for sale (a
+// store app: only once its store has approved the product); otherwise the premium lane is not drawn at all.
 //
 // Strings are plain English in Port Solace's words and go through a world's lexicon at build time, like panels.js.
 // Loads after hud.js; panels.js and hud.js call it only when it is there (`typeof LiveOpsPanel`).
@@ -15,7 +17,7 @@ const LiveOpsPanel = (() => {
   const on = () => typeof LiveOps !== 'undefined' && !!LiveOps && LiveOps.on === true;
   if (!on()) return { tabs() { return []; }, render() { }, click() { return false; }, badge() { return 0; }, nextUp() { }, menuRow() { return ''; } };
   const MIDDOT = GLYPH.mid;
-  const S = { allSteps: false };
+  const S = { allSteps: false, pass: null, passAt: 0, passBusy: false, again: null };
 
   // ---------------------------------------------------------------- the look: a few rules of its own, added once (style.css untouched)
   function style() {
@@ -42,6 +44,13 @@ const LiveOpsPanel = (() => {
       '.lo-fine{font-size:12px;line-height:1.45;opacity:.78;margin:8px 2px 4px}',
       '.lo-more{display:block;width:100%;min-height:44px;margin:4px 0}',
       '.lo-all{display:flex;justify-content:flex-end;margin:6px 0 2px}',
+      '.lo-prem{display:flex;flex-wrap:wrap;align-items:center;gap:4px;flex-basis:100%;margin-top:2px}',
+      '.lo-tag{display:inline-flex;align-items:center;min-height:20px;padding:1px 7px;border-radius:9px;font-size:12px;font-weight:700;color:#1b1d22;background:var(--gold,#FFC46A)}',
+      '.lo-tag.off{background:rgba(255,255,255,.16);color:inherit;font-weight:400}',
+      '.lo-buy{display:flex;flex-direction:column;gap:6px;margin:6px 0 4px}',
+      '.lo-buy .btn{min-height:44px;width:100%;justify-content:center}',
+      '.lo-shop .lo-n{flex:1 1 auto;min-width:0;font-size:13px;opacity:1;line-height:1.3}',
+      '.lo-shop .lo-n small{display:block;font-size:12px;opacity:.75}',
       '.lo-pts{display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border-radius:9px;font-size:12px;background:rgba(255,255,255,.07);box-shadow:inset 0 0 0 1px rgba(255,255,255,.12)}',
     ].join('\n');
     document.head.appendChild(el);
@@ -60,6 +69,25 @@ const LiveOpsPanel = (() => {
     if (r.pack && packName()) h += `<span class="rchip rose ${size || 'sm'}">${icon('award', 14)}<span>Theme pack: ${esc(packName())}</span></span>`;
     if (r.pts) h += `<span class="lo-pts">+${r.pts} pts</span>`;
     return h;
+  }
+  // the premium lane's reward: its income, Antimatter, Livery, drive or the season's pack
+  function passChips(r, s) {
+    if (!r) return '';
+    const plain = {}, P = s && s.pass;
+    if (r.min) plain.credits = LiveOps.money(r.min);
+    if (r.am && !(r.passPack && P && P.packName)) plain.am = r.am;
+    let h = Overlays.rewardChips(plain, 'sm');
+    if (r.passPack && P && P.packName) h += `<span class="rchip rose sm">${icon('award', 14)}<span>Theme pack: ${esc(P.packName)}</span></span>`;
+    if (r.livery) { const d = (LiveOps.LIVERIES || []).find(l => l.id === r.livery); h += `<span class="rchip rose sm">${icon('ship', 14)}<span>Livery: ${esc(d ? d.name : r.livery)}</span></span>`; }
+    if (r.drives) h += `<span class="rchip ice sm">${icon('clock', 14)}<span>${r.drives} ${esc(P ? P.driveName : 'drive')}</span></span>`;
+    return h;
+  }
+  // the pass's offer, from the store (Store.pass); refreshed at most once a minute while the tab is open
+  function loadPass() {
+    if (S.passBusy || typeof Store === 'undefined' || !Store || typeof Store.pass !== 'function') return;
+    if (S.passAt && Date.now() - S.passAt < 60e3) return;
+    S.passBusy = true;
+    Store.pass().then(r => { S.pass = r && r.ok ? r : null; }).catch(() => { S.pass = null; }).then(() => { S.passBusy = false; S.passAt = Date.now(); if (S.again) S.again(); });
   }
   const packName = () => { try { return LiveOps.packFor ? LiveOps.packFor() : null; } catch (e) { return null; } };
   const meter = (v, goal, hue) => `<div class="mission-prog"><span class="meter ${hue || 'amber'}" style="--p:${(Math.min(1, goal ? v / goal : 0) * 100).toFixed(1)}%"></span><span class="num">${Fmt.n(Math.min(v, goal))} / ${Fmt.n(goal)}</span></div>`;
@@ -106,19 +134,64 @@ const LiveOpsPanel = (() => {
     const into = s.points - s.step * s.stepPts;
     h += `<div class="lo-head" style="--hue:var(--ice)"><span class="lo-ic">${icon('missions', 24)}</span><div><div class="lo-t">Step ${s.step} of ${s.total}</div><div class="lo-s">${Fmt.n(s.points)} points${s.step < s.total ? ` ${MIDDOT} ${Fmt.n(s.stepPts - into)} to the next step` : ` ${MIDDOT} every step reached`}. The track ends with the ${esc(typeof Battle !== 'undefined' && Battle && Battle.on && typeof Battle.word === 'function' ? Battle.word('season', 'Season').toLowerCase() : 'season')}.</div></div></div>`;
     h += meter(s.step < s.total ? into : s.stepPts, s.stepPts, 'ice');
-    const ready = s.steps.filter(x => x.reached && !x.claimed), next = s.steps.filter(x => !x.reached).slice(0, 4);
+    // the season pass: the premium lane is drawn for a pass holder, or where the store sells the pass; else not at all
+    loadPass();
+    const P = s.pass, offer = S.pass && S.pass.season === s.key ? S.pass : null, forSale = offer && !P.owned && !offer.owned && !offer.reason ? offer.products.filter(x => x.forSale) : [];
+    const lane = P.owned || forSale.length > 0 || (offer && offer.owned);
+    if (lane) h += passShelf(s, offer, forSale);
+    const passReady = x => P.owned && x.reached && !x.passClaimed;
+    const ready = s.steps.filter(x => (x.reached && !x.claimed) || passReady(x)), next = s.steps.filter(x => !x.reached).slice(0, 4);
     const list = S.allSteps ? s.steps : ready.concat(next);
     for (const x of list) {
-      h += `<div class="lo-row${x.reached && !x.claimed ? ' ready' : x.claimed ? ' done' : ''}"><span class="lo-n">Step ${x.s}</span><span class="lo-r">${chips(x.reward)}</span>` +
-        (x.claimed ? icon('check', 16) : x.reached ? claimBtn(`data-lo-step="${x.s}"`) : `<span class="lo-lock num">${Fmt.n(x.at)}</span>`) + `</div>`;
+      const can = (x.reached && !x.claimed) || passReady(x), all = x.claimed && (!P.owned || x.passClaimed);
+      const prem = lane ? `<span class="lo-prem"><span class="lo-tag${P.owned ? '' : ' off'}">Pass</span>${passChips(x.pass, s)}${P.owned && x.passClaimed ? icon('check', 14) : ''}</span>` : '';
+      h += `<div class="lo-row${can ? ' ready' : all ? ' done' : ''}"><span class="lo-n">Step ${x.s}</span><span class="lo-r">${chips(x.reward)}${prem}</span>` +
+        (can ? claimBtn(`data-lo-step="${x.s}"`) : all ? icon('check', 16) : x.claimed ? `<span class="lo-lock">${icon('lock', 14)}</span>` : `<span class="lo-lock num">${Fmt.n(x.at)}</span>`) + `</div>`;
     }
     h += `<button type="button" class="btn ghost lo-more" data-lo-more>${S.allSteps ? 'Show fewer steps' : `Show all ${s.total} steps`}</button>`;
-    // PAID LANE (liveops.js PAID_LANE): nothing is drawn while it is null, on purpose. No price, no product, no locked row.
-    if (s.paidLane) h += '';
+    h += shopShelf();
     h += `<p class="lo-fine">Season points: ${s.sources.task} for each task, ${s.sources.chest} for the chest, ${s.sources.milestone} for each milestone, ${s.sources.build} for each build (up to ${s.daily.build} a day)${s.battles ? `, ${s.sources.win} for each battle won (up to ${s.daily.win} a day)` : ''}; up to ${s.daily.all} a day from the day's play. ` +
       `Every reward has a limit per day, week and month, and anything you earned and did not claim is paid when its day, week or month ends. Days, weeks and months follow UTC, so they are the same on every device.</p>`;
     paint(F.body, h, sig, 'lo');
     tickTimers(F.body);
+    S.again = () => { try { render(F, ctx, sig); } catch (e) { /* the panel closed */ } };
+  }
+  // the Season Pass shelf: what the lane holds, the buy buttons (only for sale products), a holder's drives
+  function passShelf(s, offer, forSale) {
+    const P = s.pass;
+    const owned = P.owned || !!(offer && offer.owned);   // account-wide: bought in any game on this account
+    let h = shelf('Season Pass', owned ? 'Owned' : '', { hue: 'var(--gold)', attrs: ' data-lo-pass' });
+    const pack = P.packName ? ` the ${esc(P.packName)} theme pack,` : '';
+    const holds = `A second reward on every step of this month's track: two Liveries (${P.liveries.map(esc).join(' and ')}),${pack} hours of income${s.battles ? `, ${esc(P.driveName)}s` : ''} and Antimatter. Cosmetics and time only: nothing for battles.`;
+    if (P.owned) {
+      h += `<div class="lo-head" style="--hue:var(--gold)"><span class="lo-ic">${icon('award', 24)}</span><div><div class="lo-t">Season Pass ${MIDDOT} ${esc(s.month)}</div><div class="lo-s">${holds}${P.plus ? ' Your 10 extra steps are on the track.' : ''}</div></div></div>`;
+    } else if (offer && offer.owned) {
+      h += `<div class="lo-row lo-shop"><span class="lo-n">Season Pass ${MIDDOT} ${esc(s.month)}<small>Bought in another game on your account. The lane opens here within a minute or two.</small></span><span class="chip good" data-shape="up">Owned</span></div>`;
+    } else {
+      h += `<div class="lo-head" style="--hue:var(--gold)"><span class="lo-ic">${icon('award', 24)}</span><div><div class="lo-t">Season Pass ${MIDDOT} ${esc(s.month)}</div><div class="lo-s">${holds} Steps you have already reached open at once.</div></div></div>`;
+      h += `<div class="lo-buy">` + forSale.map(x => `<button type="button" class="btn ${x.steps ? '' : 'primary'}" data-lo-buy="${esc(x.sku)}">${icon('am', 16)}<span>${x.steps ? `Pass + ${x.steps} steps` : 'Season Pass'} ${MIDDOT} ${esc(x.priceLabel)}</span></button>`).join('') + `</div>`;
+      h += `<p class="lo-fine">One payment for ${esc(s.month)} only; it does not renew. It opens the lane in every game on your account.</p>`;
+    }
+    if (s.battles && P.drives > 0) {
+      h += `<div class="lo-row lo-shop"><span class="lo-n">${esc(P.driveName)}s: ${P.drives}<small>Each takes 2 hours off the training queue</small></span><button type="button" class="btn" data-lo-drive>${icon('clock', 16)}<span>Use one</span></button></div>`;
+    }
+    return h;
+  }
+  // the medal shop: four items this week, one of each, for battle medals (liveops.js medalShop)
+  function shopShelf() {
+    let m; try { m = LiveOps.medalShop(); } catch (e) { m = null; }
+    if (!m || (!m.open && !m.shut)) return '';
+    let h = shelf(`${m.word} shop`, `new items in ${countdown(m.endsAt)}`, { hue: 'var(--rose)', attrs: ' data-lo-shop-shelf' });
+    h += `<p class="lo-fine">You have <b>${Fmt.n(m.medals)} ${esc(medalWord(m.medals))}</b>. Four items a week, one of each; new ones every Monday (UTC).</p>`;
+    if (m.shut) return h + `<p class="lo-fine">The shop opens again when this device's clock reaches this week.</p>`;
+    for (const x of m.items) {
+      const sub = x.kind === 'trial' ? (x.none ? 'Nothing left to try this week' : 'Wear it for three days') : x.kind === 'livery' ? (x.owned ? 'Already yours' : 'Yours for good') : x.kind === 'income' ? `${Fmt.n(LiveOps.money(x.hours * 60))} at your income now` : '2 hours off the training queue';
+      const state = x.bought ? `<span class="chip good" data-shape="up">Bought</span>` : (x.none || x.owned) ? '' :
+        `<button type="button" class="btn${x.afford ? ' primary' : ''}" data-lo-shop="${x.slot}"${x.afford ? '' : ' disabled'}>${icon('award', 16)}<span>${x.price}</span></button>`;
+      h += `<div class="lo-row lo-shop${x.bought ? ' done' : ''}"><span class="lo-n">${esc(x.name)}<small>${esc(sub)}</small></span>${state}</div>`;
+    }
+    if (m.trial) h += `<p class="lo-fine">On trial until ${new Date(m.trial.until).toUTCString().slice(0, 22)} UTC.</p>`;
+    return h;
   }
 
   // ---------------------------------------------------------------- claims: the money and Antimatter fly to the bar, one short note
@@ -135,9 +208,16 @@ const LiveOpsPanel = (() => {
     if (got.goods) parts.push(`${got.goods} units of goods`);
     if (got.medals) parts.push(`${got.medals} ${medalWord(got.medals)}`);
     for (const p of got.packs || (got.pack ? [got.pack] : [])) parts.push(`the ${p} theme pack`);
+    for (const l of got.liveries || (got.livery ? [got.livery] : [])) parts.push(`Livery ${l}`);
+    if (got.drives) parts.push(`${got.drives} ${LiveOps.season() ? LiveOps.season().pass.driveName : 'drive'}${got.drives === 1 ? '' : 's'}`);
     const msg = `${what}: ${parts.length ? parts.join(', ') : 'claimed'}${got.capped ? ' (limit reached for now)' : ''}`;
     ui.toast(msg, got.capped ? 'warn' : 'gold', { icon: 'calendar', ms: 3600 });
     if (typeof ctx.sound !== 'undefined' && ctx.sound && typeof ctx.sound.click === 'function') ctx.sound.click();
+  }
+  // the free step and its pass reward, claimed by one button
+  function mergeGot(a, b) {
+    if (!a || !b) return a || b;
+    return { credits: (a.credits || 0) + (b.credits || 0), am: (a.am || 0) + (b.am || 0), goods: a.goods || 0, medals: a.medals || 0, packs: [a.pack, b.pack].filter(Boolean), liveries: [b.livery].filter(Boolean), drives: b.drives || 0, capped: !!a.capped };
   }
   function click(e, ctx, again) {
     const b = e.target.closest('button'); if (!b) return false;
@@ -146,7 +226,24 @@ const LiveOpsPanel = (() => {
     else if (b.dataset.loTask != null) { got = LiveOps.claimTask(+b.dataset.loTask); what = 'Task'; }
     else if (b.hasAttribute('data-lo-chest')) { got = LiveOps.claimChest(); what = 'All three done'; }
     else if (b.dataset.loMs != null) { got = LiveOps.claimMilestone(+b.dataset.loMs); what = 'Milestone'; }
-    else if (b.dataset.loStep != null) { got = LiveOps.claimStep(+b.dataset.loStep); what = `Step ${b.dataset.loStep}`; }
+    else if (b.dataset.loStep != null) { got = mergeGot(LiveOps.claimStep(+b.dataset.loStep), LiveOps.claimPass ? LiveOps.claimPass(+b.dataset.loStep) : null); what = `Step ${b.dataset.loStep}`; }
+    else if (b.dataset.loBuy) {
+      if (b.disabled || typeof Store === 'undefined') return true;
+      b.disabled = true; if (ctx.sound) ctx.sound.click();
+      Store.purchase(b.dataset.loBuy).then(r => { S.passAt = 0; if (r && !r.ok && r.error && !r.cancelled && r.error !== 'busy' && !r.redirect) ctx.ui.toast(r.message || 'The purchase did not go through', 'warn'); }).catch(() => { }).then(() => { b.disabled = false; again(); });
+      return true;
+    }
+    else if (b.hasAttribute('data-lo-drive')) {
+      const r = LiveOps.useDrive();
+      ctx.ui.toast(r.ok ? `Training moved on by ${Math.round(r.saved / 60000)} minutes` : r.why, r.ok ? 'gold' : 'warn', { icon: 'clock', ms: 3200 });
+      again(); try { ctx.ui.refresh(); } catch (x) { /* the next tick */ } return true;
+    }
+    else if (b.dataset.loShop != null) {
+      const r = LiveOps.buyShop(+b.dataset.loShop);
+      if (r.ok && r.credits) { try { Overlays.fly(b, ctx.ui.anchor('credits'), { n: 8, icon: 'credits', onHit: () => ctx.ui.anchorHit('credits') }); } catch (x) { /* no anchors */ } }
+      ctx.ui.toast(r.ok ? `Bought: ${r.item}` : r.why, r.ok ? 'gold' : 'warn', { icon: 'award', ms: 3200 });
+      again(); try { ctx.ui.refresh(); } catch (x) { /* the next tick */ } return true;
+    }
     else if (b.hasAttribute('data-lo-more')) { S.allSteps = !S.allSteps; if (ctx.sound) ctx.sound.click(); again(); return true; }
     else if (b.dataset.loGo) { if (ctx.sound) ctx.sound.click(); ctx.ui.nextUpGo(b.dataset.loGo); return true; }
     else return false;
