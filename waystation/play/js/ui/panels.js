@@ -394,6 +394,10 @@ function territoryBlock(s, ctx) {
 //    tab strip, scrollable body, optional sticky footer.
 // ------------------------------------------------------------
 const PTAB_ICON = { missions: 'missions', achievements: 'award', ships: 'fleet', species: 'species', artifacts: 'artifact' };
+// QA 1218: a number keeps the word after it on its line ("0 laurels", "3 of 3") and a dot stays at the end of the part before it, so
+// a subtitle that wraps on a phone never leaves a lone figure at a line's end or starts a line with "·".
+// Only spaces in text are touched, never inside a tag.
+const subWrap = html => String(html).replace(/(\d) (?=[^<>]*(?:<|$))/g, '$1&nbsp;').replace(/ · (?=[^<>]*(?:<|$))/g, '&nbsp;· ');   // &nbsp;: innerHTML writes it back the same, so setSub's comparison holds
 function frame(host, spec, ctx) {
   const def = PANEL_DEFS.find(p => p.id === spec.id) || {};
   host.dataset.hue = spec.hue || def.hue || 'amber';
@@ -402,13 +406,13 @@ function frame(host, spec, ctx) {
   const own = spec.id !== 'battle', tabIc = t => own ? `<span class="ptab-ic" aria-hidden="true">${icon(t.icon || PTAB_ICON[t.id] || def.icon || 'award', 16)}</span>` : '';
   const tabs = spec.tabs ? `<div class="panel-tabs" role="tablist">${spec.tabs.map(t => `<button type="button" role="tab" class="ptab${t.id === spec.tab ? ' active' : ''}" data-tab="${t.id}" aria-selected="${t.id === spec.tab}">${tabIc(t)}${esc(t.label)}${t.badge ? `<span class="ptab-badge">${t.badge}</span>` : ''}</button>`).join('')}</div>` : '';
   host.classList.remove('bt-panel');   // the Battle panel's own look must not stay on the panel opened after it
-  host.innerHTML = `<i class="spine"></i><header class="panel-head"><div class="panel-head-main">${own ? `<span class="panel-crest" aria-hidden="true">${icon(def.icon || spec.icon || 'award', 22)}</span>` : ''}<h2 class="panel-title">${esc(spec.title)}</h2><div class="panel-sub micro">${spec.sub || ''}</div></div>` +
+  host.innerHTML = `<i class="spine"></i><header class="panel-head"><div class="panel-head-main">${own ? `<span class="panel-crest" aria-hidden="true">${icon(def.icon || spec.icon || 'award', 22)}</span>` : ''}<h2 class="panel-title">${esc(spec.title)}</h2><div class="panel-sub micro">${subWrap(spec.sub || '')}</div></div>` +
     `<button type="button" class="btn icon ghost panel-close" title="Close (Esc)" aria-label="Close panel">${icon('close', 16)}</button></header>${tabs}<div class="panel-body" tabindex="0"></div>${spec.foot ? '<footer class="panel-foot"></footer>' : ''}`;
   const body = host.querySelector('.panel-body'), foot = host.querySelector('.panel-foot');
   host.querySelector('.panel-close').addEventListener('click', () => ctx.ui.closePanel());
   return {
     body, foot, sub: host.querySelector('.panel-sub'), tabs: host.querySelector('.panel-tabs'),
-    setSub(html) { const s = host.querySelector('.panel-sub'); if (s && s.innerHTML !== html) s.innerHTML = html; },
+    setSub(html) { const s = host.querySelector('.panel-sub'); html = subWrap(html); if (s && s.innerHTML !== html) s.innerHTML = html; },
     setTab(id) { for (const b of $$('.ptab', host)) { const on = b.dataset.tab === id; b.classList.toggle('active', on); b.setAttribute('aria-selected', String(on)); } },
   };
 }
