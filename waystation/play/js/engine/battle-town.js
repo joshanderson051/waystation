@@ -36,8 +36,8 @@ const BattleTown = (() => {
   // a piece's picture as a data address, for the panel's cards (the pack's own picture when it has one)
   const cards = new Map();
   function cardUrl(id, lvl) {
-    const n = Math.max(1, Math.min(3, lvl | 0 || 1)), k = `${id}@${n}@${team()}`; let u = cards.get(k);
-    if (u == null) { try { u = BattlePieces.card(id, n, team(), 160).toDataURL(); } catch (e) { u = ''; } if (u) cards.set(k, u); }
+    const n = Math.max(1, Math.min(3, lvl | 0 || 1)), wl = id === 'wall' && !!BattlePieces.wallCard, set = wl ? wallSet(n) : null, k = `${id}@${n}@${team()}${wl ? '@' + set.n : ''}`; let u = cards.get(k);
+    if (u == null) { try { u = (wl ? BattlePieces.wallCard({ tex: set.tex, img: set.img, lvl: n, look: set.look, colour: team(), scale: BAKE }, 160) : BattlePieces.card(id, n, team(), 160)).toDataURL(); } catch (e) { u = ''; } if (u) cards.set(k, u); }
     return u;
   }
   // which neighbouring cells also hold wall (1 the row above, 2 the column after, 4 the row below, 8 the column before)
@@ -58,25 +58,29 @@ const BattleTown = (() => {
   }
   const openIn = s => (r, c) => !!s && !!s.grid && r >= 0 && r < s.grid.length && c >= 0 && c < s.grid[r].length && !s.grid[r][c] && (!s.plot || (r >= s.plot.r0 && r <= s.plot.r1 && c >= s.plot.c0 && c <= s.plot.c1));
   // The wall textures (art pack group battle, wt_<level>_<kind>) that have loaded, and how many: a wall is drawn again
-  // when another arrives. Fallen stone may be a lower level's.
+  // when another arrives. One set for every level, the world's own (BATTLES.md 25: BattlePieces.kit, BATTLE.walls).
   const hasArt = id => { try { return typeof ARTPACK !== 'undefined' && !!ARTPACK.groups.battle && ARTPACK.groups.battle.ids.includes(id); } catch (e) { return false; } };
+  let KIT = null;
+  const wallKit = () => KIT || (KIT = BattlePieces.kit ? BattlePieces.kit(typeof BATTLE !== 'undefined' ? BATTLE : null, hasArt) : { look: null, ids: {}, img: null });
   function wallSet(lvl) {
-    const tex = {}; let n = 0, img = null;
-    for (const kind of ['face', 'top', 'crown', 'post', 'rubble']) {
-      let id = null; for (let k = lvl; k >= (kind === 'rubble' ? 1 : lvl) && !id; k--) if (hasArt('wt_' + k + '_' + kind)) id = 'wt_' + k + '_' + kind;
-      const u = id ? ST.assets.url('battle', id, 256) : null; if (!u) continue;
+    const K = wallKit(), tex = {}; let n = 0, img = null;
+    for (const [kind, id] of Object.entries(K.ids)) {
+      const u = ST.assets.url('battle', id, 256); if (!u) continue;
       const t = ST.assets.texture(u); if (!t) { ST.assets.load(u); continue; }
       try { tex[kind] = t.source.resource; n++; } catch (e) { /* built instead */ }
     }
-    const u = artUrl('wall', lvl), t = u ? ST.assets.texture(u) : null; if (u && !t) ST.assets.load(u);
-    try { if (t) { img = t.source.resource; n += 10; } } catch (e) { img = null; }
-    return { tex, img, n };
+    if (K.img && !K.ids.face) {                                 // the wall picture's material, only while there is no face texture
+      const u = ST.assets.url('battle', K.img, 256), t = u ? ST.assets.texture(u) : null; if (u && !t) ST.assets.load(u);
+      try { if (t) { img = t.source.resource; n += 10; } } catch (e) { img = null; }
+    }
+    void lvl;
+    return { tex, img, n, look: K.look };
   }
   // one cell of wall, or one half of a gate, as BattlePieces builds it: { cv, tex, geom, n }
   function wallCell(d, part) {
     const set = wallSet(d.lvl), key = (part ? 'gate:' + d.axis + ':' + part : 'wall:' + (d.mask | 0) + ':' + (d.gate | 0)) + ':' + d.lvl + ':' + set.n + ':' + team(); let w = S.walls.get(key);
     if (!w) {
-      const o = { tex: set.tex, img: set.img, lvl: d.lvl, colour: team(), scale: BAKE }, p = part ? BattlePieces.gate(Object.assign(o, { axis: d.axis, part })) : BattlePieces.wall(Object.assign(o, { mask: d.mask | 0, gate: d.gate | 0 }));
+      const o = { tex: set.tex, img: set.img, lvl: d.lvl, look: set.look, colour: team(), scale: BAKE }, p = part ? BattlePieces.gate(Object.assign(o, { axis: d.axis, part })) : BattlePieces.wall(Object.assign(o, { mask: d.mask | 0, gate: d.gate | 0 }));
       w = { cv: p.cv, tex: null, geom: { k: ISO.HW / (BattlePieces.HW * BAKE), ax: p.ax, ay: p.ay }, n: set.n, dy: p.dy || 0 }; S.walls.set(key, w);
     }
     return w;
