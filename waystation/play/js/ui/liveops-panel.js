@@ -139,13 +139,13 @@ const LiveOpsPanel = (() => {
     const r = s.run, live = r && !r.done, word = s.word;
     let h = shelf('Sprint race', live ? `ends in ${countdown(r.endsAt)}` : `${s.left} of ${s.perDay} left today`, { hue: 'var(--rose)', attrs: ' data-lo-race' });
     const goal = r ? r.goal : s.goal;
-    h += `<div class="lo-head" style="--hue:var(--rose)"><span class="lo-ic">${icon('award', 24)}</span><div><div class="lo-t">Race five rival towns to ${Fmt.n(goal)} ${word} served</div>` +
-      `<div class="lo-s">The rivals are <b>computer towns</b>, not players. You have ${s.hours} hours; only ${word} served while the game is open count.</div></div></div>`;
+    h += `<div class="lo-head" style="--hue:var(--rose)"><span class="lo-ic">${icon('award', 24)}</span><div><div class="lo-t">Race five rival stations to ${Fmt.n(goal)} ${word} served</div>` +
+      `<div class="lo-s">The rivals are <b>computer stations</b>, not players. You have ${s.hours} hours; only ${word} served while the game is open count.</div></div></div>`;
     if (r) {
       if (r.done) h += `<p class="lo-fine"><b>${r.prog >= r.goal ? `You finished ${r.placeText}.` : `Time is up: you came ${r.placeText} with ${Fmt.n(r.prog)} of ${Fmt.n(r.goal)}.`}</b></p>`;
       r.field.forEach((x, i) => {
         h += `<div class="lo-race${x.you ? ' you' : ''}" style="--hue:var(--${x.you ? 'amber' : 'rose'})"><span class="lo-pl num">${i + 1}</span>` +
-          `<span class="lo-nm"><b>${esc(x.name)}</b>${x.computer ? '<span class="lo-cpu">Computer town</span>' : ''}</span><span class="lo-v num">${x.done ? `${icon('check', 12)} ` : ''}${Fmt.n(x.prog)} / ${Fmt.n(r.goal)}</span>` +
+          `<span class="lo-nm"><b>${esc(x.name)}</b>${x.computer ? '<span class="lo-cpu">Computer station</span>' : ''}</span><span class="lo-v num">${x.done ? `${icon('check', 12)} ` : ''}${Fmt.n(x.prog)} / ${Fmt.n(r.goal)}</span>` +
           `<span class="lo-bar"><i style="--p:${(Math.min(1, x.prog / Math.max(1, r.goal)) * 100).toFixed(1)}%"></i></span></div>`;
       });
       if (r.done && r.prize && !r.claimed) h += `<div class="lo-row ready"><span class="lo-n">${esc(r.placeText)}</span><span class="lo-r">${chips(r.prize)}</span>${claimBtn('data-lo-race-claim')}</div>`;
