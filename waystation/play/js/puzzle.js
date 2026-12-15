@@ -11,7 +11,8 @@
 //   - voyage:  an expedition brought home, or a colony founded or supplied;
 //   - battle:  a battle won (only where battles are open);
 //   - mission: a mission claimed, or the daily reward.
-// The whole picture pays a prize (PRIZE: two hours of income and 3 Antimatter) once per week; a finished picture whose
+// The whole picture pays a prize (PRIZE: two hours of income and 3 Antimatter, the Antimatter within the calendar's monthly
+// cap, liveops.js CAP_AM_MONTH_ALL) once per week; a finished picture whose
 // prize was not claimed is paid when its week ends. An unfinished picture goes with its week. Nothing opens by itself:
 // the Missions panel's Events tab shows it, the rail badge counts a prize waiting, and a piece gets a short toast.
 //
@@ -185,9 +186,10 @@ const Puzzle = (() => {
     Z.prize = 1; Z.done++;
     const credits = money(PRIZE.min);
     if (credits > 0) Meta.addCredits(credits, 'puzzle');
-    if (PRIZE.am) Meta.addAM(PRIZE.am, 'puzzle');
+    // its Antimatter counts in the calendar's monthly cap (liveops.js CAP_AM_MONTH_ALL), as the sprint race's does
+    const am = !PRIZE.am ? 0 : typeof LiveOps !== 'undefined' && LiveOps && typeof LiveOps.takeAM === 'function' ? LiveOps.takeAM(PRIZE.am, 'puzzle') : (Meta.addAM(PRIZE.am, 'puzzle'), PRIZE.am);
     if (typeof Meta._dirty === 'function') Meta._dirty();
-    return { credits, am: PRIZE.am };
+    return { credits, am };
   }
   function claim() {
     if (!unlocked()) return null;

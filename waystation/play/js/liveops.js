@@ -66,7 +66,8 @@ const LiveOps = (() => {
   const CAPS = { day: { min: 100, am: 1, medals: 6, goods: 12 }, week: { min: 150, am: 8, medals: 0, goods: 10 }, month: { min: 1200, am: 25, medals: 40, goods: 60 } };
   const CAP_AM_MONTH_ALL = 60;                 // Antimatter from the whole calendar in one UTC month, whatever it came from
   // The sprint race: two hours, three starts a UTC day, a goal by town level; only ships served while the game runs count
-  // (a gap of more than `gap` between two ticks, as when the game was closed or the clock jumped, is not counted; a clock
+  // (across a gap of more than `gap` between two ticks, as in a throttled background tab, a closed game or a clock moved on,
+  // the ships count in proportion: gap / the time between the ticks, so a clock jumped an hour adds next to nothing; a clock
   // set back counts nothing until it passes the last moment seen). Its prizes have their own daily ledger (CAPS.sprint)
   // and their Antimatter still counts towards CAP_AM_MONTH_ALL.
   const SPRINT = { ms: 2 * 3600e3, perDay: 3, gap: 60e3, rivals: 5, base: 60, per: 15, minStart: 1 };
@@ -655,15 +656,22 @@ const LiveOps = (() => {
     return 1 + rivalsOf(r).filter(x => (reached ? x.finishAt < at : x.finishAt <= r.end || rivalProg(r, x, r.end) > r.prog)).length;
   }
   const sprintRow = t => { const L = profile().liveops; if (!L.sprint) L.sprint = { key: dayKey(t), starts: 0, paid: ledger(), run: null }; return L.sprint; };
-  // Each tick: the ships served since the last tick count only when the two ticks are close together and inside the race.
+  // Each tick: the ships served since the last tick count for the part of the time between the two ticks that lies inside the
+  // race, and at most `gap` of it: in full when the ticks are close together, in proportion across a longer gap (a throttled
+  // background tab ticks about once a minute), next to nothing across a clock moved on by hours.
+  const sprintCredit = (d, from, to, end) => {
+    if (!(d > 0) || from >= end) return 0;
+    const span = to - from; if (span <= 0) return d;
+    return Math.min(d, Math.round(d * Math.min(SPRINT.gap, Math.min(to, end) - from) / span));
+  };
   function sprintStep(t, c) {
     const L = profile().liveops, s = L.sprint, r = s && s.run; if (!r || r.done) return false;
     const served = c.served, d = Math.max(0, served - r.seen);
     r.seen = served;
     if (t < r.last) return d > 0;                                     // the clock went back: nothing counts until it passes the last moment seen
-    const inRace = t <= r.end && t - r.last <= SPRINT.gap;
+    const got = sprintCredit(d, r.last, t, r.end);
     let changed = d > 0;
-    if (inRace && d > 0 && r.prog < r.goal) { r.prog = Math.min(r.goal, r.prog + d); changed = true; }
+    if (got > 0 && r.prog < r.goal) { r.prog = Math.min(r.goal, r.prog + got); changed = true; }
     if (r.prog >= r.goal) { r.done = 1; r.at = Math.min(t, r.end); r.place = placeOf(r, r.at); finished(r); return true; }
     if (t >= r.end) { r.done = 1; r.at = r.end; r.place = placeOf(r, r.end); finished(r); return true; }   // a jump past the end settles with what was counted
     if (t > r.last) { r.last = t; changed = true; }
@@ -769,8 +777,20 @@ const LiveOps = (() => {
     try { const p = Packs.byId(seasonPack(key)); return p && !Packs.owned(p.id) ? p.name : null; } catch (e) { return null; }
   }
 
+  // Antimatter paid from outside the calendar's own rewards (the picture of the week, puzzle.js): counted in the month's
+  // CAP_AM_MONTH_ALL as the sprint's is. Pays what the cap leaves (0 to n) and returns it.
+  function takeAM(n, reason) {
+    const want = Math.max(0, Math.floor(Number(n) || 0)); if (!want) return 0;
+    const p = profile(), L = p && p.liveops, t = now();
+    if (L && L.month && monthKey(t) > L.month.key) roll(t, counters(p));   // a new month first, so its cap is the one used
+    const M = L && L.month ? L.month : null;                            // a clock set back keeps the month it has (keys only move forward)
+    const a = M ? Math.min(want, Math.max(0, CAP_AM_MONTH_ALL - M.amAll)) : want;
+    if (a > 0) { if (M) M.amAll += a; Meta.addAM(a, reason || 'calendar'); }
+    return a;
+  }
+
   return {
-    on: true, IS_PS, fixup, tick, evaluate, unlocked, UNLOCK_RANK,
+    on: true, IS_PS, fixup, tick, evaluate, unlocked, UNLOCK_RANK, takeAM,
     today, week, season, claimable, claimTask, claimChest, claimMilestone, claimStep, claimAll, money,
     claimPass, useDrive, medalShop, buyShop, trialPack, trialLivery, LIVERIES, hasPass: () => { const M = profile() && profile().liveops && profile().liveops.month; return !!M && hasPass(M.key); },
     sprint, startSprint, claimSprint, canSprint, SPRINT, SPRINT_PRIZES, rivalsOf,

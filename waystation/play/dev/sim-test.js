@@ -1857,11 +1857,11 @@ function testLiveOpsSprint() {
   p.stats.servedTotal += 10; tick(5000);
   check('ships served while the game runs count', L.sprint().run.prog === 10, L.sprint().run.prog);
   p.stats.servedTotal += 100; tick(5 * MIN);
-  check('ships served across a gap (the game closed, or the clock moved on) do not', L.sprint().run.prog === 10, L.sprint().run.prog);
+  check('ships served across a gap of five minutes count for one minute of it (100 -> 20)', L.sprint().run.prog === 30, L.sprint().run.prog);
   const at = W.clock.now; W.clock.now -= HOUR; p.stats.servedTotal += 50; W.tickL(); W.clock.now += 1000; p.stats.servedTotal += 50; W.tickL();
-  check('a clock set back counts nothing', L.sprint().run.prog === 10, L.sprint().run.prog);
+  check('a clock set back counts nothing', L.sprint().run.prog === 30, L.sprint().run.prog);
   W.clock.now = at + 2000; p.stats.servedTotal += 5; W.tickL();
-  check('...and counts again once it passes the last moment seen', L.sprint().run.prog === 15, L.sprint().run.prog);
+  check('...and counts again once it passes the last moment seen', L.sprint().run.prog === 35, L.sprint().run.prog);
   const ev0 = p.liveops.week.extra, c0 = L.claimable();
   p.stats.servedTotal += 500; tick(5000);
   const done = L.sprint().run;
@@ -1880,7 +1880,7 @@ function testLiveOpsSprint() {
   L2.startSprint(); p2.stats.servedTotal += 7; W2.clock.now += 3000; W2.tickL();
   p2.stats.servedTotal += 900; W2.clock.now += 3 * HOUR; W2.tickL();
   const r2 = L2.sprint().run;
-  check('a clock jumped past the end settles the race with what was counted before it', r2.done && r2.prog === 7 && r2.place >= 2, r2);
+  check('a clock jumped past the end settles the race; the jump adds next to nothing (900 ships over 3 hours -> 5)', r2.done && r2.prog === 12 && r2.place >= 2, r2);
   check('the same day and start give the same computer towns', JSON.stringify(L2.rivalsOf(p2.liveops.sprint.run)) === JSON.stringify(L2.rivalsOf(JSON.parse(JSON.stringify(p2.liveops.sprint.run)))));
   W2.clock.now = MON + 2 * DAY + HOUR; W2.tickL();
   check('an unclaimed prize is paid when the day ends, and the day\'s starts come back', p2.liveops.sprint.run.claimed === 1 && L2.sprint().left === 3);
@@ -1891,6 +1891,17 @@ function testLiveOpsSprint() {
   const bad2 = JSON.parse(json); bad2.liveops.sprint.run = Object.assign({}, bad2.liveops.sprint.run, { end: 9e15, prog: 1e9 });
   W2.Meta.import(JSON.stringify(bad2)); const r3 = W2.Meta.profile.liveops.sprint.run;
   check('a race\'s end is always two hours after its start, its progress never past the goal', r3.end === r3.start + 2 * HOUR && r3.prog <= r3.goal, r3);
+  // release 1218 review: a throttled background tab ticks about once a minute; its ships count in proportion, not dropped
+  const W3 = liveWorld({ start: MON + 2 * DAY }), L3 = W3.L, p3 = W3.Meta.profile, t3 = (ms, n) => { p3.stats.servedTotal += n; W3.clock.now += ms; W3.tickL(); };
+  L3.startSprint();
+  for (let i = 0; i < 4; i++) t3(75e3, 10);
+  check('ticks 75 s apart (a throttled tab): 10 ships each count as 8, not 0', L3.sprint().run.prog === 32, L3.sprint().run.prog);
+  for (let i = 0; i < 3; i++) t3(61e3, 6);
+  check('ticks 61 s apart: every ship counts (6 of 6 each)', L3.sprint().run.prog === 50, L3.sprint().run.prog);
+  t3(HOUR, 20);
+  check('a clock moved on an hour still counts next to nothing (20 ships -> 0)', L3.sprint().run.prog === 50, L3.sprint().run.prog);
+  const r4 = p3.liveops.sprint.run; t3(r4.end - 30e3 - W3.clock.now, 0); t3(60e3, 10);
+  check('a tick just after the end counts only the part inside the race (30 of 60 s: 10 -> 5) and settles it', r4.done && r4.prog === 55 && r4.at === r4.end, r4);
 }
 // ============================================================ raid or ranked (BATTLES.md section 26; js/battle.js)
 async function testBattleModes() {
@@ -2458,6 +2469,26 @@ function testColonyReview() {
 
 // ============================================================ realms-1218: the landmark puzzle (puzzle.js) and colonies v2 (colonies.js)
 const PUZZLE_SRC = (() => { const f = path.join(ROOT, 'puzzle.js'); return fs.existsSync(f) ? [{ f: 'puzzle.js', code: fs.readFileSync(f, 'utf8') }] : null; })();
+// release 1218 review: the picture's Antimatter counts in the calendar's monthly cap (CAP_AM_MONTH_ALL), as the sprint's does
+function testPuzzleCap() {
+  sec('Realms 1b. The picture of the week\'s Antimatter counts in the monthly cap CAP_AM_MONTH_ALL');
+  if (!PUZZLE_SRC) { console.log('  (no puzzle.js here: skipped)'); return; }
+  const W = liveWorld({ extra: PUZZLE_SRC }), Z = W.G('Puzzle'), L = W.L, p = W.Meta.profile, ck = W.clock;
+  const tick = () => { Z._reset(); Z.tick(ck.now); };
+  const whole = () => { tick(); p.puzzle.got = 12; p.puzzle.prize = 0; };
+  whole(); let am = p.am, a0 = p.liveops.month.amAll, g = Z.claim();
+  check('under the cap: 3 Antimatter, added to the month\'s count', g && g.am === 3 && p.am === am + 3 && p.liveops.month.amAll === a0 + 3, { g, amAll: p.liveops.month.amAll });
+  p.liveops.month.amAll = L.CAP_AM_MONTH_ALL - 1;
+  ck.now += 7 * DAY; whole(); am = p.am; const cr = W.Sim.state.credits; g = Z.claim();
+  check('one short of the cap: 1 Antimatter, the cap reached; the income in full', g && g.am === 1 && p.am === am + 1 && p.liveops.month.amAll === L.CAP_AM_MONTH_ALL && g.credits > 0 && W.Sim.state.credits === cr + g.credits, { g, amAll: p.liveops.month.amAll });
+  ck.now += 7 * DAY; tick();
+  if (p.liveops.month.key === L.keys(ck.now).month) {
+    whole(); am = p.am; g = Z.claim();
+    check('at the cap: no Antimatter, the income still paid', g && g.am === 0 && p.am === am && g.credits > 0, g);
+  }
+  ck.now = Date.UTC(2027, 0, 11, 12); whole(); am = p.am; g = Z.claim();
+  check('a new month: the cap starts again (3 Antimatter, counted in January)', g && g.am === 3 && p.am === am + 3 && p.liveops.month.key === '2027-01' && p.liveops.month.amAll === 3, { g, month: p.liveops.month.key, amAll: p.liveops.month.amAll });
+}
 function testPuzzle() {
   sec('Realms 1. The picture of the week: pieces from play, daily caps, the prize, UTC weeks, the clock');
   if (!PUZZLE_SRC) { console.log('  (no puzzle.js here: skipped)'); return; }
@@ -2607,7 +2638,7 @@ function testColoniesV2() {
   console.log(`Port Solace v2 sim-test  (${FILES.join(', ')})`);
   const tests = [testNewProfileAndTutorial, testHoppers, testOffline, testExpeditions, testMissions, testDaily, testRanks, testSectors, testExportImportAndReset, testMigration, testV1Sim, testStore, testConvoyAndMisc, testShippedPreset, testPlots, testAchievements, testLiveries, testMigrateScript, testImportPage, testGifts, testTreasuryStore, testRecovery, testBattleModes, testFort];
   tests.push(testColonies, testColonyDay, testColonyReview);
-  tests.push(testPuzzle, testColoniesV2);   // realms-1218: js/puzzle.js, colonies v2
+  tests.push(testPuzzle, testPuzzleCap, testColoniesV2);   // realms-1218: js/puzzle.js, colonies v2
   tests.push(testLiveOpsCalendar, testLiveOpsDays, testLiveOpsWeeks, testLiveOpsSeason, testLiveOpsCaps, testSeasonPass, testMedalShop, testLiveOpsSprint);   // js/liveops.js
   for (const t of tests) {
     try { await t(); } catch (e) { results.fail++; results.failures.push(`${t.name}: threw ${e && e.stack}`); console.log(`  THREW ${e && e.stack}`); }

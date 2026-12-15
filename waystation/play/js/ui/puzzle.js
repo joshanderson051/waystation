@@ -83,7 +83,7 @@ const PuzzlePanel = (() => {
     const got = Puzzle.claim();
     if (!got) { ctx.ui.toast('Nothing to claim there yet', 'warn'); return true; }
     try { Overlays.fly(b, ctx.ui.anchor('credits'), { n: 8, icon: 'credits', onHit: () => ctx.ui.anchorHit('credits') }); Overlays.fly(b, ctx.ui.anchor('am'), { n: 6, icon: 'am', hue: 'am', onHit: () => ctx.ui.anchorHit('am') }); } catch (x) { /* no anchors on this layout */ }
-    ctx.ui.toast(`Picture of the week: ${Fmt.n(got.credits)} credits, ${got.am} AM`, 'gold', { icon: 'award', ms: 3600 });
+    ctx.ui.toast(`Picture of the week: ${Fmt.n(got.credits)} credits${got.am ? `, ${got.am} AM` : ''}`, 'gold', { icon: 'award', ms: 3600 });
     if (ctx.sound && typeof ctx.sound.click === 'function') ctx.sound.click();
     again();
     try { ctx.ui.refresh(); } catch (x) { /* the next tick */ }

@@ -467,6 +467,9 @@ const Store = (() => {
   // 7.2 Store.grant: idempotent by grantId. Returns {granted, pending?, duplicate?}.
   function applyGrant(entry, grantId, mode) {
     if (isRecorded(grantId)) return { granted: false, duplicate: true };
+    // a season pass grants only its season's keepsakes: with no content known it is not applied, and its id is not recorded,
+    // so the next claim or restore (which names the content) still brings it
+    if (isPassEntry(entry)) return { granted: false, unknown: true };
     const m = meta();
     if (!m) {
       const queue = pendingQueue();
@@ -486,6 +489,7 @@ const Store = (() => {
       const entry = findEntry(item.sku);
       if (!entry) { warn(`Dropped a queued grant for unknown sku "${item.sku}".`); continue; }
       if (historyHas(item.grantId) || ledger().some(g => g.grantId === item.grantId)) continue;
+      if (isPassEntry(entry) && !(item.content && hasContent(cleanContent(item.content)))) continue;   // never an empty pass (applyGrant)
       const granted = item.content
         ? contentViaMeta(m, entry, item.grantId, item.mode || 'sandbox', cleanContent(item.content), item.offer || null)
         : grantViaMeta(m, entry, item.grantId, item.mode || 'sandbox');
@@ -757,6 +761,10 @@ const Store = (() => {
     rememberGrant({ grantId, sku: entry.sku, mode: 'treasury', at: Date.now(), ...(offerId ? { offer: offerId } : {}) });
   }
 
+  // A deposit refused for good (the purchase is not this player's, not a Treasury purchase, a sandbox one on live, refunded):
+  // anything else (offline, the account Worker busy, the grant not there yet, a sign-in to renew) may get through later.
+  const DEPOSIT_FINAL = new Set(['grant-mismatch', 'no-content', 'bad-session', 'sandbox-off', 'bad-sandbox', 'unknown-sku', 'offer-unavailable', 'refunded']);
+  const WAITING_MSG = 'Your Season Pass is paid and safe. It goes to your account as soon as your Treasury can be reached; the game tries again when it next opens.';
   // Where a purchase goes. Signed in: the Treasury, then the HUD asks whether to bring it here. Not signed in, or the deposit
   // did not succeed: this world, exactly as before (a special brings its content, a regular sku its grant).
   // o = { offer: {id, title} | null, content (a special's, from the claim or the offer), sandbox: true for a sandbox grant }
@@ -775,6 +783,11 @@ const Store = (() => {
         const m = meta(), here = pass && m ? grantItems(m, deposited.items || [], grantId, 'treasury') : [];
         return { ...base, granted: false, treasury: true, deposited, balance: d.treasury, duplicate: d.duplicate, ...(pass ? { items: here, alreadyOwned: d.alreadyOwned || [] } : {}) };
       }
+      // A season pass is the account's, never this city's alone (the account could then buy it again in another game): a
+      // deposit that did not get through is tried again (the claim stays in flight; resume() and a store app's pending()
+      // come back to it), and a refunded one brings nothing. Other refusals of the deposit fall back to this world as before.
+      if (pass && !o.sandbox && d.why === 'refunded') return { ...base, granted: false, refunded: true };
+      if (pass && !o.sandbox && !DEPOSIT_FINAL.has(d.why)) return { ...base, granted: false, waiting: true, why: d.why || 'error' };
     }
     const r = content && hasContent(content) && (offerId || pass) ? applyContent(entry, grantId, mode, content, offerId) : applyGrant(entry, grantId, mode);
     return { ...base, granted: r.granted, pending: !!r.pending, ...(r.duplicate ? { duplicate: true } : {}) };
@@ -893,6 +906,12 @@ const Store = (() => {
       const content = offerId ? (data.content && typeof data.content === 'object' ? data.content : offer && offer.id === offerId ? offer.content : null) : isPassEntry(e) && data.content && typeof data.content === 'object' ? data.content : null;
       const payload = data.local ? { ...(content && hasContent(content) && offerId ? applyContent(e, data.grantId, 'native', content, offerId) : applyGrant(e, data.grantId, 'native')), sku: e.sku, mode: 'native', grantId: data.grantId, ...(off ? { offer: off.id, title: off.title } : {}) }
         : await settle(e, data.grantId, 'native', { offer: off, content });
+      if (payload.waiting) {   // a season pass whose deposit has not got through: the store keeps offering it (pending()) until it has
+        writeJson(KEYS.inflight, known);
+        const wait = { ...payload, error: 'treasury-waiting', message: WAITING_MSG };
+        emit('purchase', wait);
+        return { ok: false, ...wait };
+      }
       try { await nativeStore().finish(proof); } catch (err) { /* finished again from pending() next time */ }
       clearInflight();
       emit('purchase', payload);
@@ -1006,6 +1025,12 @@ const Store = (() => {
       // a reload during the deposit claims again (claim, deposit and the local grant are each idempotent by session)
       writeJson(KEYS.inflight, { ...known, sku: entry.sku, sessionId, unclaimed: true, at: known.at || Date.now() });
       const payload = await settle(entry, sessionId, 'stripe', { offer, content });
+      if (payload.waiting) {   // a season pass whose deposit has not got through: claimed again on the next resume()
+        adPurchase(sessionId, entry.sku, data);
+        const wait = { ...payload, error: 'treasury-waiting', message: WAITING_MSG };
+        emit('purchase', wait);
+        return { handled: true, ok: false, ...wait, ...extra };
+      }
       clearInflight();
       adPurchase(sessionId, entry.sku, data);
       emit('purchase', payload);
@@ -1076,6 +1101,7 @@ const Store = (() => {
         }
         // a special restores with its own content when the store lists it; restore stays in this world, as before
         const offerId = typeof g.offer === 'string' && OFFER_RE.test(g.offer) ? g.offer : null, content = (offerId || isPassEntry(entry)) && g.content ? cleanContent(g.content) : null;
+        if (isPassEntry(entry) && !(content && hasContent(content))) { waiting++; continue; }   // an older store that names no content: not applied empty
         const { granted, pending } = content && hasContent(content) && (offerId || isPassEntry(entry)) ? applyContent(entry, g.grantId, 'stripe', content, offerId) : applyGrant(entry, g.grantId, 'stripe');
         const payload = { sku: entry.sku, granted, mode: 'stripe', grantId: g.grantId, pending: !!pending, restored: true, ...(offerId ? { offer: offerId } : {}) };
         applied.push(payload);
