@@ -2197,6 +2197,18 @@ body:not([data-battle]) .rail-btn[data-panel="battle"] { display: none; }
 .bt-seek-art { display: grid; place-items: center; width: 84px; height: 84px; border-radius: 50%; color: var(--amber-hi); background: radial-gradient(circle, rgba(233,162,59,.24), transparent 70%); border: 1px solid color-mix(in srgb, var(--amber) 50%, transparent); box-shadow: 0 0 24px rgba(233,162,59,.22); }
 .bt-seek-title { font: 700 20px/1.1 var(--font-cond); letter-spacing: .05em; text-transform: uppercase; color: var(--ivory); }
 .bt-seek-text { margin: 0; max-width: 34em; color: var(--ink-2); font-size: 13px; line-height: 1.4; }
+/* raid or ranked (BATTLES.md section 26): two big buttons over the rival, one plain line under them */
+.bt-mode { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 10px 0 0; }
+.bt-mode-btn { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 52px; padding: 8px 10px; border-radius: 6px; border: 1px solid var(--edge); background: rgba(0,0,0,.28); color: var(--ink-2); text-align: left; cursor: pointer; font: inherit; }
+.bt-mode-btn > .ic { flex: none; }
+.bt-mode-btn > span { display: grid; gap: 2px; min-width: 0; }
+.bt-mode-btn b { font: 700 15px/1.1 var(--font-display); letter-spacing: .04em; text-transform: uppercase; color: var(--ivory); overflow-wrap: anywhere; }
+.bt-mode-btn small { font-size: 12px; line-height: 1.25; color: var(--ink-2); }
+.bt-mode-btn.on { border-color: var(--amber); background: radial-gradient(90% 120% at 50% 0%, rgba(233,162,59,.24), transparent 70%), rgba(0,0,0,.32); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--amber) 55%, transparent); color: var(--ink); }
+.bt-mode-btn.on > .ic { color: var(--amber-hi); }
+.bt-mode-btn:disabled { opacity: .55; cursor: default; }
+.bt-mode-btn:focus-visible { outline: 2px solid var(--amber-hi); outline-offset: 2px; }
+.bt-mode-note { margin-top: 6px; }
 .btn.bt-wide { width: 100%; min-height: 46px; font-size: 15px; margin-top: 4px; }
 .bt-rival { margin: 4px 0; border-radius: 6px; border: 1px solid color-mix(in srgb, var(--bt-team) 55%, var(--edge)); background: linear-gradient(180deg, var(--glass-3), var(--glass-2)); overflow: hidden; box-shadow: 0 6px 18px rgba(0,0,0,.35); }
 .bt-thumb { position: relative; aspect-ratio: 25 / 14; background: #0b0d10; border-bottom: 1px solid var(--edge); }

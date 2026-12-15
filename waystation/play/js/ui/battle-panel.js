@@ -123,6 +123,7 @@ const BattlePanel = (() => {
     space: 'The camp is full', money: 'Not enough credits', medals: `Not enough ${W('medals', 'Medals').toLowerCase()}`, town: 'The station must grow first', max: 'Already at the top level',
     count: 'No more of these at this station level', building: 'A module stands there', piece: 'A defence already stands there', plot: 'That space is not yours yet', off: 'Not there',
     empty: 'Train an army first', army: 'This army cannot launch', expired: 'That station has moved on. Find another.', gone: 'That raid can no longer be answered', offline: 'The service could not be reached. Try again in a moment.', view: 'The battle could not be opened. Try again.', fighting: 'A battle is under way',
+    'ranked-used': `Today's ranked battles are all fought. ${W('raidMode', 'Raid')}s are unlimited`,
   };
   const why = r => WHY[r && r.why] || 'That cannot be done';
   const toast = (msg, kind, o) => (M.ui ? M.ui.toast(msg, kind || '', Object.assign({ chip: W('battle', 'Battle') }, o)) : null);
@@ -177,17 +178,35 @@ const BattlePanel = (() => {
         (s.est ? `<div class="bt-scout-row"><span class="micro">A plain attack with this army</span><span class="bt-scout-est">${stars(s.est.stars, 14)}<b class="num">${s.est.pct}%</b></span></div>` : '') + `</div>`;
     };
 
+    // ---------------------------------------------------------- raid or ranked (BATTLES.md section 26)
+    // Two big buttons over the rival: a raid (as many as you like, no trophies, the other town loses nothing) or a ranked
+    // battle (trophies, a few a day). One plain line says what the chosen one means and what is left of it today.
+    const modeName = md => (md === 'raid' ? W('raidMode', 'Raid') : W('rankedMode', 'Ranked'));
+    const plural = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
+    const modeBar = () => {
+      const md = Battle.mode(), rk = Battle.ranked(), rd = Battle.raidLeft(), tr = esc(String(W('trophies', 'Trophies')).toLowerCase());
+      const seg = (id, sub) => `<button type="button" class="bt-mode-btn${md === id ? ' on' : ''}" data-mode="${id}" aria-pressed="${md === id}"${Battle.fighting ? ' disabled' : ''}>${glyph(id === 'raid' ? 'scout' : 'battle', 16)}<span><b>${esc(modeName(id))}</b><small>${sub}</small></span></button>`;
+      const line = md === 'raid'
+        ? `<b>${esc(modeName('raid'))}:</b> as many as you like. No ${tr} won or lost, and the other side loses nothing. ${rd.full ? `Full spoils for ${plural(rd.full, 'more win')} today.` : rd.half ? `Half spoils for ${plural(rd.half, 'more win')} today.` : 'No more spoils today: practice only.'}`
+        : rk.left ? `<b>${esc(modeName('ranked'))}:</b> ${tr} won and lost. ${rk.left} of ${rk.allowance} left today. Rivals are matched by ${tr} and ${esc(place())} level, never by what anyone bought.`
+          : `<b>All ${rk.allowance} ${esc(String(modeName('ranked')).toLowerCase())} battles are fought today.</b> More in ${countdown(rk.resetsAt)}. ${esc(modeName('raid'))}s are unlimited.`;
+      return `<div class="bt-mode" role="group" aria-label="Battle mode">${seg('raid', `No ${tr} at stake`)}${seg('ranked', rk.left ? `${rk.left} of ${rk.allowance} left today` : 'None left today')}</div>` +
+        `<p class="bt-note bt-mode-note${md === 'ranked' && !rk.left ? ' warn' : ''}"><span>${line}</span></p>`;
+    };
+
     // ---------------------------------------------------------- Attack
     // Whose base it is, said plainly (BATTLES.md section 22): a practice fort the game built for this rank, or another
     // player's. And, until the first battle has been fought, one plain line on what to do.
     const place = () => (typeof Fort !== 'undefined' && Fort.on ? Fort.word().toLowerCase() : N.town);
     const rivalKind = m => (m.practice ? `Practice ${esc(place())}` : m.base && m.base.fort ? `Another player\u2019s ${esc(place())}` : `Another player\u2019s ${N.town}`);
     const rivalWhy = m => {
-      const lg = BC.league(m.opponent.trophies), P = Battle.PRACTICE, left = m.practice ? Battle.practiceLeft() : null;
-      const who = m.practice ? `<b>Practice</b> ${esc(place())}, built by the game for your rank (${esc(lg.name)}, ${Fmt.n(m.opponent.trophies)} ${esc(W('trophies', 'Trophies').toLowerCase())}) because no other player of your rank is free to attack just now.${left && left.full ? ` Full spoils for ${left.full} more win${left.full === 1 ? '' : 's'} today.` : left && left.half ? ` Half spoils for ${left.half} more win${left.half === 1 ? '' : 's'} today.` : left ? ' Trophies only for the rest of today.' : ''}`
+      const raid = m.mode === 'raid', lg = BC.league(m.opponent.trophies), P = Battle.PRACTICE, left = m.practice && !raid ? Battle.practiceLeft() : null;
+      const who = raid ? (m.practice ? `<b>Practice</b> ${esc(place())}, built by the game at your ${esc(place())} level because no other player's is free to ${esc(String(modeName('raid')).toLowerCase())} just now.`
+          : `<b>Another player\u2019s</b> ${m.base && m.base.fort ? esc(place()) : N.town}, at a level near your own. A ${esc(String(modeName('raid')).toLowerCase())} changes nothing for them: no ${esc(String(W('trophies', 'Trophies')).toLowerCase())} move and nothing of theirs is taken.`)
+        : m.practice ? `<b>Practice</b> ${esc(place())}, built by the game for your rank (${esc(lg.name)}, ${Fmt.n(m.opponent.trophies)} ${esc(W('trophies', 'Trophies').toLowerCase())}) because no other player of your rank is free to attack just now.${left && left.full ? ` Full spoils for ${left.full} more win${left.full === 1 ? '' : 's'} today.` : left && left.half ? ` Half spoils for ${left.half} more win${left.half === 1 ? '' : 's'} today.` : left ? ' Trophies only for the rest of today.' : ''}`
         : `<b>Another player\u2019s</b> ${m.base && m.base.fort ? esc(place()) : N.town}: they built it themselves (${esc(lg.name)}, ${Fmt.n(m.opponent.trophies)} ${esc(W('trophies', 'Trophies').toLowerCase())}). Nothing they have is taken: you win ${esc(W('trophies', 'Trophies').toLowerCase())} and spoils from the game.`;
       const first = Battle.firstSteps() ? `<p class="bt-note bt-coach1">${icon('info', 14)}<span>Your first battle: look it over, then press ${esc(W('attack', 'Attack'))}. Tap the glowing ${esc(W('ground', 'ground'))} at its edge to send your ${esc(String(W('units', 'soldiers')).toLowerCase())} in; they fight on their own. Destroy half of it, or its ${esc(m.base && m.base.fort && typeof Fort !== 'undefined' ? Fort.nameOf('keep').toLowerCase() : 'centre')}, for a star.</span></p>` : '';
-      return `<p class="bt-note bt-who${m.practice ? ' practice' : ''}">${glyph(m.practice ? 'scout' : 'battle', 14)}<span>${who}</span></p>` + first;
+      return `<p class="bt-note bt-who${m.practice || raid ? ' practice' : ''}">${glyph(m.practice ? 'scout' : 'battle', 14)}<span>${who}</span></p>` + first;
     };
     const campLine = () => {
       const used = Battle.armySpace(), cap = Battle.armyCap(), q = Battle.queuedSpace();
@@ -198,20 +217,22 @@ const BattlePanel = (() => {
       const m = Battle.match, can = Battle.canAttack(), shield = Battle.shieldUntil, pend = Battle.pending;
       let h = crest() + defendEntry();                        // the way to the defences, on the first view (section 17)
       if (pend) h += `<p class="bt-note warn">${icon('warn', 14)}<span>${pend === 1 ? 'A result is' : `${pend} results are`} still to reach the service. ${pend === 1 ? 'It is' : 'They are'} kept and sent again.</span></p>`;
-      if (shield) h += `<p class="bt-note">${glyph('shield', 14)}<span>${esc(W('truce', 'Shield'))}: nobody can attack this station for ${countdown(shield)}. Attacking ends it.</span></p>`;
-      h += stepsCard();
+      if (shield) h += `<p class="bt-note">${glyph('shield', 14)}<span>${esc(W('truce', 'Shield'))}: nobody can attack this station for ${countdown(shield)}. A ${esc(String(modeName('ranked')).toLowerCase())} attack ends it; a ${esc(String(modeName('raid')).toLowerCase())} does not.</span></p>`;
+      h += stepsCard() + modeBar();
       if (!m) {
-        h += `<div class="bt-seek"><div class="bt-seek-art">${glyph('battle', 44)}</div><div class="bt-seek-title">${esc(W('findRival', 'Find a Rival'))}</div>` +
-          `<p class="bt-seek-text">A station near your own ${esc(W('trophies', 'Trophies').toLowerCase())}. Look it over, then send your army in. Nothing in your own station is ever at risk.</p>` +
-          `<button type="button" class="btn big primary bt-wide" data-act="find"${M.busy ? ' disabled' : ''}>${glyph('find', 16)}<span>${esc(W('findRival', 'Find a Rival'))}</span></button></div>`;
+        const md = Battle.mode(), used = md === 'ranked' && !Battle.ranked().left;
+        h += `<div class="bt-seek"><div class="bt-seek-art">${glyph(md === 'raid' ? 'scout' : 'battle', 44)}</div><div class="bt-seek-title">${esc(W('findRival', 'Find a Rival'))}</div>` +
+          `<p class="bt-seek-text">${md === 'raid' ? `A ${esc(place())} near your own level, for a ${esc(String(modeName('raid')).toLowerCase())}: nothing is at stake on either side.` : `A station near your own ${esc(W('trophies', 'Trophies').toLowerCase())}.`} Look it over, then send your army in. Nothing in your own station is ever at risk.</p>` +
+          (used ? `<button type="button" class="btn big primary bt-wide" data-mode="raid">${glyph('scout', 16)}<span>${esc(modeName('raid'))} instead</span></button></div>`
+            : `<button type="button" class="btn big primary bt-wide" data-act="find"${M.busy ? ' disabled' : ''}>${glyph('find', 16)}<span>${esc(W('findRival', 'Find a Rival'))}</span></button></div>`);
       } else {
         const o = m.opponent, lg = BC.league(o.trophies);
         h += `<div class="bt-rival"><div class="bt-thumb" data-thumb="${esc(m.id)}"></div>` +
-          `<div class="bt-rival-head">${badge(lg, 40)}<div class="bt-rival-main"><span class="bt-rival-kind micro">${rivalKind(m)}</span><div class="bt-rival-name">${emb(o.name, 22)}${esc(o.name)}</div>${m.revenge ? `<span class="bt-rev-mark">${glyph('revenge', 12)}Revenge</span>` : ''}<div class="bt-rival-sub micro">${esc(o.league || lg.name)} ${MIDDOT} ${esc(W('townCentre', 'Station'))} level ${m.base.level}</div></div>${Battle.canReport({ kind: 'rival' }) ? flag('rival') : ''}${troph(o.trophies)}</div>` +
+          `<div class="bt-rival-head">${badge(lg, 40)}<div class="bt-rival-main"><span class="bt-rival-kind micro">${rivalKind(m)} ${MIDDOT} ${esc(modeName(m.mode))}</span><div class="bt-rival-name">${emb(o.name, 22)}${esc(o.name)}</div>${m.revenge ? `<span class="bt-rev-mark">${glyph('revenge', 12)}Revenge</span>` : ''}<div class="bt-rival-sub micro">${esc(o.league || lg.name)} ${MIDDOT} ${esc(W('townCentre', 'Station'))} level ${m.base.level}</div></div>${Battle.canReport({ kind: 'rival' }) ? flag('rival') : ''}${troph(o.trophies)}</div>` +
           rivalWhy(m) +
           `<div class="bt-pays"><div class="bt-pays-row head"><span class="tile-lbl">${esc(W('victory', 'Victory'))} pays</span></div>` +
-          m.loot.map((l, i) => `<div class="bt-pays-row">${stars(i + 1, 14)}<span class="bt-pays-loot">${troph(l.trophies != null ? l.trophies : m.win, true)}${coin(l.money)}${medal(l.medals)}</span></div>`).join('') +
-          `<div class="bt-pays-row foot"><span class="tile-lbl">${esc(W('defeat', 'Defeat'))}</span>${troph(m.lose, true)}</div></div>` + scoutCard(m) +
+          m.loot.map((l, i) => `<div class="bt-pays-row">${stars(i + 1, 14)}<span class="bt-pays-loot">${m.mode === 'raid' ? '' : troph(l.trophies != null ? l.trophies : m.win, true)}${coin(l.money)}${medal(l.medals)}</span></div>`).join('') +
+          `<div class="bt-pays-row foot"><span class="tile-lbl">${esc(W('defeat', 'Defeat'))}</span>${m.mode === 'raid' ? '<span class="micro">Nothing lost</span>' : troph(m.lose, true)}</div></div>` + scoutCard(m) +
           `<div class="bt-actions"><button type="button" class="btn big" data-act="next"${M.busy ? ' disabled' : ''}><span>${esc(W('next', 'Next'))}</span>${coin(Battle.nextFee())}</button>` +
           (can.ok || can.why !== 'empty' ? `<button type="button" class="btn big primary bt-go" data-act="attack"${M.busy || Battle.fighting ? ' disabled' : ''}>${glyph('battle', 18)}<span>${esc(W('attack', 'Attack'))}</span></button>` : `<button type="button" class="btn big primary bt-go bt-train-first" data-tabgo="army"><span>${esc(W('train', 'Train'))} an army</span></button>`) + `</div>` +
           (can.ok ? '' : `<p class="bt-note warn">${icon('warn', 14)}<span>${can.why === 'empty' ? 'You have no ' + esc(String(W('units', 'troops')).toLowerCase()) + ' yet. Train an army in the ' + esc(W('army', 'Army')) + ' tab, then come back to attack this station.' : esc(why(can))}</span></p>`) + `</div>`;
@@ -418,7 +439,7 @@ const BattlePanel = (() => {
         const def = e.kind === 'defence', good = def ? e.stars === 0 : e.stars > 0, flagged = !!e.real && Battle.canReport({ kind: 'log', id: e.id });
         const fresh = def && Battle.isNew(e.id), rev = def && Battle.canRevenge(e), play = !!(e.replay || e.server != null);
         h += `<div class="bt-log ${good ? 'good' : 'bad'}${flagged ? ' flagged' : ''}${rev && play ? ' two' : ''}"><i class="spine"></i><span class="bt-log-ic">${glyph(def ? 'shield' : 'battle', 20)}</span>` +
-          `<div class="bt-def-main"><div class="bt-unit-name">${esc(e.name || '')}${fresh ? ' <span class="bt-new">New</span>' : ''}</div><div class="bt-log-sub micro">${def ? 'Raided your station' : 'You attacked'} ${MIDDOT} ${esc(Fmt.ago ? Fmt.ago(Date.now() - e.at) : ago(e.at))}</div>` +
+          `<div class="bt-def-main"><div class="bt-unit-name">${esc(e.name || '')}${fresh ? ' <span class="bt-new">New</span>' : ''}</div><div class="bt-log-sub micro">${def ? 'Raided your station' : e.mode === 'raid' ? `${esc(modeName('raid'))}, no ${esc(String(W('trophies', 'Trophies')).toLowerCase())}` : 'You attacked'} ${MIDDOT} ${esc(Fmt.ago ? Fmt.ago(Date.now() - e.at) : ago(e.at))}</div>` +
           `<div class="bt-log-row">${stars(e.stars, 14)}<span class="num micro">${e.pct}%</span>${troph(e.delta || 0, true)}${e.loot && e.loot.money ? coin(e.loot.money) : ''}${e.loot && e.loot.medals ? medal(e.loot.medals) : ''}</div></div>` +
           (rev && play ? '<div class="bt-log-acts">' : '') +
           (rev ? `<button type="button" class="btn primary bt-rev" data-revenge="${esc(e.id)}"${M.busy ? ' disabled' : ''}>${glyph('revenge', 14)}<span>Revenge</span></button>` : '') +
@@ -453,6 +474,7 @@ const BattlePanel = (() => {
       if ((b = t('[data-report]'))) { askReport(b.dataset.report, b.dataset.id); return; }
       if ((b = t('[data-revenge]'))) { askRevenge(b.dataset.revenge); return; }
       if ((b = t('[data-replay]'))) { const entry = Battle.log().find(x => x.id === b.dataset.replay); if (entry) Battle.watch(entry).then(r => { if (!r.ok) toast(r.why === 'gone' ? 'That replay is no longer kept' : why(r), 'warn'); }); return; }
+      if ((b = t('[data-mode]'))) { if (Battle.setMode(b.dataset.mode)) { ctx.sound.click(); sig.attack = ''; render(); } return; }
       if ((b = t('[data-act]'))) act(b.dataset.act, b);
     });
     const act = (a, btn) => {
