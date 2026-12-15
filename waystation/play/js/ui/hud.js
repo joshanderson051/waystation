@@ -1668,10 +1668,13 @@ const UI = {
     // offer notice in this visit (OfferPop.hush)
     const w = d.welcome && !d.welcome.claimed ? d.welcome : null;
     if (w) {
+      // release 1215: the row says what waits in the banks; four days away often finds them full since the day the player
+      // left, so what accrued in the absence alone can read 0 (Take the gift collects them)
+      let inBanks = banked; try { inBanks = Math.max(banked || 0, MetaAdapter.bankedTotal()); } catch (e) { /* no town */ }
       try { if (typeof OfferPop !== 'undefined' && OfferPop.hush) OfferPop.hush(); } catch (e) { /* no offers file */ }
       let missions = 0, daily = false; try { missions = MetaAdapter.missions().filter(m => m.claimable).length; const dd = MetaAdapter.daily(); daily = !!(dd && dd.claimable); } catch (e) { /* no profile */ }
-      const take = () => { const g = typeof Meta !== 'undefined' && Meta.claimWelcome ? Meta.claimWelcome() : 0; if (g) { try { Overlays.fly($('#sheet .sheet-box') || document.body, this.anchor('credits'), { n: 8, icon: 'credits', hue: 'amber' }); } catch (e) { /* no flight */ } this.toast(`Welcome back: +${Fmt.n(g)} cr`, 'good', { icon: 'credits' }); } if (banked && MetaAdapter.canCollectAll()) this.collectAll(); this.refresh(); };
-      Overlays.away(Object.assign({}, d, { banked }), { welcome: { gift: w.gift, missions, daily }, onTake: take, onClose: () => { if (w && !w.claimed) take(); } });
+      const take = () => { const g = typeof Meta !== 'undefined' && Meta.claimWelcome ? Meta.claimWelcome() : 0; if (g) { try { Overlays.fly($('#sheet .sheet-box') || document.body, this.anchor('credits'), { n: 8, icon: 'credits', hue: 'amber' }); } catch (e) { /* no flight */ } this.toast(`Welcome back: +${Fmt.n(g)} cr`, 'good', { icon: 'credits' }); } if (inBanks && MetaAdapter.canCollectAll()) this.collectAll(); this.refresh(); };
+      Overlays.away(Object.assign({}, d, { banked: inBanks }), { welcome: { gift: w.gift, missions, daily }, onTake: take, onClose: () => { if (w && !w.claimed) take(); } });
       return;
     }
     Overlays.away(Object.assign({}, d, { banked }), { onCollect: banked && MetaAdapter.canCollectAll() ? () => this.collectAll() : null });
