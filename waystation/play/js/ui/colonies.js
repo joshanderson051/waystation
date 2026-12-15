@@ -17,6 +17,7 @@ const ColonyPanel = (() => {
   const goodName = g => (typeof GOODS !== 'undefined' && GOODS[g] ? GOODS[g].name : g);
   const pic = (region, size, w, h, alt) => (typeof Art !== 'undefined' && Art.img ? Art.img('sectors', region, size, { alt, cls: 'col-img', w, h, fallback: typeof planetSvg === 'function' ? planetSvg(region, w, SECTORS[region]) : '' }) : '') || (typeof planetSvg === 'function' ? planetSvg(region, w, SECTORS[region]) : '');
   const money = n => `${Fmt.n(n)}<small> cr</small>`;
+  const bw = (k, d) => (typeof Battle !== 'undefined' && Battle && Battle.on && typeof Battle.word === 'function' ? Battle.word(k, d) : d);   // the world's battle words (trophies, army, units, stars)
   const billText = (b, extra) => {
     const parts = [];
     if (extra) parts.push(money(extra + b.money));
@@ -51,6 +52,8 @@ const ColonyPanel = (() => {
 .col-site.locked { opacity: .62; }
 .col-site .btn { flex: 1 1 100%; }
 .col-why { font: 400 12px/1.3 var(--font-body); color: var(--warn); }
+.col-site.held { border-color: color-mix(in srgb, var(--rose, #e0607e) 55%, var(--edge)); }
+.col-chip.rose { color: var(--rose, #e0607e); border-color: var(--rose, #e0607e); } .col-chip.gold { color: var(--amber); border-color: var(--amber); }
 .col-lock { display: grid; grid-template-columns: 64px 1fr; gap: 10px 12px; padding: 12px 12px 12px 16px; background: var(--glass-2); border: 1px solid var(--edge); border-radius: 3px; position: relative; }
 .col-lock p { grid-column: 1 / -1; margin: 0; font: 400 13px/1.45 var(--font-body); color: var(--ink-2); }
 .col-need { grid-column: 1 / -1; display: grid; gap: 6px; }
@@ -115,7 +118,8 @@ const ColonyPanel = (() => {
       state += `<div class="col-bank"><span class="meter${c.full ? ' good' : ''}" style="--p:${pct.toFixed(1)}%"></span>` +
         `<div class="col-line">${icon('collect', 12)}<span>${esc(W.tribute)}</span><span class="num">${Fmt.n(c.bank)} / ${money(c.cap.money)}</span></div>` +
         `<div class="col-line">${icon(c.good, 12)}<span>${esc(goodName(c.good))}</span><span class="num">${Fmt.n(c.goods)} / ${Fmt.n(c.cap.goods)}</span></div>` +
-        `<div class="col-line">${icon('trend-up', 12)}<span>${money(Math.round(c.rate * 60))} an hour ${M()} +${Math.round(Colonies.rules.bonusPerLevel * 100 * c.lvl)}% income at home</span></div></div>`;
+        `<div class="col-line">${icon('trend-up', 12)}<span>${money(Math.round(c.rate * 60))} an hour ${M()} +${Math.round(Colonies.rules.bonusPerLevel * 100 * c.lvl)}% income at home</span></div>` +
+        (c.store ? `<div class="col-line">${icon('cargo', 12)}<span>${esc(W.storehouse)} +${Math.round(c.store * 100)}% storage</span></div>` : '') + `</div>`;
       if (c.event) actions.push(`<button type="button" class="btn primary" data-col-act="decide" data-col="${esc(c.id)}">${icon('warn', 14)}<span>${esc(c.event.title || 'Decide')}</span></button>`);
       actions.push(`<button type="button" class="btn${c.bank >= 1 && !c.event ? ' primary' : ''}" data-col-act="collect" data-col="${esc(c.id)}"${c.bank >= 1 || c.goods >= 1 ? '' : ' disabled'}>${icon('collect', 14)}<span>Collect</span></button>`);
       if (c.canSupply) actions.push(`<button type="button" class="btn" data-col-act="supply" data-col="${esc(c.id)}">${icon('expeditions', 14)}<span>${esc(W.supply)} ${M()} ${Fmt.n(c.supplyBill.money)}<small> cr</small></span></button>`);
@@ -123,12 +127,13 @@ const ColonyPanel = (() => {
       else if (c.next) actions.push(`<button type="button" class="btn" data-col-act="grow" data-col="${esc(c.id)}">${icon('upgrade', 14)}<span>Level ${c.next.lvl} ${M()} ${Fmt.n(c.next.cost)}<small> cr</small></span></button>`);
     }
     return `<div class="col-card ${cls}" data-col-card="${esc(c.id)}"><i class="spine"></i><div class="col-art">${pic(c.site.region, 128, 64, 64, c.site.name)}</div>` +
-      `<div class="col-main"><div class="col-name">${name}${c.lvl >= 1 && typeof lvlTicks === 'function' ? lvlTicks(c.lvl) : ''}</div><div class="col-kind">${esc(c.site.kind || W.one)}</div>${state}</div>` +
+      `<div class="col-main"><div class="col-name">${name}${c.lvl >= 1 && typeof lvlTicks === 'function' ? lvlTicks(c.lvl) : ''}${c.held ? `<span class="col-chip gold">${icon('award', 12)}${esc(W.richer)}</span>` : ''}</div><div class="col-kind">${esc(c.site.kind || W.one)}</div>${state}</div>` +
       (c.site.history ? `<p class="col-hist">${esc(c.site.history)}</p>` : '') +
       `<div class="col-acts">${actions.join('')}</div></div>`;
   }
 
   function siteHtml(s, v) {
+    if (s.held) return heldHtml(s, v);
     const W = v.words, can = s.can, locked = !s.open;
     const meta = `${icon('clock', 12)}${Fmt.dur(s.ms)} ${M()} ${icon('credits', 12)}${money(s.cost + s.bill.money)} ${M()} ${icon('people', 12)}${Fmt.n(s.settlers)} ${esc(W.settlers)}`;
     return `<div class="col-site${locked ? ' locked' : ''}"><div class="col-art">${pic(s.site.region, 128, 52, 52, s.site.name)}</div>` +
@@ -136,6 +141,18 @@ const ColonyPanel = (() => {
       `<div class="col-line">${meta}</div><div class="col-line">${icon(s.good, 12)}<span>${esc(W.tribute)}: ${esc(goodName(s.good))}</span></div>` +
       (can.ok ? '' : `<div class="col-why">${esc(locked ? s.why : can.why)}</div>`) + `</div>` +
       (locked ? '' : `<button type="button" class="btn${can.ok ? ' primary' : ''}" data-col-act="found" data-site="${esc(s.id)}"${can.ok ? '' : ` disabled title="${esc(can.why)}"`}>${icon('expeditions', 14)}<span>${esc(W.found)} ${esc(s.site.name)}</span></button>`) + `</div>`;
+  }
+
+  // a winning site (v2): held by a garrison; beating it claims the site, with no money or goods to pay
+  function heldHtml(s, v) {
+    const W = v.words, can = s.take || { ok: false, why: '' }, locked = !s.open, g = s.garrison;
+    const meta = `${icon('clock', 12)}${Fmt.dur(s.ms)} ${M()} ${icon('people', 12)}${Fmt.n(s.settlers)} ${esc(W.settlers)}`;
+    const gl = g ? `<div class="col-line">${icon('award', 12)}<span>${esc(W.garrison)}: level ${g.level} ${M()} ${Fmt.n(g.trophies)} ${esc(bw('trophies', 'Trophies').toLowerCase())}</span></div>` : '';
+    return `<div class="col-site held${locked ? ' locked' : ''}"><div class="col-art">${pic(s.site.region, 128, 52, 52, s.site.name)}</div>` +
+      `<div class="col-main"><div class="col-name">${esc(s.site.name)}<span class="col-chip rose">${icon('lock', 12)}${esc(W.held)}</span></div><div class="col-kind">${esc(s.site.kind || W.site)}</div>` +
+      `<div class="col-line">${meta}</div><div class="col-line">${icon(s.good, 12)}<span>${esc(W.tribute)}: ${esc(goodName(s.good))} ${M()} +${Math.round((v.rules.heldMul - 1) * 100)}%</span></div>${gl}` +
+      (can.ok ? '' : `<div class="col-why">${esc(locked ? s.why : can.why)}</div>`) + `</div>` +
+      (locked ? '' : `<button type="button" class="btn${can.ok ? ' primary' : ''}" data-col-act="take" data-site="${esc(s.id)}"${can.ok ? '' : ` disabled title="${esc(can.why)}"`}>${icon('award', 14)}<span>${esc(W.take)}</span></button>`) + `</div>`;
   }
 
   function render(F, ctx, sig) {
@@ -177,6 +194,12 @@ const ColonyPanel = (() => {
         if (said(Colonies.found(s.id), 'The voyage could not leave')) { if (typeof Sound !== 'undefined' && Sound.open) Sound.open(); UI.toast(`${W.voyage}: ${s.site.name}`, 'info', { icon: 'expeditions', chip: W.title }); }
         UI.refresh();
       }, { yes: `${W.found} ${M()} ${Fmt.n(s.cost + s.bill.money)} cr`, tag: W.title });
+    } else if (act === 'take') {
+      const s = v.sites.find(x => x.id === b.dataset.site); if (!s) return;
+      const g = s.garrison;
+      UI.confirm(`${W.take}: ${s.site.name}?`, `${esc(s.site.history || '')}<br><br>${g ? `${esc(W.garrison)}: level ${g.level}, ${Fmt.n(g.trophies)} ${esc(bw('trophies', 'Trophies').toLowerCase())}.<br>` : ''}Your ${esc(bw('army', 'Army').toLowerCase())} in camp fights. Win a ${esc(bw('stars', 'Stars').toLowerCase().replace(/s$/, ''))} and the site is yours: ${Fmt.n(s.settlers)} ${esc(W.settlers)} leave, with nothing to pay. No ${esc(bw('trophies', 'Trophies').toLowerCase())} are won or lost, and the ${esc(bw('units', 'Units').toLowerCase())} you send in are spent.`, () => {
+        Colonies.attack(s.id, show).then(r => { if (r && r.ok === false) said({ ok: false, why: r.why === 'empty' || r.why === 'army' ? `${bw('train', 'Train')} your ${bw('army', 'Army').toLowerCase()} first` : r.why === 'fighting' ? 'A battle is on' : r.why === 'view' ? 'The battle could not open' : r.why }, 'The battle could not open'); });
+      }, { yes: W.take, tag: W.title });
     } else if (act === 'collect' || act === 'collect-all') {
       const res = act === 'collect' ? Colonies.collect(id) : Colonies.collectAll();
       if (said(res, 'The bank is empty')) {
@@ -189,7 +212,7 @@ const ColonyPanel = (() => {
       if (said(Colonies.supply(id), 'The supplies could not leave')) UI.toast(`${W.supplyVoyage}: ${c.site.name}`, 'info', { icon: 'expeditions', chip: W.title });
       UI.refresh();
     } else if (act === 'grow' && c && c.next) {
-      UI.confirm(`${c.site.name}: level ${c.next.lvl}?`, `Takes ${Fmt.dur(c.next.ms)} and costs <b>${money(c.next.cost)}</b>. Tribute rises and the home station earns ${Math.round(Colonies.rules.bonusPerLevel * 100)}% more.`, () => { said(Colonies.upgrade(id), 'Not enough credits'); UI.refresh(); }, { yes: `Level ${c.next.lvl} ${M()} ${Fmt.n(c.next.cost)} cr`, tag: W.title });
+      UI.confirm(`${c.site.name}: level ${c.next.lvl}?`, `Takes ${Fmt.dur(c.next.ms)} and costs <b>${money(c.next.cost)}</b>. Tribute rises and the home station earns ${Math.round(Colonies.rules.bonusPerLevel * 100)}% more.${c.next.lvl >= 3 ? ` At level 3 it adds a storehouse: +${Math.round(Colonies.rules.storePerTop * 100)}% storage at home.` : ''}`, () => { said(Colonies.upgrade(id), 'Not enough credits'); UI.refresh(); }, { yes: `Level ${c.next.lvl} ${M()} ${Fmt.n(c.next.cost)} cr`, tag: W.title });
     } else if (act === 'skip' && c) {
       UI.confirm('Finish now?', `<b>${esc(c.site.name)}</b> for <b class="c-am">${c.skipAM} AM</b>.`, () => { said(Colonies.skip(id), 'Not enough Antimatter'); UI.refresh(); }, { kind: 'store', yes: `Skip ${M()} ${c.skipAM} AM`, am: true, tag: 'Antimatter' });
     } else if (act === 'decide' && c && c.event) decide(c);

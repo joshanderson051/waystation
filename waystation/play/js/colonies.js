@@ -11,6 +11,11 @@
 // it is quiet and pays half. It is never raided, never destroyed and never lost. Now and then it asks for a decision
 // (a storm, envoys, a bad harvest, a windfall): every answer is a cost or a gain, none takes the colony away.
 //
+// Version 2 (branch realms-1218, IDEAS-1215 section 3 "Version 2", no new art): the last two sites (or any marked
+// held: true) are winning sites, richer (heldMul) and held by a generated garrison; beating that practice fort with the
+// army in camp claims the site (claim() replays the fight with the battle core; no trophies move). A colony at level 3
+// adds a storehouse at home (storageMul, read by sim.js totals). Colony Week counts a won site as a colony founded.
+//
 // The world's wording lives in COLONIES.words, the sites and their history in COLONIES.sites, the decisions' text in
 // COLONIES.events. A world without COLONIES runs exactly as before: Colonies.on is false and every hook is a no-op.
 //
@@ -50,6 +55,12 @@ const Colonies = (() => {
     supplyCost: 2,           // and money: this many times the region's voyage cost
     shipEveryMinutes: 120,   // a thriving colony's ship calls at the home harbour this often while the game is open
     eventHours: [24, 48],    // a decision comes every day or two
+    // Colonies v2 (realms-1218, IDEAS-1215 section 3 "Version 2"): winning sites and the storehouse
+    heldCount: 2,            // the last this many sites (or those marked held: true) are held by a garrison: no founding by money
+    heldMul: 1.5,            // a site won from its garrison pays this much more tribute and goods
+    garrisonOver: [40, 120], // the garrison's trophies over the player's own, for the first and the second held site
+    garrisonMin: [60, 140],  // ... and never fewer than these
+    storePerTop: 0.15,       // each colony at level 3 adds this share to the storage of the home towns
   }, D.rules || {});
   const RATE_MUL = (typeof TIMERS !== 'undefined' && TIMERS.RATE_MUL) || [1, 1.6, 2.4];
   const W = Object.assign({
@@ -60,9 +71,14 @@ const Colonies = (() => {
     openTitle: 'Colonies are open', openText: 'Found a colony from the Expeditions panel. It pays tribute and raises the income of the home station.',
     arrived: 'The settlers have landed', quietText: 'No supplies for two days: it pays half until supplies arrive.', hitText: 'Half pay for a day after your answer.',
     bankFull: '{name}: the tribute bank is full', supplyDue: '{name} needs supplies', levelDone: '{name} reaches level {n}', landed: 'Settlers landed at {name}',
+    held: 'Held by a garrison', garrison: 'Garrison', take: 'Attack the garrison', taken: '{name} is yours', kept: 'The garrison held {name}',
+    richer: 'Richer site', storehouse: 'Storehouse at home', battlesFirst: 'Opens when battles open',
   }, D.words || {});
   const SITES = D.sites.filter(s => s && typeof s.id === 'string' && typeof s.name === 'string' && typeof SECTORS !== 'undefined' && SECTORS[s.region]);
   const SITE = {}; for (const s of SITES) SITE[s.id] = s;
+  // the winning sites: richer, held by a generated garrison; beating that practice fort claims the site (no trophies move)
+  const HELD = {}; SITES.forEach((s, i) => { if (s.held === true || (s.held == null && i >= SITES.length - R.heldCount)) HELD[s.id] = Object.keys(HELD).length; });
+  const heldMul = x => (HELD[x.site || x.id] != null ? R.heldMul : 1);
   const KINDS = ['storm', 'envoys', 'harvest', 'windfall'];
   // what each answer does; the words are the world's (COLONIES.events). Minutes are minutes of the colony's full tribute.
   const EFFECT = {
@@ -81,7 +97,7 @@ const Colonies = (() => {
   const P = () => (Meta.profile && Meta.profile.colonies) || null;
 
   // ---------------------------------------------------------------- the save (profile.colonies), defaults only
-  const fresh = () => ({ v: 1, list: [], told: 0, stats: { founded: 0, collected: 0, goods: 0, supplied: 0, decisions: 0, levels: 0, collects: 0 } });
+  const fresh = () => ({ v: 1, list: [], told: 0, stats: { founded: 0, collected: 0, goods: 0, supplied: 0, decisions: 0, levels: 0, collects: 0, taken: 0, attacks: 0 } });
   // Called from Meta._fixup on every load, import and cloud pull. A save from before colonies gets the defaults; what is
   // there is cleaned so nothing below doubts it. profile.v stays 2. A colony is never dropped for want of a slot.
   function fixup(p, t) {
@@ -107,6 +123,7 @@ const Colonies = (() => {
       x.totalMs = Math.max(0, num(x.totalMs));
       x.supplyAt = Math.max(0, num(x.supplyAt));
       x.events = Math.max(0, Math.floor(num(x.events)));
+      if (x.won != null) x.won = Math.max(0, num(x.won));   // won from its garrison (v2): a stamp only, the site's own rules decide its pay
       if (x.event != null && !(isObj(x.event) && KINDS.includes(x.event.kind))) x.event = null;
       if (x.status === 'settled' && x.lvl === 0 && x.up == null) { x.up = 1; x.readyAt = t; x.totalMs = 0; }   // a colony that lost its timer finishes settling
       if (x.shipAt < t + 10 * MIN) x.shipAt = t + 10 * MIN;   // no burst of ships straight after a load
@@ -118,8 +135,8 @@ const Colonies = (() => {
   const voyageCost = def => (typeof Meta.expeditionCost === 'function' ? Meta.expeditionCost(def) : 400 * (1 + 0.5 * (def.index || 0)));
   const foundCost = site => Math.round(voyageCost(SECTORS[site.region]) * R.foundCost / 50) * 50;
   const levelCost = (site, toLvl) => Math.round(foundCost(site) * R.levelCostMul[Math.max(0, Math.min(1, toLvl - 2))] / 50) * 50;
-  const fullRate = x => voyageCost(regionDef(x)) / R.tributeDiv * RATE_MUL[Math.max(1, Math.min(3, x.lvl)) - 1];        // money per minute
-  const goodsRate = x => R.goodsPerHour / 60 * RATE_MUL[Math.max(1, Math.min(3, x.lvl)) - 1];                            // units per minute
+  const fullRate = x => voyageCost(regionDef(x)) / R.tributeDiv * RATE_MUL[Math.max(1, Math.min(3, x.lvl)) - 1] * heldMul(x);   // money per minute
+  const goodsRate = x => R.goodsPerHour / 60 * RATE_MUL[Math.max(1, Math.min(3, x.lvl)) - 1] * heldMul(x);                     // units per minute
   const goodOf = site => { const def = SECTORS[site.region], gs = (def && def.lootGoods) || ['grain']; return site.good && typeof GOODS !== 'undefined' && GOODS[site.good] ? site.good : gs[Math.abs(site.goodIndex | 0) % gs.length]; };
   const capOf = x => ({ money: Math.round(fullRate(x) * R.bankHours * 60), goods: Math.round(goodsRate(x) * R.bankHours * 60) });
   const thriving = (x, t = now()) => t < x.suppliedUntil && t >= (x.quietUntil || 0);
@@ -266,15 +283,25 @@ const Colonies = (() => {
         supplyAt: x.supplyAt, canSupply: canSupply(x, t), supplyBill: supplyBill(x),
         next: up ? { lvl: up, cost: levelCost(site, up), ms: levelMs(up) } : null,
         skipAM: skipAM(x, t), event: x.event ? Object.assign({ kind: x.event.kind }, (D.events || {})[x.event.kind] || {}) : null,
+        held: HELD[x.site] != null, won: !!x.won, store: x.status === 'settled' && x.lvl >= 3 ? R.storePerTop : 0,
       });
     }
     const have = new Set(list.map(x => x.site));
     SITES.forEach((site, i) => {
       if (have.has(site.id)) return;
       const chk = siteOpen(site, i);
-      out.sites.push({ id: site.id, site, def: SECTORS[site.region], good: goodOf(site), open: chk.ok, why: chk.why, cost: foundCost(site), bill: goodsBill(R.foundGoods), settlers: R.settlers, ms: R.foundMinutes * MIN, can: canFound(site.id) });
+      out.sites.push({ id: site.id, site, def: SECTORS[site.region], good: goodOf(site), open: chk.ok, why: chk.why, cost: foundCost(site), bill: goodsBill(R.foundGoods), settlers: R.settlers, ms: R.foundMinutes * MIN, can: canFound(site.id),
+        held: HELD[site.id] != null, take: HELD[site.id] != null ? canTake(site.id) : null, garrison: HELD[site.id] != null ? garrisonInfo(site.id) : null });
     });
     return out;
+  }
+  // what the site card says of a garrison: its level and trophies (the fort is made once per trophies and town level)
+  const gCache = new Map();
+  function garrisonInfo(id) {
+    const Bt = B(); if (!Bt) return null;
+    let key = ''; try { key = `${id}|${Math.floor(num(Bt.trophies))}|${Bt.townLevel()}`; } catch (e) { return null; }
+    if (!gCache.has(key)) { const g = garrison(id); gCache.set(key, g ? { level: g.level, trophies: g.trophies, league: BattleCore.league(g.trophies).name } : null); if (gCache.size > 32) gCache.delete(gCache.keys().next().value); }
+    return gCache.get(key);
   }
   const skipAM = (x, t) => {
     const end = x.status === 'voyage' ? x.arriveAt : x.readyAt != null ? x.readyAt : null;
@@ -284,7 +311,8 @@ const Colonies = (() => {
   const supplyBill = x => { const b = goodsBill(R.supplyGoods); b.money += Math.round(voyageCost(regionDef(x)) * R.supplyCost); return b; };
 
   // ---------------------------------------------------------------- actions (each returns { ok, why })
-  function canFound(id) {
+  // what founding and taking a site both need: the site open, a colony slot, a voyage slot and the settlers
+  function canSettle(id) {
     const site = SITE[id], c = P(), s = Sim.state;
     if (!site || !c || !s) return { ok: false, why: 'Unknown site' };
     if (!open()) return { ok: false, why: W.lockedText };
@@ -294,6 +322,12 @@ const Colonies = (() => {
     const T = Sim.totals(), free = (typeof Meta.expeditionSlots === 'function' ? Meta.expeditionSlots(T) : 1) - Meta._openExpeditions().length - busySlots();
     if (free <= 0) return { ok: false, why: 'No free expedition slot' };
     if ((s.residents || 0) < R.settlers) return { ok: false, why: `Needs ${R.settlers} residents here` };
+    return { ok: true };
+  }
+  function canFound(id) {
+    const chk = canSettle(id); if (!chk.ok) return chk;
+    const site = SITE[id], s = Sim.state;
+    if (HELD[id] != null) return { ok: false, why: W.held, held: true };
     const bill = goodsBill(R.foundGoods), total = foundCost(site) + bill.money;
     if (s.credits < total) return { ok: false, why: `Needs ${Fmt0(total)} credits` };
     return { ok: true, cost: total, bill };
@@ -302,17 +336,72 @@ const Colonies = (() => {
 
   function found(id) {
     const chk = canFound(id); if (!chk.ok) return chk;
-    const c = P(), s = Sim.state, t = now(), site = SITE[id];
     if (!spend(chk.cost, 'colonies')) return { ok: false, why: 'Not enough credits' };
     payBill(chk.bill);
-    s.residents = Math.max(0, (s.residents || 0) - R.settlers);
-    c.list.push({ site: id, region: site.region, status: 'voyage', foundedAt: t, arriveAt: t + R.foundMinutes * MIN, lvl: 0, up: null, readyAt: null, totalMs: 0,
-      bank: 0, goods: 0, at: t, suppliedUntil: t, supplyAt: 0, shipAt: t + R.shipEveryMinutes * MIN, eventAt: t + 48 * HOUR, event: null, events: 0 });
-    c.stats.founded++;
-    Sim.log(`${W.voyage}: ${R.settlers} ${W.settlers} leave for ${site.name}.`, '');
-    Meta._dirty(); emit('founded', { site: id }); Sim.emit('change'); Meta.save();
+    settleAt(id);
     return { ok: true, cost: chk.cost };
   }
+  // the settlers leave for a site (founded for money, or won from its garrison)
+  function settleAt(id, won) {
+    const c = P(), s = Sim.state, t = now(), site = SITE[id];
+    s.residents = Math.max(0, (s.residents || 0) - R.settlers);
+    c.list.push(Object.assign({ site: id, region: site.region, status: 'voyage', foundedAt: t, arriveAt: t + R.foundMinutes * MIN, lvl: 0, up: null, readyAt: null, totalMs: 0,
+      bank: 0, goods: 0, at: t, suppliedUntil: t, supplyAt: 0, shipAt: t + R.shipEveryMinutes * MIN, eventAt: t + 48 * HOUR, event: null, events: 0 }, won ? { won: t } : {}));
+    c.stats.founded++;
+    if (won) c.stats.taken++;
+    Sim.log(`${W.voyage}: ${R.settlers} ${W.settlers} leave for ${site.name}.`, '');
+    Meta._dirty(); emit('founded', { site: id, won: !!won }); Sim.emit('change'); Meta.save();
+  }
+
+  // ---------------------------------------------------------------- the winning sites: a garrison to beat (Colonies v2)
+  // The garrison is a practice fort (BattleCore.generateFort, BATTLES.md section 22) made for this world, a little above
+  // the player's trophies, and the same fort until it is beaten (its seed is the site and the player). Beating it
+  // (a star or more) claims the site: the settlers leave as for a founding, with no money and no goods to pay. The fight
+  // is the game's own: no trophies, no spoils and no league move, and the units sent in are spent as in any battle.
+  // claim() believes no result it is told: it replays the commands with the battle core and counts only that.
+  const B = () => (typeof Battle !== 'undefined' && Battle && Battle.on === true && typeof BattleCore !== 'undefined' ? Battle : null);
+  const gameId = () => (typeof GAME_INFO !== 'undefined' && GAME_INFO && GAME_INFO.id) || 'game';
+  function garrison(id) {
+    const k = HELD[id], Bt = B(); if (k == null || !Bt) return null;
+    const p = Meta.profile, mine = Math.max(0, Math.floor(num(Bt.trophies)));
+    const trophies = Math.max(R.garrisonMin[Math.min(k, R.garrisonMin.length - 1)], mine + R.garrisonOver[Math.min(k, R.garrisonOver.length - 1)]);
+    const seed = hash(`garrison:${id}:${(p && p.playerId) || ''}`) || 1;
+    let base = null; try { base = BattleCore.normalizeBase(BattleCore.generateFort({ world: gameId(), trophies, seed })); } catch (e) { return null; }
+    let townLevel = 1, extraSpace = 0; try { townLevel = Bt.townLevel(); extraSpace = typeof Bt.fortSpace === 'function' ? Bt.fortSpace() : 0; } catch (e) { /* the defaults */ }
+    return { site: id, base, seed, trophies, level: base.level, townLevel, extraSpace, name: SITE[id].name };
+  }
+  function canTake(id) {
+    if (HELD[id] == null) return { ok: false, why: 'Not held' };
+    const chk = canSettle(id); if (!chk.ok) return chk;
+    const Bt = B(); if (!Bt) return { ok: false, why: W.battlesFirst };
+    try { if (typeof Bt.unlocked === 'function' && !Bt.unlocked()) return { ok: false, why: W.battlesFirst }; } catch (e) { return { ok: false, why: W.battlesFirst }; }
+    if (Bt.fighting) return { ok: false, why: 'A battle is on' };
+    return { ok: true };
+  }
+  // proof: { army, commands } as the fight took them. -> { ok, stars, pct, won }
+  function claim(id, proof) {
+    const chk = canTake(id); if (!chk.ok) return chk;
+    const g = garrison(id); if (!g || !isObj(proof)) return { ok: false, why: 'No garrison' };
+    let res = null;
+    try { res = BattleCore.replay({ base: g.base, army: proof.army, seed: g.seed, commands: Array.isArray(proof.commands) ? proof.commands : [], townLevel: g.townLevel, extraSpace: g.extraSpace }); } catch (e) { res = null; }
+    if (!res) return { ok: false, why: 'The battle could not be counted' };
+    const c = P(); c.stats.attacks++;
+    if (!(res.stars >= 1)) { Meta._dirty(); emit('garrison', { site: id, won: false }); return { ok: true, won: false, stars: res.stars, pct: res.pct }; }
+    settleAt(id, true);
+    emit('garrison', { site: id, won: true });
+    return { ok: true, won: true, stars: res.stars, pct: res.pct };
+  }
+  // the fight itself, through battle.js (ui: the Colonies tab's button)
+  function attack(id, again) {
+    const chk = canTake(id); if (!chk.ok) return Promise.resolve(chk);
+    const g = garrison(id), Bt = B(); if (!g || typeof Bt.fightLocal !== 'function') return Promise.resolve({ ok: false, why: W.battlesFirst });
+    const site = SITE[id];
+    return Bt.fightLocal({ base: g.base, seed: g.seed, opponent: { name: g.name, trophies: g.trophies, league: BattleCore.league(g.trophies).name, practice: true },
+      again, againLabel: W.title,
+      onResult(r) { const out = claim(id, { army: r.army, commands: r.commands }); return { note: out.won ? fill(W.taken, { name: site.name }) : fill(W.kept, { name: site.name }) }; } });
+  }
+  // each colony at level 3 adds to the storage of the home towns (sim.js totals)
+  function storageMul() { const c = P(); if (!c) return 1; let n = 0; for (const x of c.list) if (x.status === 'settled' && x.lvl >= 3) n++; return 1 + R.storePerTop * n; }
 
   function collect(id) {
     const c = P(), x = c && c.list.find(y => y.site === id); if (!x || !Sim.state) return { ok: false, why: 'Nothing to collect' };
@@ -439,5 +528,7 @@ const Colonies = (() => {
   // for the live-ops calendar (liveops.js, release 1215): open, how many colonies, and its three lifetime counters
   const count = () => { const c = P(); return c ? c.list.length : 0; };
   const liveStats = () => { const c = P(), st = (c && c.stats) || {}; return { founded: st.founded | 0, supplied: st.supplied | 0, collects: st.collects | 0 }; };
-  return { on: true, rules: R, words: W, sites: SITES, unlocked: open, count, liveStats, fixup, tick, settle, view, open, slots, canFound, found, collect, collectAll, upgrade, skip, supply, decide, rateBonus, busySlots, timers, badge, site, goodOf };
+  return { on: true, rules: R, words: W, sites: SITES, unlocked: open, count, liveStats, fixup, tick, settle, view, open, slots, canFound, found, collect, collectAll, upgrade, skip, supply, decide, rateBonus, busySlots, timers, badge, site, goodOf,
+    // v2 (realms-1218): the winning sites and the storehouse
+    held: id => HELD[id] != null, garrison, canTake, claim, attack, storageMul };
 })();

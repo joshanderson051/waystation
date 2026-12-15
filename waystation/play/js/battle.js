@@ -948,6 +948,43 @@ const Battle = (() => {
     if (!opened) { S.fighting = false; emit('fight'); return { ok: false, why: 'view' }; }
     return { ok: true };
   }
+  // A fight the game itself sets (colonies.js: a garrison holding a richer site). o: { base, seed, opponent, onResult(r),
+  // again, againLabel }. The army in camp fights; the units sent in are spent as in any battle (heroes rest), and nothing
+  // else moves: no trophies, no spoils, no streak, no log, no server. onResult gets { stars, pct, army, commands } (the
+  // core's own replay of the commands) and what it returns ({ note }) is the result card's line.
+  async function fightLocal(o) {
+    o = o || {};
+    if (S.fighting) return { ok: false, why: 'fighting' };
+    let base; try { base = BC.normalizeBase(o.base); } catch (e) { return { ok: false, why: 'base' }; }
+    const army = armyNow(), lvl = townLevel(), extra = fortSpace(), v = BC.validArmy(army, lvl, extra);
+    if (v !== true) return { ok: false, why: v === 'empty army' ? 'empty' : 'army', detail: v };
+    S.fighting = true; emit('fight');
+    let done = false;
+    const onEnd = (result, commands) => {
+      if (done) return undefined; done = true; S.fighting = false;
+      commands = Array.isArray(commands) ? commands : [];
+      let res = null; try { res = BC.replay({ base, army, seed: o.seed, commands, townLevel: lvl, extraSpace: extra }); } catch (e) { res = null; }
+      const used = {}; let sent = 0;
+      if (res) for (const k of Object.keys(res.used || {})) if (res.used[k] > 0) { used[k] = res.used[k]; sent += res.used[k]; }
+      if (!res || !sent) { emit('fight'); return { note: '' }; }                   // nobody was sent in: the army is whole and nothing counts
+      const b = P(), t = now();
+      for (const k of Object.keys(used)) {
+        if (HERO_IDS.includes(k)) b.rest[k] = t + BC.ROLES[k].trainSec * 1000;
+        else { b.army[k] = Math.max(0, (b.army[k] || 0) - used[k]); if (!b.army[k]) delete b.army[k]; }
+      }
+      let out = {}; try { out = (typeof o.onResult === 'function' && o.onResult({ stars: res.stars, pct: res.pct, army, commands })) || {}; } catch (e) { out = {}; }
+      Meta._dirty(); Meta.save(); emit('fight');
+      return out;
+    };
+    let opened = false;
+    try {
+      const V = await loadView();
+      opened = V.open({ base, army, seed: o.seed, world: BATTLE, opponent: o.opponent || { name: word('rival', 'Rival Town'), trophies: 0, league: BC.league(0).name }, mode: 'fight', commands: null, townLevel: lvl, extraSpace: extra,
+        again: typeof o.again === 'function' ? o.again : null, againLabel: o.againLabel || '', onEnd, onClose() { if (!done) onEnd(null, []); } }) !== false;
+    } catch (e) { opened = false; }
+    if (!opened) { S.fighting = false; emit('fight'); return { ok: false, why: 'view' }; }
+    return { ok: true };
+  }
   // what the fight screen's result card shows: at once for a local battle, when the server has answered for one of its own
   function shown(d) { return d.cancelled ? { note: '' } : { trophies: d.delta, trophiesNow: d.trophies, loot: d.loot, league: d.league && d.league.name, promoted: !!d.promoted, streak: d.streak || 0, streakMedals: d.streakMedals || 0 }; }
   function outcome(m) {
@@ -1166,6 +1203,7 @@ const Battle = (() => {
     // a rival and the fight
     get match() { return S.match; }, get fighting() { return S.fighting; }, get lastResult() { return S.lastResult; }, get pending() { return P() ? P().pending.length : 0; },
     nextFee, find, canAttack, attack, watch, finish, autoCommands, sendPending, loadView,
+    fightLocal,   // a fight the game sets itself (colonies.js garrisons): no trophies, no spoils
     // the base raiders meet: the fort (fort.js, BATTLES.md section 21), and the army space its barracks adds
     defBase: defNorm, fortSpace,
     // the scout's report, the first battle's steps, wins in a row, raids not yet looked at, revenge (BATTLES.md section 15)

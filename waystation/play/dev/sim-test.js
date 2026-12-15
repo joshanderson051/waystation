@@ -2456,10 +2456,158 @@ function testColonyReview() {
   check('an old save without the stamp gets welcomeAt 0', old.welcomeAt === 0);
 }
 
+// ============================================================ realms-1218: the landmark puzzle (puzzle.js) and colonies v2 (colonies.js)
+const PUZZLE_SRC = (() => { const f = path.join(ROOT, 'puzzle.js'); return fs.existsSync(f) ? [{ f: 'puzzle.js', code: fs.readFileSync(f, 'utf8') }] : null; })();
+function testPuzzle() {
+  sec('Realms 1. The picture of the week: pieces from play, daily caps, the prize, UTC weeks, the clock');
+  if (!PUZZLE_SRC) { console.log('  (no puzzle.js here: skipped)'); return; }
+  const W0 = liveWorld({ rank: 1, extra: PUZZLE_SRC }), Z0 = W0.G('Puzzle');
+  Z0._reset(); Z0.tick(W0.clock.now);
+  check('locked before rank 2: no week, no view, nothing to claim', !Z0.unlocked() && Z0.view() === null && Z0.claimable() === 0 && !W0.Meta.profile.puzzle.week);
+
+  const W = liveWorld({ extra: PUZZLE_SRC }), Z = W.G('Puzzle'), p = W.Meta.profile, ck = W.clock;
+  W.ctx.Battle = { on: true, unlocked: () => true, fixup() { }, tick() { }, addMedals() { return 0; } };                       // battles open, for the battle source
+  p.battle = { wins: 0, losses: 0 };
+  const tick = () => { Z._reset(); Z.tick(ck.now); };
+  const play = ms => { for (let t = 0; t < ms; t += 1000) { ck.now += 1000; Z.tick(ck.now); } tick(); };
+  tick();
+  let v = Z.view();
+  check('rank 2: this UTC week has a picture of 12 covered pieces', v && v.week === '2026-12-14' && v.total === 12 && v.got === 0 && v.pieces.every(x => !x.open) && v.cols * v.rows === 12, v && { week: v.week, got: v.got });
+  check('the picture is one of the world\'s buildings in one of its regions', !!W.MODULES[v.pic.mod] && !!W.SECTORS[v.pic.region], v.pic);
+  const ord = p.puzzle.order;
+  check('the pieces uncover in a shuffled order, every piece once', ord.length === 12 && new Set(ord).size === 12 && ord.join() !== [...Array(12).keys()].join(), ord);
+  check('the order is the same for the same week and player, another for another week', Z.orderFor('2026-12-14', p).join() === ord.join() && Z.orderFor('2026-12-21', p).join() !== ord.join());
+  const mods = new Set([0, 1, 2, 3, 4, 5].map(i => Z.picFor(MON + i * 7 * DAY).mod));
+  check('the weeks take different landmarks', mods.size >= 4, [...mods]);
+
+  // play: a source met waits for play time; then one piece per source a day
+  p.stats.missionsClaimed++; tick();
+  check('a mission claimed: no piece until there has been play time', p.puzzle.got === 0);
+  play(Z.PLAY_MS + 4000);
+  check('a few minutes of play: the mission piece', p.puzzle.got === 1 && p.puzzle.day.src.mission === 1, p.puzzle.day);
+  p.stats.missionsClaimed += 5; p.stats.dailyClaims++; play(2 * Z.PLAY_MS);
+  check('the same kind of play again the same day: no second piece', p.puzzle.got === 1);
+  p.stats.collectedCredits += p.puzzle.day.goal; p.stats.expeditionsClaimed += 1; p.battle.wins += 1; play(4 * Z.PLAY_MS);
+  check('collect, voyage and battle all done: only three pieces a day', p.puzzle.got === 3 && p.puzzle.day.n === 3, { got: p.puzzle.got, day: p.puzzle.day });
+  check('the view tells the day is full', Z.view().today.n === 3 && Z.view().today.cap === 3);
+  // a jump of the clock adds no play time
+  p.puzzle.play = 0; Z._reset(); Z.tick(ck.now); ck.now += 2 * HOUR; Z.tick(ck.now);
+  check('a jump of two hours adds at most 5 seconds of play', p.puzzle.play <= Z.TICK_MAX, p.puzzle.play);
+  // the next UTC day: new day, new pieces
+  ck.now = MON + DAY + HOUR; tick();
+  check('the next UTC day begins from that day\'s counters', p.puzzle.day.key === '2026-12-15' && p.puzzle.day.n === 0);
+  p.battle.wins += 1; play(Z.PLAY_MS + 4000);
+  check('a battle won the next day: piece 4', p.puzzle.got === 4 && Z.view().pieces.filter(x => x.open).length === 4);
+  // the clock set back: nothing counts until it is past the stored day again
+  const keep = JSON.stringify(p.puzzle.day);
+  ck.now = MON + HOUR; tick(); p.stats.missionsClaimed++; play(2 * Z.PLAY_MS);
+  check('clock back a day: the stored day stays and nothing drops', p.puzzle.got === 4 && p.puzzle.day.key === '2026-12-15' && Z.view().behind === true, { got: p.puzzle.got, day: p.puzzle.day.key });
+  ck.now = MON + DAY + 2 * HOUR; tick(); play(Z.PLAY_MS + 4000);
+  check('back on the day: the mission done counts then', p.puzzle.got === 5 && JSON.parse(keep).key === p.puzzle.day.key, p.puzzle.got);
+  // the last piece and the prize
+  p.puzzle.got = 11; p.stats.collectedCredits += 1e9; play(Z.PLAY_MS + 4000);
+  v = Z.view();
+  check('the twelfth piece: the picture is whole and its prize waits', v.got === 12 && v.prize.ready && Z.claimable() === 1, v.prize);
+  const cr0 = W.Sim.state.credits, am0 = p.am, g = Z.claim();
+  check('claim: two hours of income and 3 Antimatter, once', g && g.am === 3 && p.am === am0 + 3 && W.Sim.state.credits === cr0 + g.credits && g.credits === Z.money(120) && Z.claim() === null && Z.claimable() === 0, { g, am: p.am - am0 });
+  check('a finished picture gives no more pieces', (p.stats.expeditionsClaimed++, play(2 * Z.PLAY_MS), p.puzzle.got === 12));
+  // the week ends: a finished picture whose prize was not claimed is paid then; an unfinished one goes
+  p.puzzle.prize = 0; const am1 = p.am;
+  ck.now = MON + 7 * DAY + HOUR; tick();
+  check('next Monday: the unclaimed prize is paid, a new picture begins', p.am === am1 + 3 && p.puzzle.week === '2026-12-21' && p.puzzle.got === 0 && p.puzzle.prize === 0 && p.puzzle.done === 2, { am: p.am - am1, week: p.puzzle.week, done: p.puzzle.done });
+  p.puzzle.got = 5; const am2 = p.am;
+  ck.now = MON + 14 * DAY + HOUR; tick();
+  check('an unfinished picture goes with its week, no prize', p.puzzle.week === '2026-12-28' && p.puzzle.got === 0 && p.am === am2);
+  // a clock moved far ahead and back: the week stays ahead, nothing counts until real time catches up
+  ck.now = MON + 30 * DAY; tick(); const wk = p.puzzle.week; p.puzzle.got = 0;
+  ck.now = MON + 15 * DAY; tick(); p.stats.missionsClaimed++; p.battle.wins++; play(3 * Z.PLAY_MS);
+  check('after a jump ahead and back, no piece until the clock is past the stored week', p.puzzle.week === wk && p.puzzle.got === 0, { week: p.puzzle.week, got: p.puzzle.got });
+  // the save: cleaned on load, kept on a round trip
+  p.puzzle = { week: 'soon', order: [1, 1, 2], got: 99, play: -5, day: { key: 'x' }, done: 'many' };
+  W.Meta._fixup(p, ck.now);
+  check('fixup: a broken block is cleaned to the defaults', p.puzzle.week === null && p.puzzle.got === 0 && p.puzzle.play === 0 && p.puzzle.day === null && p.puzzle.done === 0, p.puzzle);
+  tick(); p.stats.missionsClaimed++; play(Z.PLAY_MS + 4000); W.Meta.save();
+  const W2 = makeWorld({ storage: W.storage, clock: ck, extra: [LIVEOPS_SRC].concat(PUZZLE_SRC) }); W2.Meta.init();
+  check('saved and loaded: the same week and pieces', W2.Meta.profile.puzzle.week === p.puzzle.week && W2.Meta.profile.puzzle.got === p.puzzle.got && W2.Meta.profile.puzzle.order.join() === p.puzzle.order.join(), W2.Meta.profile.puzzle);
+  const W3 = makeWorld({ storage: W.storage, clock: ck }); W3.Meta.init(); W3.Meta.save();
+  const W4 = makeWorld({ storage: W.storage, clock: ck, extra: [LIVEOPS_SRC].concat(PUZZLE_SRC) }); W4.Meta.init();
+  check('a game without puzzle.js leaves the block alone', W4.Meta.profile.puzzle && W4.Meta.profile.puzzle.got === p.puzzle.got);
+}
+
+function testColoniesV2() {
+  sec('Realms 2. Colonies v2: winning sites held by a garrison, richer tribute, the storehouse at level 3, Colony Week');
+  if (!COLONY_SRC || !BATTLE_SRC) { console.log('  (no colonies.js or battle core here: skipped)'); return; }
+  const W = makeWorld({ extra: BATTLE_SRC.concat(COLONY_SRC), seed: 9 }); W.Meta.init();
+  const C = W.G('Colonies'), Bt = W.G('Battle'), BC = W.G('BattleCore'), p = W.Meta.profile, s = W.Sim.state, ck = W.clock;
+  // a town at level 3 (fourteen buildings), every region open
+  s.credits = 5e6; s.rep = 5;
+  const ids = Object.keys(W.MODULES).filter(id => W.MODULES[id].tier === 1);
+  for (let n = 0; n < 60 && Bt.levelOf() < 3; n++) {
+    let done = false;
+    for (let i = 0; i < ids.length && !done; i++) { const id = ids[(n + i) % ids.length]; for (let r = s.plot.r0; r <= s.plot.r1 && !done; r++) for (let c = s.plot.c0; c <= s.plot.c1 && !done; c++) if (W.Sim.canPlace(id, r, c).ok) done = W.Sim.place(id, r, c); }
+    if (!done) { const ring = s.plot.ring; s.plot = W.Sim.plotAt(s, ring + 1); if (s.plot.ring === ring) break; }
+    for (const k in s.cells) { s.cells[k].readyAt = null; delete s.cells[k].totalMs; delete s.cells[k].startedAt; }
+    W.Sim.recomputeLevel();
+  }
+  const home = p.activeSector; p.sectors[home].level = Math.max(3, p.sectors[home].level || 1);
+  p.unlocked = Object.keys(W.SECTORS);
+  s.residents = Math.max(s.residents || 0, 200); s.credits = 5e6;
+  W.Meta.tick(ck.now);
+  const held = C.sites.filter(x => C.held(x.id)), plain = C.sites.filter(x => !C.held(x.id));
+  check('two sites are held by a garrison (the last two)', held.length === 2 && held[0].id === C.sites[C.sites.length - 2].id && held[1].id === C.sites[C.sites.length - 1].id, held.map(x => x.id));
+  const H = held[0].id;
+  const cf = C.canFound(H);
+  check('a held site cannot be founded for money', !cf.ok && cf.held === true, cf);
+  check('battles are open in this town (level 3)', Bt.unlocked() && Bt.townLevel() >= 3, { lvl: Bt.townLevel() });
+  const g1 = C.garrison(H), g2 = C.garrison(H);
+  check('the garrison is a practice fort of this world, the same each time until beaten', g1 && g1.base && JSON.stringify(g1.base) === JSON.stringify(g2.base) && g1.seed === g2.seed && g1.trophies >= C.rules.garrisonMin[0], g1 && { lvl: g1.level, tr: g1.trophies });
+  check('the second site\'s garrison is stronger', C.garrison(held[1].id).trophies > g1.trophies);
+  const vs = C.view().sites.find(x => x.id === H);
+  check('the site card shows it held, its garrison and the take check', vs.held && vs.garrison && vs.garrison.level >= 1 && vs.take && vs.take.ok === true, vs.take);
+  check('a plain site is not held and founds as before', plain.length >= 3 && !C.view().sites.find(x => x.id === plain[0].id).held);
+  // an army in camp: as much as the camp holds, a mix
+  const cap = BC.rules.armySpace[Bt.townLevel() - 1] + Bt.fortSpace();
+  p.battle.army = { line: Math.floor(cap * 0.4), ranged: Math.floor(cap * 0.3), raider: Math.floor(cap * 0.1), breaker: Math.floor(cap * 0.1 / 2) };
+  const army = Bt.army();
+  check('the army is one this town can field', BC.validArmy(army, Bt.townLevel(), Bt.fortSpace()) === true, BC.validArmy(army, Bt.townLevel(), Bt.fortSpace()));
+  const cr0 = s.credits, res0 = s.residents, tr0 = p.battle.trophies, f0 = C.liveStats().founded;
+  const lose = C.claim(H, { army, commands: [] });
+  check('a fight with nobody sent in claims nothing', lose.ok && lose.won === false && !p.colonies.list.some(x => x.site === H) && p.colonies.stats.attacks === 1, lose);
+  check('a told result counts for nothing: only the replay does', !C.claim(H, { army, commands: [{ t: 0, kind: 'end' }], stars: 3 }).won);
+  const cmds = Bt.autoCommands(g1.base, army, g1.seed, g1.townLevel, g1.extraSpace);
+  const res = BC.replay({ base: g1.base, army, seed: g1.seed, commands: cmds, townLevel: g1.townLevel, extraSpace: g1.extraSpace });
+  check('a careful attack with that army beats the garrison (at least one star)', res.stars >= 1, { stars: res.stars, pct: res.pct });
+  const win = C.claim(H, { army, commands: cmds });
+  const x = p.colonies.list.find(y => y.site === H);
+  check('beating the garrison claims the site: the settlers leave, nothing paid', win.ok && win.won && x && x.status === 'voyage' && x.won > 0 && s.credits === cr0 && s.residents === res0 - C.rules.settlers, { win, cr: s.credits - cr0 });
+  check('no trophies move, and it counts as a colony founded (Colony Week)', p.battle.trophies === tr0 && C.liveStats().founded === f0 + 1 && p.colonies.stats.taken === 1);
+  check('a site already won cannot be taken again', !C.canTake(H).ok);
+  // richer tribute once it is settled
+  W.advance(C.rules.foundMinutes * MIN + 1000); W.advance(4 * HOUR + 1000);
+  const vc = C.view().colonies.find(y => y.id === H);
+  const base1 = W.Meta.expeditionCost(W.SECTORS[x.region]) / C.rules.tributeDiv;
+  check('a won site pays half as much again (tribute 1.5x)', vc.lvl === 1 && vc.held && near(vc.rate, base1 * C.rules.heldMul, 0.01), { rate: vc.rate, want: base1 * C.rules.heldMul });
+  // level 3: the storehouse at home
+  W.Sim.touch(); const st2 = W.Sim.totals().storage;
+  x.lvl = 3; x.up = null; x.readyAt = null; W.Sim.touch();
+  const st3 = W.Sim.totals().storage;
+  check('a colony at level 3 adds 15% storage at home', C.storageMul() === 1 + C.rules.storePerTop && Math.abs(st3 - Math.round(st2 * (1 + C.rules.storePerTop))) <= 1, { st2, st3 });
+  check('the colony card says so', C.view().colonies.find(y => y.id === H).store === C.rules.storePerTop);
+  x.lvl = 2; W.Sim.touch();
+  check('below level 3 there is no storehouse', C.storageMul() === 1 && W.Sim.totals().storage === st2);
+  check('battle.js offers the game its own fight (no trophies, no spoils)', typeof Bt.fightLocal === 'function');
+  // the save keeps the stamp and the counters
+  W.Meta.save();
+  const W2 = makeWorld({ storage: W.storage, clock: ck, extra: BATTLE_SRC.concat(COLONY_SRC) }); W2.Meta.init();
+  const y2 = W2.Meta.profile.colonies.list.find(y => y.site === H);
+  check('saved and loaded: the won colony, its stamp and the counters', y2 && y2.won === x.won && W2.Meta.profile.colonies.stats.taken === 1 && W2.Meta.profile.colonies.stats.attacks === 3);
+}
+
 (async function main() {
   console.log(`Port Solace v2 sim-test  (${FILES.join(', ')})`);
   const tests = [testNewProfileAndTutorial, testHoppers, testOffline, testExpeditions, testMissions, testDaily, testRanks, testSectors, testExportImportAndReset, testMigration, testV1Sim, testStore, testConvoyAndMisc, testShippedPreset, testPlots, testAchievements, testLiveries, testMigrateScript, testImportPage, testGifts, testTreasuryStore, testRecovery, testBattleModes, testFort];
   tests.push(testColonies, testColonyDay, testColonyReview);
+  tests.push(testPuzzle, testColoniesV2);   // realms-1218: js/puzzle.js, colonies v2
   tests.push(testLiveOpsCalendar, testLiveOpsDays, testLiveOpsWeeks, testLiveOpsSeason, testLiveOpsCaps, testSeasonPass, testMedalShop, testLiveOpsSprint);   // js/liveops.js
   for (const t of tests) {
     try { await t(); } catch (e) { results.fail++; results.failures.push(`${t.name}: threw ${e && e.stack}`); console.log(`  THREW ${e && e.stack}`); }
