@@ -3321,6 +3321,8 @@ body:not([data-kit]) .bt-panel .panel-title { background: linear-gradient(180deg
   /* QA 1218: a world's long words keep inside their column at 360 px: the rival's name takes two lines rather than "Ad Oliva..."
      or "Hut-Ne...", and the retreat button ("Call the warriors back") wraps under the score instead of running over the clock */
   .bv-name { white-space: normal; overflow-wrap: anywhere; text-overflow: clip; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.02; }
+  .bv-name[data-long] { font-size: 14px; }   /* a name with a word of eight letters ("Hrisholm") steps down so the word stays whole */
+  .bv-name[data-long="2"] { font: 700 16px/1.02 var(--font-cond, 'Barlow Condensed', sans-serif); letter-spacing: .02em; }   /* nine or more ("Neonteichos"): the narrow face */
   .bv-top .bv-btn.bv-end { max-width: 100%; white-space: normal; text-align: center; line-height: 1.05; padding-top: 4px; padding-bottom: 4px; }
   .bv-top .bv-score { padding: 3px 6px 3px 4px; gap: 4px; }
   .bv-stars i { width: 20px; height: 20px; }
