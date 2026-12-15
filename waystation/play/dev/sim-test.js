@@ -796,6 +796,264 @@ function economyTable() {
   console.log('  expeditions: ' + Object.values(W.SECTORS).map(s => `${s.id} ${s.expedition.minutes} min / ${W.Meta.expeditionCost(s)} cr`).join('; '));
 }
 
+// ------------------------------------------------------------ js/liveops.js: themed days, weekly events, the season track (LIVEOPS-1215.md)
+// All UTC: the instants below are UTC, and one check runs the calendar in other time zones in child processes.
+const LIVEOPS_SRC = { f: 'liveops.js', code: fs.readFileSync(path.join(ROOT, 'liveops.js'), 'utf8') };
+const MON = Date.UTC(2026, 11, 14, 12, 0, 0);               // Monday 14 December 2026, 12:00 UTC (a weekly-specials week)
+function liveWorld(o = {}) {
+  const W = makeWorld(Object.assign({}, o, { seed: 77, start: o.start || MON, extra: [LIVEOPS_SRC].concat(o.extra || []) }));
+  const M = W.Meta; M.init();
+  W.L = W.G('LiveOps');
+  if (o.rank !== 1) { M.profile.rank.xp = 300; M.profile.rank.level = 2; }
+  W.tickL = () => { W.L._reset(); W.L.tick(W.clock.now); };
+  W.tickL();
+  return W;
+}
+function testLiveOpsCalendar() {
+  sec('LiveOps 1. The calendar: UTC day, week and month keys, rollovers and time zones');
+  const W = liveWorld(), L = W.L;
+  const k = t => L.keys(t);
+  check('Monday 12:00 UTC: day, week (its Monday) and month', k(MON).day === '2026-12-14' && k(MON).week === '2026-12-14' && k(MON).month === '2026-12' && k(MON).weekday === 0, k(MON));
+  check('Sunday 23:59:59 UTC is still the same week', k(Date.UTC(2026, 11, 20, 23, 59, 59)).week === '2026-12-14' && k(Date.UTC(2026, 11, 20, 23, 59, 59)).weekday === 6);
+  check('Monday 00:00 UTC begins the next week', k(Date.UTC(2026, 11, 21, 0, 0, 0)).week === '2026-12-21' && k(Date.UTC(2026, 11, 21)).weekNo === k(MON).weekNo + 1);
+  check('the week key is the weekly specials\' week (a Monday)', new Date(Date.parse(k(Date.UTC(2027, 0, 1, 5)).week + 'T00:00:00Z')).getUTCDay() === 1 && k(Date.UTC(2027, 0, 1, 5)).week === '2026-12-28');
+  check('a week that spans two months keeps one key', k(Date.UTC(2026, 11, 31, 22)).week === k(Date.UTC(2027, 0, 3, 1)).week);
+  check('month rollover at 1 January 00:00 UTC', k(Date.UTC(2026, 11, 31, 23, 59, 59)).month === '2026-12' && k(Date.UTC(2027, 0, 1)).month === '2027-01' && k(Date.UTC(2026, 11, 31, 23)).monthEnd === Date.UTC(2027, 0, 1));
+  check('February in a leap year ends on the 29th', k(Date.UTC(2028, 1, 29, 23)).month === '2028-02' && k(Date.UTC(2028, 1, 29, 23)).monthEnd === Date.UTC(2028, 2, 1));
+  check('week numbers are consecutive across a year end', k(Date.UTC(2027, 0, 4)).weekNo - k(Date.UTC(2026, 11, 28)).weekNo === 1);
+  // the same instants in other time zones (child processes, so TZ takes hold before any Date is made)
+  const { execFileSync } = require('child_process');
+  const probe = `const vm=require('vm'),fs=require('fs');const c=vm.createContext({console});vm.runInContext(fs.readFileSync(${JSON.stringify(path.join(ROOT, 'liveops.js'))},'utf8')+';this.L=LiveOps;',c);` +
+    `const ts=[${[MON, Date.UTC(2026, 11, 20, 23, 30), Date.UTC(2026, 11, 21, 0, 30), Date.UTC(2026, 11, 31, 23, 30), Date.UTC(2027, 0, 1, 0, 30)].join(',')}];` +
+    `process.stdout.write(JSON.stringify([new Date(2026,0,1).getTimezoneOffset(),ts.map(t=>{const k=c.L.keys(t);return [k.day,k.week,k.month,k.weekday,k.weekNo,c.L.themeFor(t)];})]));`;
+  const runIn = tz => { try { return JSON.parse(execFileSync(process.execPath, ['-e', probe], { env: Object.assign({}, process.env, { TZ: tz }), encoding: 'utf8' })); } catch (e) { return null; } };
+  const zones = ['UTC', 'Pacific/Kiritimati', 'America/Los_Angeles', 'Asia/Kolkata', 'Pacific/Pago_Pago'];
+  const outs = zones.map(runIn);
+  check('the child processes ran in different time zones', outs.every(Boolean) && new Set(outs.map(o => o[0])).size >= 3, outs.map(o => o && o[0]));
+  check('every time zone gives the same day, week, month, weekday, week number and theme', outs.every(o => o && JSON.stringify(o[1]) === JSON.stringify(outs[0][1])), outs.map(o => o && o[1][2]));
+}
+function testLiveOpsDays() {
+  sec('LiveOps 2. Themed days: unlock, themes, tasks, the bonus, claims and the chest');
+  const W0 = liveWorld({ rank: 1 });
+  check('locked before rank 2: no periods, nothing claimable', !W0.L.unlocked() && !W0.Meta.profile.liveops.day && W0.L.claimable() === 0 && W0.L.today() === null);
+  W0.Meta.profile.rank.level = 2; W0.tickL();
+  check('rank 2 opens the calendar on the next tick', W0.L.unlocked() && !!W0.L.today() && !!W0.L.week() && !!W0.L.season());
+
+  const W = liveWorld(), L = W.L, M = W.Meta, p = M.profile;
+  let t = L.today();
+  check('Monday is Build day with three tasks', t.theme === 'build' && t.tasks.length === 3 && t.tasks.every(x => x.progress === 0 && x.goal >= 1), t);
+  check('the plan: Tuesday Trade, Wednesday Expedition, Saturday Festival, Sunday Harvest', ['trade', 'expedition', null, null, 'festival', 'harvest'].every((id, i) => !id || L.themeFor(MON + (i + 1) * DAY) === id));
+  check('Thursday without battles falls back to Trade day; Friday without colonies to Build day', L.themeFor(MON + 3 * DAY) === 'trade' && L.themeFor(MON + 4 * DAY) === 'build');
+  // progress from the lifetime counters
+  p.stats.servedTotal += 40; p.stats.buildsDone += 3; p.stats.upgrades += 1; p.stats.collectedCredits += 1e7;
+  W.clock.now += 5000; W.tickL(); t = L.today();
+  check('progress is counted from the lifetime counters', t.tasks.every(x => x.done && !x.claimed) && L.claimable() === 3, t.tasks);
+  check('the Build day bonus paid 3 minutes of income for each of the 3 builds', t.tips === 3 && p.liveops.day.paid.min === 9, { tips: t.tips, paid: p.liveops.day.paid });
+  const cr0 = W.Sim.state.credits, pts0 = p.liveops.month.pts, ev0 = p.liveops.week.prog;
+  const g = L.claimTask(0);
+  check('a claimed task pays 10 minutes of income and 10 season points', g && g.credits === L.money(10) && W.Sim.state.credits === cr0 + g.credits && p.liveops.month.pts === pts0 + 10, { g, pts: p.liveops.month.pts - pts0 });
+  check('...and moves the weekly event by 5', p.liveops.week.prog === ev0 + 5 && p.liveops.week.extra === 5);
+  check('a task claims once', L.claimTask(0) === null);
+  check('the chest waits for all three', L.claimChest() === null);
+  L.claimTask(1); L.claimTask(2);
+  const am0 = M.am, ch = L.claimChest();
+  check('all three claimed: the chest pays 1 Antimatter and a goods crate', ch && ch.am === 1 && M.am === am0 + 1 && ch.goods === 6 && L.today().chest.claimed, ch);
+  check('nothing left to claim today', L.today().tasks.every(x => x.claimed) && L.today().chest.claimed && !L.today().chest.ready);
+  // the bonus is capped at 10 a day
+  p.stats.buildsDone += 25; W.clock.now += 5000; W.tickL();
+  check('the Build day bonus stops at 10 builds', L.today().tips === 10 && p.liveops.day.paid.min === 30 + 30, { tips: L.today().tips, paid: p.liveops.day.paid });
+  check('season points from builds stop at 20 a day', p.liveops.day.act.build === 20, p.liveops.day.act);
+
+  // Festival pays double; the theme a day begins with stays all day
+  const WF = liveWorld({ start: MON + 5 * DAY });
+  check('Saturday is Festival day: tasks show double income', WF.L.today().theme === 'festival' && WF.L.today().tasks[0].reward.min === 20);
+  WF.Meta.profile.stats.servedTotal += 100; WF.clock.now += 5000; WF.tickL();
+  const gf = WF.L.claimTask(0);
+  check('a Festival task pays 20 minutes of income', gf && gf.credits === WF.L.money(20), gf);
+
+  // colonies: the theme and the week switch on only with the feature (release 1215: the stubs carry the no-op hooks meta.js now calls)
+  const stub = { f: 'colonies-stub.js', code: "var Colonies = { on: true, fixup() {}, tick() {}, rateBonus() { return 1; }, busySlots() { return 0; }, badge() { return 0; }, timers() { return []; }, unlocked() { return true; }, liveStats() { return { founded: 1, supplied: this.s || 0, collects: this.c || 0 }; } };" };
+  const WC = liveWorld({ start: MON + 4 * DAY, extra: [stub] });
+  check('with colonies open, Friday is Colony day', WC.L.coloniesOpen() && WC.L.today().theme === 'colony', WC.L.today() && WC.L.today().theme);
+  WC.G('Colonies').c = 2; WC.G('Colonies').s = 1; WC.clock.now += 5000; WC.tickL();
+  check('colony tasks count Colonies.liveStats()', WC.L.today().tasks[0].done && WC.L.today().tasks[1].done, WC.L.today().tasks);
+  check('Colony week joins the rotation only with colonies', WC.L.TEMPLATES.some(x => x.id === 'colonists') && !W.L.TEMPLATES.filter(x => !x.needs).some(x => x.id === 'colonists'));
+  const closed = { f: 'colonies-closed.js', code: 'var Colonies = { on: true, fixup() {}, tick() {}, rateBonus() { return 1; }, busySlots() { return 0; }, badge() { return 0; }, timers() { return []; }, unlocked() { return false; } };' };
+  const WX = liveWorld({ start: MON + 4 * DAY, extra: [closed] });
+  check('colonies in the build but not open yet: Friday falls back to Build day', !WX.L.coloniesOpen() && WX.L.today().theme === 'build');
+}
+function testLiveOpsWeeks() {
+  sec('LiveOps 3. Weekly events: templates, daily caps, milestones, countdown, rollover');
+  const W = liveWorld(), L = W.L, M = W.Meta, p = M.profile;
+  const w = L.week();
+  check('a template runs this week with five milestones and a countdown to Monday 00:00 UTC', !!w && w.milestones.length === 5 && w.endsAt === Date.UTC(2026, 11, 21), w && { id: w.id, endsAt: new Date(w.endsAt).toISOString() });
+  const ids = []; for (let i = 0; i < 6; i++) ids.push(L.templateFor(MON + i * 7 * DAY).id);
+  check('the templates rotate week by week', new Set(ids.slice(0, 3)).size === 3 && ids[0] === ids[3], ids);
+  check('every template meets the same milestones, whatever the town', L.TEMPLATES.every(x => JSON.stringify(x.at) === JSON.stringify(L.TEMPLATES[0].at)) && L.TEMPLATES[0].at[4] === 600);
+  check('the milestone rewards: income, goods, Antimatter, income, a pack (or Antimatter)', JSON.stringify(L.MILESTONE_REWARDS.map(r => Object.keys(r).filter(k => k !== 'pts').sort())) === JSON.stringify([['min'], ['goods'], ['am'], ['min'], ['am', 'pack']]));
+  // a day of far more play than the caps: each source stops at its daily share
+  const tpl = L.TEMPLATES.find(x => x.id === w.id), STAT = { served: 'servedTotal', built: 'buildsDone', upgrades: 'upgrades', launched: 'expeditionsLaunched', returned: 'expeditionsClaimed', discoveries: 'discoveries' };
+  const dayMax = tpl.src.reduce((a, x) => a + x.cap, 0);
+  const play = k => { for (const x of tpl.src) p.stats[STAT[x.key]] += k * Math.ceil(x.cap / x.pts) * x.every; W.clock.now += 5000; W.tickL(); };
+  play(10);
+  check('one long day gives no more than each source\'s daily share', L.week().points === dayMax, { points: L.week().points, dayMax, tpl: tpl.id });
+  for (let d = 1; L.week().points < L.week().milestones[2].at && d < 6; d++) { W.clock.now = MON + d * DAY; W.tickL(); play(1); }
+  const w2 = L.week();
+  check('a few days of play reach the third milestone', w2.milestones.filter(m => m.reached).length >= 3, { points: w2.points, tpl: tpl.id });
+  const am0 = M.am, g = L.claimMilestone(2);
+  check('milestone 3 pays 3 Antimatter and 15 season points', g && g.am === 3 && M.am === am0 + 3, g);
+  check('a milestone claims once', L.claimMilestone(2) === null);
+  check('a milestone not reached cannot be claimed', L.claimMilestone(4) === null);
+  // rollover: what was reached and left is paid, the new week begins at nothing
+  const left = L.week().milestones.filter(m => m.reached && !m.claimed).length, cr0 = W.Sim.state.credits;
+  W.clock.now = Date.UTC(2026, 11, 21, 0, 0, 30); W.tickL();
+  const w3 = L.week();
+  check('Monday 00:00 UTC: a new week with the next template and no points', w3.key === '2026-12-21' && w3.id !== w.id && w3.points === 0 && w3.milestones.every(m => !m.claimed), w3 && { key: w3.key, id: w3.id, pts: w3.points });
+  check('the milestones reached and not claimed were paid at the rollover', left >= 2 && W.Sim.state.credits > cr0, { left });
+  check('the new day is Build day again (a new Monday)', L.today().theme === 'build' && L.today().key === '2026-12-21');
+  check('tasks claimed add to the week (5 each)', (() => { p.stats.buildsDone += 2; W.clock.now += 5000; W.tickL(); const before = L.week().points; L.claimTask(0); return L.week().points === before + 5; })());
+}
+function testLiveOpsSeason() {
+  sec('LiveOps 4. The season track: 30 steps, points, the month rollover, the paid-lane slot');
+  const W = liveWorld({ start: Date.UTC(2026, 11, 30, 12) }), L = W.L, M = W.Meta, p = M.profile;
+  const s = L.season();
+  check('30 steps of 35 points, ending with the UTC month', s.total === 30 && s.stepPts === 35 && s.steps.length === 30 && s.endsAt === Date.UTC(2027, 0, 1) && s.month === 'December', { endsAt: new Date(s.endsAt).toISOString(), month: s.month });
+  check('step 30 is a pack (else Antimatter), every fifth step Antimatter', L.stepReward(30).pack && L.stepReward(30).am === 6 && [5, 10, 15, 20, 25].every(n => L.stepReward(n).am > 0));
+  check('the Antimatter on the whole track stays inside the month cap', [...Array(30)].reduce((a, _, i) => a + (L.stepReward(i + 1).am || 0), 0) <= L.CAPS.month.am);
+  check('the paid lane is an empty slot: no price, no product', L.PAID_LANE === null && s.paidLane === null);
+  // points from tasks and builds; the day holds them to 100
+  p.stats.buildsDone += 50; p.stats.upgrades += 5;
+  W.clock.now += 5000; W.tickL();
+  check('builds give a point each, 20 a day at most', p.liveops.month.pts === 20, p.liveops.month.pts);
+  // a month of points straight into the save, then the step claims
+  p.liveops.month.pts = 7 * L.STEP_PTS + 5;
+  const r = L.claimAll();
+  const reached = Math.floor(p.liveops.month.pts / L.STEP_PTS);
+  check('claim all pays every step reached, and only those', r.n >= 7 && reached >= 7 && p.liveops.month.claimed.slice(0, reached).every(Boolean) && !p.liveops.month.claimed[reached] && L.claimable() === 0, { r, reached });
+  // rollover into January: reached steps are paid, the track starts again
+  p.liveops.month.pts = 12 * L.STEP_PTS;
+  const am0 = M.am;
+  W.clock.now = Date.UTC(2027, 0, 1, 0, 0, 20); W.tickL();
+  const s2 = L.season();
+  check('1 January 00:00 UTC: a new track, no points, nothing claimed', s2.key === '2027-01' && s2.points === 0 && s2.steps.every(x => !x.claimed) && s2.month === 'January', s2 && { key: s2.key, pts: s2.points });
+  check('steps reached in December and left were paid at the rollover (8 to 12; step 10 is 3 Antimatter)', M.am - am0 === 3 + 0, { am: M.am - am0 });
+}
+function testLiveOpsCaps() {
+  sec('LiveOps 5. Caps, a clock set back, and the save (fix-up, import, other devices)');
+  const W = liveWorld(), L = W.L, M = W.Meta, p = M.profile;
+  // Antimatter cap across the month
+  p.liveops.month.amAll = L.CAP_AM_MONTH_ALL - 1;
+  p.liveops.week.banked = 100000; W.clock.now += 5000; W.tickL();
+  const g = L.claimMilestone(2);
+  check('the month\'s Antimatter cap for the whole calendar holds (1 of 3 paid)', g && g.am === 1 && g.capped && p.liveops.month.amAll === L.CAP_AM_MONTH_ALL, g);
+  // the week's own Antimatter cap
+  const W2 = liveWorld(); W2.Meta.profile.liveops.week.paid.am = W2.L.CAPS.week.am; W2.Meta.profile.liveops.week.banked = 100000; W2.clock.now += 5000; W2.tickL();
+  const am0 = W2.Meta.am, g2 = W2.L.claimMilestone(2);
+  check('the week\'s Antimatter cap holds', g2 && g2.am === 0 && g2.capped && W2.Meta.am === am0, g2);
+  // income-minute cap
+  W2.Meta.profile.liveops.day.paid.min = W2.L.CAPS.day.min - 4 - 6; W2.Meta.profile.stats.buildsDone += 2; W2.clock.now += 5000; W2.tickL();
+  const g3 = W2.L.claimTask(0);
+  check('the day\'s income cap holds (4 of 10 minutes)', g3 && g3.credits === W2.L.money(4) && g3.capped, g3);
+  // daily season points cap
+  const D = p.liveops.day; D.pts = L.PTS_DAY.all - 3; const pts0 = p.liveops.month.pts;
+  p.stats.buildsDone += 2; W.clock.now += 5000; W.tickL(); L.claimTask(0);
+  check('season points from a day stop at 100', p.liveops.month.pts - pts0 <= 3 && D.pts === L.PTS_DAY.all, { got: p.liveops.month.pts - pts0, day: D.pts });
+  // a clock set back never opens yesterday or last week again
+  const W3 = liveWorld({ start: MON + DAY });
+  const key = W3.L.today().key, wk = W3.L.week().key;
+  W3.clock.now = MON - 3 * DAY; W3.tickL();
+  check('a clock set back keeps the day and week it had', W3.L.today().key === key && W3.L.week().key === wk);
+  W3.Meta.profile.stats.servedTotal += 500; W3.tickL();
+  check('...and counts no progress while it is behind', W3.L.today().tasks.every(x => x.progress === 0));
+  // the save: export and import keep it; a broken one is cleaned
+  const W4 = liveWorld(); W4.Meta.profile.stats.buildsDone += 2; W4.clock.now += 5000; W4.tickL(); W4.L.claimTask(0);
+  const json = W4.Meta.export(), before = JSON.stringify(W4.Meta.profile.liveops);
+  W4.Meta.resetProfile();
+  const imp = W4.Meta.import(json);
+  check('export and import keep the calendar (another device gets the same state)', imp.ok && JSON.stringify(W4.Meta.profile.liveops) === before);
+  const bad = JSON.parse(json); bad.liveops = { v: 9, day: { key: 'nope', theme: 'x' }, week: { key: '2026-12-14', tpl: 'fair', claimed: 'yes', prog: -5, base: { served: 'a lot' } }, month: { key: '2026-12', pts: 1e9, claimed: [1, 0, 1] } };
+  const imp2 = W4.Meta.import(JSON.stringify(bad)), Lq = W4.Meta.profile.liveops;
+  check('a broken calendar is cleaned on load', imp2.ok && Lq.day === null && Lq.week.prog === 0 && Lq.week.claimed.length === 5 && Lq.week.banked === 0 && Lq.month.pts === 30 * 35 && Lq.month.claimed.length === 30, Lq);
+  const fresh = JSON.parse(json); delete fresh.liveops;
+  const imp3 = W4.Meta.import(JSON.stringify(fresh));
+  check('a save from before the calendar gets the defaults', imp3.ok && W4.Meta.profile.liveops && W4.Meta.profile.liveops.v === 1 && W4.Meta.profile.liveops.day === null);
+}
+// A normal player (the pacing bot's three 15-minute sessions a day) with the calendar: how much of it they finish.
+function liveOpsPacing(days) {
+  sec(`LiveOps pacing: ${days} days of three 15-minute sessions with the calendar`);
+  const storage = makeStorage(), clock = { now: Date.UTC(2026, 11, 1, 8) };
+  const ORDER = ['dock', 'warehouse', 'solar', 'fuel', 'quarters', 'cantina', 'dock', 'comms', 'market', 'rec', 'habitat', 'reactor', 'customs', 'clinic',
+    'warehouse', 'security', 'school', 'plaza', 'bank', 'shipyard', 'hydro', 'dock', 'habitat', 'menagerie', 'observatory', 'gate', 'refinery', 'quarters', 'solar', 'dock', 'habitat', 'warehouse'];
+  const perDay = [], weeks = {}, months = {};
+  let seed = 500, am = 0;
+  for (let day = 1; day <= days; day++) {
+    let tasks = 0, chest = 0;
+    for (const hour of [8, 13, 20]) {
+      clock.now = Date.UTC(2026, 11, day, hour);
+      const W = makeWorld({ storage, clock, seed: seed++, tuning: FILE_DEFAULT, extra: [LIVEOPS_SRC] });
+      const M = W.Meta, S = W.Sim, L = W.G('LiveOps'); M.init();
+      const am0 = M.am;
+      const act = () => {
+        const s = S.state;
+        L._reset(); L.tick(clock.now);
+        // a player who reads the calendar: on a day that asks for a build, the cheapest upgrade or module goes up
+        const td = L.today();
+        if (td && td.tasks.some(x => x.key === 'built' && !x.done)) {
+          let cheap = null;
+          for (const k of Object.keys(s.cells)) { const [rr, cc] = k.split(',').map(Number); const u = M.upgrade(rr, cc); if (u && u.next && !u.upgrading && !u.building && u.next.cost <= s.credits - 500 && (!cheap || u.next.cost < cheap.cost)) cheap = { rr, cc, cost: u.next.cost }; }
+          if (cheap) M.upgradeModule(cheap.rr, cheap.cc);
+        }
+        if (M.canCollectAll()) M.collectAll(); else for (const k of Object.keys(s.cells)) { const [rr, cc] = k.split(',').map(Number); const h = M.hopper(rr, cc); if (h && h.ready) M.collect(rr, cc); }
+        for (const m of M.missions()) if (m.claimable) M.claimMission(m.id);
+        if (M.daily().claimable) M.claimDaily();
+        for (const e of M.expeditions()) if (e.status === 'ready') M.claimExpedition(e.id);
+        const locked = M.sectors().filter(x => x.status !== 'active' && x.status !== 'owned'), target = locked.find(x => x.def.unlock.charts > M.charts(x.id)) || locked[0] || { id: 'home', def: W.SECTORS.home };
+        if (target && M.expeditionSlots() > M._openExpeditions().length && s.credits > M.expeditionCost(target.def) + 1500) M.launchExpedition(target.id);
+        // as the pacing bot: unlock what can be unlocked, save for the next sector, clear rings, build in order, else upgrade
+        for (const x of M.sectors()) if (x.status === 'unlockable') M.unlockSector(x.id);
+        const next = locked.find(x => M.bestLevel() >= x.def.unlock.level && M.charts(x.id) >= x.def.unlock.charts), reserve = next ? next.def.unlock.credits : 0;
+        const pl = M.plot();
+        if (pl && pl.next && !pl.clearing && s.credits - pl.next.cost >= Math.min(reserve, 2000) + 2500) M.expandPlot();
+        const counts = {}; for (const { m } of S.cells()) counts[m.id] = (counts[m.id] || 0) + 1;
+        const want = {}; let nextId = null;
+        for (const id of ORDER) { want[id] = (want[id] || 0) + 1; if ((counts[id] || 0) < want[id]) { nextId = id; break; } }
+        if (nextId && S.tierUnlocked(W.MODULES[nextId].tier) && s.credits - W.MODULES[nextId].cost >= Math.min(reserve, 2000) + 500) W.placeNear(nextId);
+        else if (!nextId || !S.tierUnlocked(W.MODULES[nextId].tier)) {
+          let best = null;
+          for (const k of Object.keys(s.cells)) { const [rr, cc] = k.split(',').map(Number); const u = M.upgrade(rr, cc); if (u && u.next && !u.upgrading && !u.building && s.credits - u.next.cost >= reserve + 500) { if (!best || u.next.rate > best.rate) best = { rr, cc, rate: u.next.rate }; } }
+          if (best) M.upgradeModule(best.rr, best.cc);
+        }
+        const before = M.profile.liveops && M.profile.liveops.day ? M.profile.liveops.day.claimed.filter(Boolean).length : 0, chest0 = M.profile.liveops && M.profile.liveops.day ? M.profile.liveops.day.chest : 0;
+        L._reset(); L.tick(clock.now);
+        L.claimAll();
+        if (M.profile.liveops && M.profile.liveops.day) { tasks += M.profile.liveops.day.claimed.filter(Boolean).length - before; chest += M.profile.liveops.day.chest - chest0; }
+      };
+      act();
+      for (let t = 0; t < 15 * 60; t += 10) { W.run(10, 0.2); act(); }
+      am += M.am - am0;
+      M.save();
+      const lo = M.profile.liveops;
+      if (lo && lo.week) weeks[lo.week.key] = { tpl: lo.week.tpl, pts: lo.week.prog, claimed: lo.week.claimed.filter(Boolean).length };
+      if (lo && lo.month) months[lo.month.key] = { pts: lo.month.pts, claimed: lo.month.claimed.filter(Boolean).length, amAll: lo.month.amAll };
+    }
+    const pr = JSON.parse(storage.getItem('portsolace.profile.v2')), lo = pr.liveops, st = pr.stats, was = perDay.length ? perDay[perDay.length - 1].st : {};
+    const dd = k => (st[k] || 0) - (was[k] || 0);
+    perDay.push({ day, theme: lo && lo.day ? lo.day.theme : '-', tasks, chest, rank: pr.rank.level, st: Object.assign({}, st), d: `served ${dd('servedTotal')} collects ${dd('collects')} built ${dd('buildsDone')} placed ${dd('buildsPlaced')} upgr ${dd('upgrades')} exp ${dd('expeditionsLaunched')}/${dd('expeditionsClaimed')} missions ${dd('missionsClaimed')} L${pr.sectors.home.level}${lo && lo.day ? ' | short: ' + lo.day.goals.map((g, i) => lo.day.prog[i] < g ? `${lo.day.theme}#${i} ${lo.day.prog[i]}/${g}` : '').filter(Boolean).join(', ') : ''}` });
+  }
+  console.log('  day  theme        tasks chest rank  the day\'s play');
+  for (const d of perDay) console.log(`  ${String(d.day).padStart(3)}  ${d.theme.padEnd(12)} ${String(d.tasks).padStart(5)} ${String(d.chest).padStart(5)} ${String(d.rank).padStart(4)}  ${d.d}`);
+  for (const [k, v] of Object.entries(weeks)) console.log(`  week ${k}: ${v.tpl.padEnd(10)} ${String(v.pts).padStart(5)} points, ${v.claimed} of 5 milestones`);
+  for (const [k, v] of Object.entries(months)) console.log(`  month ${k}: ${v.pts} points, ${v.claimed} of 30 steps, ${v.amAll} Antimatter from the calendar`);
+  // the bot saves for the next sector and builds little, so Build and Festival days (a build each) are its weak days
+  const open = perDay.filter(d => d.theme !== '-'), easy = open.filter(d => d.theme !== 'build' && d.theme !== 'festival'), full = easy.filter(d => d.tasks >= 3).length;
+  check('a normal player finishes all three tasks on most days that ask for no build', easy.length > 0 && full >= Math.ceil(easy.length * 0.75), { full, days: easy.length });
+  check('...and at least two of three on every open day', open.every(d => d.tasks >= 2), open.map(d => d.tasks).join(''));
+  const wk = Object.values(weeks).filter(w => w.claimed >= 0);
+  check('a normal player reaches at least the third milestone in a full week', wk.slice(1, -1).every(w => w.claimed >= 3) || wk.length < 3, wk);
+  check('nobody reaches the last milestone without playing more than the normal player (not every week at 5 of 5)', !(wk.length >= 3 && wk.slice(1, -1).every(w => w.claimed === 5)), wk);
+  check('Antimatter from the calendar stays under the month cap', Object.values(months).every(m => m.amAll <= 60), months);
+}
+
 // ============================================================ pacing bot
 // Assumptions: a "normal" player logs in three times a day (08:00, 13:00, 20:00 local) for 15 minutes at speed 1,
 // collects every ready bank, claims missions and the daily reward, keeps one expedition out toward the next
@@ -1797,10 +2055,244 @@ function testRecovery() {
   check('residents never exceed homes after all this', s.residents <= S.totals().homes);
 }
 
+// ============================================================ colonies (COLONIES.md; js/colonies.js)
+// Runs where the data holds a COLONIES block. colonies.js loads as an extra file, so every section above and the
+// pacing bots run exactly as before.
+const COLONY_SRC = (() => { const f = path.join(ROOT, 'colonies.js'); return fs.existsSync(f) ? [{ f: 'colonies.js', code: fs.readFileSync(f, 'utf8') }] : null; })();
+function testColonies() {
+  sec('Colonies: the save, opening, founding, settling, tribute, supply, decisions, slots, timers');
+  if (!COLONY_SRC) { console.log('  (no colonies.js here: skipped)'); return; }
+  const strip = p => { const o = JSON.parse(JSON.stringify(p)); delete o.colonies; delete o.savedAt; delete o.lastSeenAt; for (const id in o.sectors) for (const k in o.sectors[id].cells) delete o.sectors[id].cells[k].at; return JSON.stringify(o); };
+
+  // an old save, from a game without colonies, loads in one with them: defaults added, nothing else changed
+  const storage = makeStorage(), clock = { now: START };
+  const A = makeWorld({ storage, clock }); A.Meta.init(); A.placeNear('dock'); A.placeNear('solar'); A.advance(10 * MIN); A.Meta.save();
+  const before = JSON.parse(storage.getItem(A.G('SAVE_KEY') || 'portsolace.v2') || 'null') || JSON.parse(JSON.stringify(A.Meta.profile));
+  const B = makeWorld({ storage, clock, extra: COLONY_SRC }); B.Meta.init();
+  const C = B.G('Colonies'), P = () => B.Meta.profile;
+  check('colonies.js is on where the data has COLONIES', C.on === true && C.sites.length >= 3, { on: C.on, sites: C.sites.length });
+  check('an old save gets profile.colonies with the defaults', P().colonies && P().colonies.v === 1 && Array.isArray(P().colonies.list) && P().colonies.list.length === 0 && P().colonies.told === 0, P().colonies);
+  check('nothing else in the old save changes', strip(P()) === strip(A.Meta.profile));
+  // a broken colonies block is cleaned, a duplicate dropped, an unknown site dropped, no colony lost for want of a slot
+  const s0 = C.sites[0].id, s1 = C.sites[1].id;
+  P().colonies = { v: 7, list: [{ site: s0, status: 'weird', lvl: 9, bank: -5, goods: 'x' }, { site: s0, lvl: 1 }, { site: 'atlantis' }, { site: s1, status: 'voyage', arriveAt: clock.now + 3600e3 }], stats: null, told: 'no' };
+  B.Meta._fixup(P(), clock.now);
+  const L = P().colonies.list;
+  check('fixup: duplicates and unknown sites go, values are clamped', L.length === 2 && L[0].lvl === 3 && L[0].status === 'settled' && L[0].bank === 0 && L[0].goods === 0 && P().colonies.v === 1 && P().colonies.stats.founded === 0, L);
+  check('fixup: a colony beyond the slots is kept (never lost)', L.length === 2 && C.slots() === 0);
+  P().colonies = { v: 1, list: [], told: 0, stats: { founded: 0, collected: 0, goods: 0, supplied: 0, decisions: 0, levels: 0 } };
+
+  // locked until town level 3 and two regions
+  const s = B.Sim.state; s.credits = 5e6; s.residents = Math.max(s.residents || 0, 60);
+  B.Meta.tick(clock.now);
+  check('locked at level 1 with one region: no tab content, no slot, no notice', !C.view().open && C.slots() === 0 && P().colonies.told === 0 && !C.canFound(s0).ok);
+  check('rateBonus is 1 with no colonies', C.rateBonus() === 1 && C.busySlots() === 0 && C.timers().length === 0 && C.badge() === 0);
+  const home = P().activeSector;
+  const other = Object.keys(B.SECTORS).find(id => id !== home && !P().unlocked.includes(id));
+  P().sectors[home].level = 3; P().unlocked.push(other);
+  B.record('colony');
+  B.Meta.tick(clock.now += 2000);
+  check('opens at level 3 with two regions, once: told set, one "open" notice', C.view().open && C.slots() === 1 && P().colonies.told > 0 && B.events.filter(e => e.evt === 'colony' && e.data.kind === 'open').length === 1);
+  B.Meta.tick(clock.now += 2000);
+  check('the notice does not repeat', B.events.filter(e => e.evt === 'colony' && e.data.kind === 'open').length === 1);
+  P().sectors[home].level = 4; check('a second slot at level 4', C.slots() === 2);
+  P().sectors[home].level = 5; check('a third slot at level 5, never more', C.slots() === 3);
+  P().sectors[home].level = 3;
+
+  // founding: needs a voyage slot (shared with expeditions), residents and money
+  const slotsExp = B.Meta.expeditionSlots();
+  check('a town with a dock has a voyage slot', slotsExp >= 1, slotsExp);
+  const v0 = C.view(), site = v0.sites.find(x => x.open);
+  const cr0 = s.credits, res0 = s.residents, chk = C.canFound(site.id);
+  check('canFound: ok with money, residents and a free slot', chk.ok, chk);
+  const f = C.found(site.id);
+  check('found(): pays the cost and the settlers leave', f.ok && s.credits === cr0 - chk.cost && s.residents === res0 - C.rules.settlers, { f, paid: cr0 - s.credits, cost: chk.cost, left: res0 - s.residents });
+  const x = P().colonies.list[0];
+  check('the colony is on its founding voyage for 2 hours', x && x.status === 'voyage' && x.arriveAt === clock.now + C.rules.foundMinutes * MIN && C.busySlots() === 1);
+  if (slotsExp === 1) { const ex = B.Meta.launchExpedition(home); check('expedition refused while the colony voyage holds the only slot', !ex || ex.ok === false, ex); }
+  check('the same site cannot be founded twice', !C.canFound(site.id).ok);
+  check('no second colony while only one slot is open', !C.canFound((C.view().sites.find(y => y.open) || {}).id).ok);
+  check('timers: one push for the landing', C.timers().some(t => t.kind === 'expedition' && t.dueAt === x.arriveAt), C.timers());
+
+  // landing, settling (4 h to level 1), then tribute
+  B.advance(C.rules.foundMinutes * MIN + 1000);
+  check('lands after 2 hours: settling to level 1, supplied for 48 h', x.status === 'settled' && x.lvl === 0 && x.up === 1 && x.suppliedUntil === x.arriveAt + 48 * HOUR && B.events.some(e => e.evt === 'colony' && e.data.kind === 'arrived'));
+  check('no tribute while settling', x.bank === 0 && C.busySlots() === 0);
+  B.advance(4 * HOUR);
+  check('level 1 after 4 hours of settling', x.lvl === 1 && x.up == null);
+  const v1 = C.view().colonies[0];
+  check('tribute: voyage cost / 20 per minute at level 1', near(v1.rate, B.Meta.expeditionCost(B.SECTORS[x.region]) / C.rules.tributeDiv, 0.01), v1.rate);
+  check('rateBonus: +2% per colony level', near(C.rateBonus(), 1.02, 1e-9));
+  B.advance(HOUR);
+  check('one hour pays 60 minutes of tribute', near(x.bank, v1.rate * 60, 1) && x.goods > 0, { bank: x.bank, want: v1.rate * 60 });
+  B.advance(20 * HOUR);
+  const cap = C.view().colonies[0].cap;
+  check('the bank stops at 8 hours of tribute', near(x.bank, cap.money, 0.5) && C.view().colonies[0].full, { bank: x.bank, cap });
+  check('timers: a push when the bank fills, and none once full', !C.timers().some(t => t.dueAt <= clock.now));
+  const cr1 = s.credits, cn0 = C.liveStats().collects, col = C.collect(x.site);
+  check('collect(): the bank becomes money and goods in stock', col.ok && s.credits === cr1 + col.money && col.money === Math.floor(cap.money) && x.bank < 1 && x.goods < 1, col);
+  check('collect() counts one tribute for the live-ops Colony day (liveStats)', C.liveStats().collects === cn0 + 1 && C.liveStats().founded === 1 && C.count() === 1, C.liveStats());
+  check('collect on an empty bank is refused', !C.collect(x.site).ok);
+
+  // supply: offered in the last day, half pay when it runs out
+  B.advance(Math.max(0, x.suppliedUntil - clock.now) + HOUR);   // an hour past the supplies
+  const vq = C.view().colonies[0];
+  check('without supplies it is quiet and pays half', !vq.thriving && near(vq.rate, v1.rate * C.rules.quietMul, 0.01), vq.rate);
+  C.collect(x.site); const bq = x.bank; B.advance(HOUR);
+  check('quiet: one hour pays 30 minutes', near(x.bank - bq, v1.rate * 30, 1), x.bank - bq);
+  check('supply is offered', vq.canSupply === true);
+  const sp = C.supply(x.site);
+  check('supply(): pays and the supplies leave (30 min, no voyage slot)', sp.ok && x.supplyAt === clock.now + 30 * MIN && C.busySlots() === 0, sp);
+  check('no second supply while one is on the way', !C.supply(x.site).ok);
+  B.advance(31 * MIN);
+  check('supplies arrive: thriving 48 h more', C.view().colonies[0].thriving && x.supplyAt === 0 && x.suppliedUntil >= clock.now + 47 * HOUR);
+  check('supply is not offered while more than a day is left', !C.supply(x.site).ok);
+
+  // decisions: one comes every day or two; each answer does what it says
+  for (let i = 0; i < 6 && !x.event; i++) B.advance(12 * HOUR);
+  check('a decision arrives within two days of level 1', !!x.event && ['storm', 'envoys', 'harvest', 'windfall'].includes(x.event.kind), x.event);
+  check('the badge counts it', C.badge() >= 1);
+  const kind = x.event.kind, crd = s.credits, d = C.decide(x.site, false);
+  check(`decide(no) on "${kind}" settles it`, d.ok && !x.event && P().colonies.stats.decisions === 1, d);
+  // a no to a storm or a harvest: half pay for a day, then full pay again (supplies permitting)
+  x.event = { kind: 'storm', n: 98, at: clock.now }; C.decide(x.site, false);
+  check('no to a storm: half pay for a day, shown as quiet', !C.view().colonies[0].thriving && C.view().colonies[0].hitUntil === clock.now + 24 * HOUR);
+  C.collect(x.site); const bh = x.bank; B.advance(HOUR);
+  check('the half-pay day pays half', near(x.bank - bh, v1.rate * 30, 1), x.bank - bh);
+  x.suppliedUntil = clock.now + 48 * HOUR; B.advance(24 * HOUR);
+  check('after the day it thrives again', C.view().colonies[0].thriving);
+  // force each kind once and say yes
+  for (const k of ['storm', 'envoys', 'harvest', 'windfall']) {
+    x.event = { kind: k, n: 99, at: clock.now }; s.credits = 5e6; const c0 = s.credits, b0 = x.bank, u0 = x.suppliedUntil;
+    const r = C.decide(x.site, true);
+    const okk = k === 'storm' ? r.ok && s.credits < c0 : k === 'envoys' ? r.ok && x.bank > b0 - 1 : k === 'harvest' ? r.ok && x.suppliedUntil >= Math.max(u0, clock.now) : r.ok && s.credits > c0;
+    check(`decide(yes) on "${k}" does what it says`, okk && !x.event, { r, k });
+  }
+
+  // growing: level 2 then 3, with skip
+  s.credits = 5e6;
+  const g = C.upgrade(x.site);
+  check('upgrade(): level 2 takes 12 hours and costs twice the founding', g.ok && x.up === 2 && g.ms === 12 * HOUR, g);
+  const am0 = B.Meta.profile.am; B.Meta.addAM(500, 'test');
+  const sk = C.skip(x.site);
+  check('skip(): finishes now for Antimatter', sk.ok && x.lvl === 2 && B.Meta.profile.am < am0 + 500, sk);
+  check('rateBonus rises with the level', near(C.rateBonus(), 1.04, 1e-9));
+
+  // the clock going back: no timer runs longer than its length, the bank does not move
+  C.upgrade(x.site); const ready = x.readyAt, bk = x.bank;
+  clock.now -= 3 * DAY; B.Meta.tick(clock.now);
+  check('clock back 3 days: the level timer is no longer than 24 h', x.readyAt - clock.now <= 24 * HOUR + 1000 && x.bank === bk, { left: x.readyAt - clock.now });
+  clock.now += 3 * DAY + 25 * HOUR; B.Meta.tick(clock.now);
+  check('and finishes after it', x.lvl === 3 && x.up == null);
+  check('level 3 is the top', !C.upgrade(x.site).ok);
+
+  // the save round trip
+  B.Meta.save();
+  const B2 = makeWorld({ storage, clock, extra: COLONY_SRC }); B2.Meta.init();
+  const y = B2.Meta.profile.colonies.list[0];
+  check('saved and loaded: the colony is the same', y && y.site === x.site && y.lvl === 3 && B2.G('Colonies').rateBonus() === C.rateBonus());
+  // and a game without colonies.js keeps the block as it is
+  B.Meta.save();
+  const B3 = makeWorld({ storage, clock }); B3.Meta.init(); B3.Meta.save();
+  const B4 = makeWorld({ storage, clock, extra: COLONY_SRC }); B4.Meta.init();
+  check('a game without colonies leaves the block alone', B4.Meta.profile.colonies && B4.Meta.profile.colonies.list.length === 1 && B4.Meta.profile.colonies.list[0].lvl === 3);
+  void before;
+}
+
 // ============================================================ run
+// ============================================================ release 1215: colonies and the live-ops calendar together
+// LiveOps switches on Colony day (Friday) and Colony Week when Colonies says colonies are open (Colonies.unlocked) and
+// counts its tasks from Colonies.liveStats().
+function testColonyDay() {
+  sec('Release 1215: Colony day and Colony Week with colonies.js and liveops.js loaded together');
+  if (!COLONY_SRC) { console.log('  (no colonies.js here: skipped)'); return; }
+  const W = liveWorld({ extra: COLONY_SRC }), L = W.L, C = W.G('Colonies'), p = W.Meta.profile;
+  const FRI = MON + 4 * DAY;
+  const weeks = () => { const ids = new Set(); for (let i = 0; i < 8; i++) ids.add(L.templateFor(MON + i * 7 * DAY).id); return ids; };
+  check('both globals are there and Colonies offers what LiveOps asks for', C && C.on === true && typeof C.unlocked === 'function' && typeof C.count === 'function' && typeof C.liveStats === 'function');
+  check('colonies still locked (level 1, one region): Friday is Build day, no Colony Week', !C.unlocked() && !L.coloniesOpen() && L.themeFor(FRI) === 'build' && !weeks().has('colonists'), { theme: L.themeFor(FRI), weeks: [...weeks()] });
+  const home = p.activeSector, other = Object.keys(W.SECTORS).find(id => id !== home && !p.unlocked.includes(id));
+  p.sectors[home].level = 3; p.unlocked.push(other);
+  check('colonies open (level 3, two regions): Friday is Colony day', C.unlocked() && L.coloniesOpen() && L.themeFor(FRI) === 'colony', { theme: L.themeFor(FRI) });
+  check('Colony Week enters the weekly rotation (4 templates)', weeks().has('colonists') && weeks().size === 4, [...weeks()]);
+  W.clock.now = FRI + 2 * HOUR; W.tickL();
+  let t = L.today();
+  check('on Friday the day is Colony day with its tribute and supply tasks', t && t.theme === 'colony' && t.tasks.length === 3, t && t.tasks.map(x => x.kind || x.id));
+  const st = p.colonies.stats; st.collects = (st.collects | 0) + 2; st.supplied = (st.supplied | 0) + 1;
+  W.clock.now += 5000; W.tickL(); t = L.today();
+  const colTasks = t.tasks.filter(x => /coll|supp|tribute/i.test(JSON.stringify(x)));
+  check('two tributes and a supply run complete those two tasks (counted through Colonies.liveStats)', colTasks.length >= 2 && colTasks.every(x => x.done), t.tasks);
+}
+
+// ============================================================ release 1215 review fixes (colonies.js, meta.js welcome back)
+function testColonyReview() {
+  sec('Release 1215 review: colony timers in order, collects that count, clamped decisions, skip, welcome-back stamp');
+  if (!COLONY_SRC) { console.log('  (no colonies.js here: skipped)'); return; }
+  const clock = { now: START }, W = makeWorld({ storage: makeStorage(), clock, extra: COLONY_SRC }); W.Meta.init();
+  const C = W.G('Colonies'), p = W.Meta.profile, s = W.Sim.state, home = p.activeSector;
+  p.sectors[home].level = 3; p.unlocked.push(Object.keys(W.SECTORS).find(id => id !== home && !p.unlocked.includes(id)));
+  const site = C.sites[0], T0 = clock.now;
+  const TM = W.G('TIMERS'), MUL = (TM && TM.RATE_MUL) || [1, 1.6, 2.4];
+  const rate1 = W.Meta.expeditionCost(W.SECTORS[site.region]) / C.rules.tributeDiv;
+  const put = o => { p.colonies.list = [Object.assign({ site: site.id, region: site.region, status: 'settled', foundedAt: T0, arriveAt: T0, lvl: 1, up: null, readyAt: null, totalMs: 0,
+    bank: 0, goods: 0, at: T0, suppliedUntil: T0 + 48 * HOUR, quietUntil: 0, supplyAt: 0, shipAt: T0 + 100 * MIN, eventAt: T0 + 40 * HOUR, event: null, events: 0 }, o)]; return p.colonies.list[0]; };
+
+  // 1. a level 1 colony, supplies land at +1 h, level 2 at +3 h, settled at +4 h: 3 h at level 1 and 1 h at level 2
+  let x = put({ up: 2, readyAt: T0 + 3 * HOUR, totalMs: 12 * HOUR, supplyAt: T0 + HOUR, suppliedUntil: T0 + 2 * HOUR });
+  C.settle(T0 + 4 * HOUR);
+  const want = rate1 * 180 + rate1 * MUL[1] * 60;
+  check('a supply landing before a level-up is paid in time order (5,520 at a 20-a-minute site; the old order paid 8,760 here)', near(x.bank, want, 1) && x.lvl === 2 && x.supplyAt === 0 && x.suppliedUntil === T0 + 50 * HOUR, { bank: x.bank, want, rate1 });
+  const b4 = x.bank; C.settle(T0 + 4 * HOUR); C.settle(T0 + 2 * HOUR);
+  check('settling again, or at an earlier time, adds nothing', x.bank === b4, { was: b4, now: x.bank });
+
+  // 3. a collect counts for Colony day / Colony Week only when it takes a tenth of the bank
+  clock.now = T0 + 5 * HOUR; x = put({ at: clock.now, suppliedUntil: clock.now + 40 * HOUR, eventAt: clock.now + 40 * HOUR });
+  const cap = C.view().colonies[0].cap.money, n0 = C.liveStats().collects;
+  x.bank = 1; const r1 = C.collect(site.id);
+  check('a 1-credit collect is paid but does not count for live ops', r1.ok && r1.money === 1 && C.liveStats().collects === n0, { r1, collects: C.liveStats().collects });
+  x.bank = Math.ceil(cap * 0.1); const r2 = C.collect(site.id);
+  check('a collect of a tenth of the bank counts once', r2.ok && C.liveStats().collects === n0 + 1, { r2, cap, collects: C.liveStats().collects });
+
+  // 4. a decision taken with the clock far ahead: supplies, half pay and the next decision are clamped on the way back
+  s.credits = 5e6; x.event = { kind: 'harvest', n: 1, at: clock.now };
+  clock.now = T0 + 30 * DAY; const d = C.decide(site.id, true);
+  x.event = { kind: 'storm', n: 2, at: clock.now }; C.decide(site.id, false);
+  clock.now = T0 + 6 * HOUR; C.settle(clock.now);
+  check('clock back after a decision: suppliedUntil, quietUntil, eventAt and shipAt are no further off than their lengths',
+    d.ok && x.suppliedUntil - clock.now <= 2 * C.rules.supplyHours * HOUR + 1000 && x.quietUntil - clock.now <= 24 * HOUR + 1000 && x.eventAt - clock.now <= C.rules.eventHours[1] * HOUR + 1000 && x.shipAt - clock.now <= C.rules.shipEveryMinutes * MIN + 1000,
+    { su: (x.suppliedUntil - clock.now) / HOUR, quiet: (x.quietUntil - clock.now) / HOUR, ev: (x.eventAt - clock.now) / HOUR, ship: (x.shipAt - clock.now) / MIN });
+
+  // 5. skip on a timer that has already run out: it finishes for nothing
+  x = put({ at: clock.now, up: 2, readyAt: clock.now - 1000, totalMs: 12 * HOUR, suppliedUntil: clock.now + 40 * HOUR, eventAt: clock.now + 40 * HOUR });
+  W.Meta.addAM(50, 'test'); const am0 = p.am;
+  check('the view offers no skip for a timer that has run out', C.view().colonies[0].skipAM === 0);
+  const sk = C.skip(site.id);
+  check('skip() on a run-out timer charges nothing and the level is there', !sk.ok && p.am === am0 && x.lvl === 2 && x.readyAt == null, { sk, am: p.am, am0, lvl: x.lvl });
+
+  // 2. welcome back: three days away and three days since the last gift; a clock moved back and on again gives nothing
+  const st2 = makeStorage(), ck = { now: START };
+  const open = () => { const M = makeWorld({ storage: st2, clock: ck }); M.Meta.init(); return M; };
+  let M = open(); M.Meta.save();
+  check('a new profile has had no welcome-back gift (welcomeAt 0)', M.Meta.profile.welcomeAt === 0);
+  ck.now = START + 4 * DAY; M = open();
+  check('four days away: the welcome-back gift, stamped', !!M.Meta._welcome && M.Meta.profile.welcomeAt === ck.now);
+  M.Meta.claimWelcome(); M.Meta.save();
+  ck.now = START + HOUR; M = open(); M.Meta.save();
+  check('the clock moved back: no gift, and the stamp stays', !M.Meta._welcome && M.Meta.profile.welcomeAt === START + 4 * DAY);
+  ck.now = START + 4 * DAY + 2 * HOUR; M = open(); M.Meta.save();
+  check('and on again by four days: no second gift (not three real days since the last)', !M.Meta._welcome);
+  ck.now = START + 8 * DAY + 3 * HOUR; M = open();
+  check('three days after the last gift and three days away: a gift again', !!M.Meta._welcome);
+  const old = JSON.parse(JSON.stringify(M.Meta.profile)); delete old.welcomeAt; old.lastSeenAt = ck.now - 5 * DAY;
+  M.Meta._fixup(old, ck.now);
+  check('an old save without the stamp gets welcomeAt 0', old.welcomeAt === 0);
+}
+
 (async function main() {
   console.log(`Port Solace v2 sim-test  (${FILES.join(', ')})`);
   const tests = [testNewProfileAndTutorial, testHoppers, testOffline, testExpeditions, testMissions, testDaily, testRanks, testSectors, testExportImportAndReset, testMigration, testV1Sim, testStore, testConvoyAndMisc, testShippedPreset, testPlots, testAchievements, testLiveries, testMigrateScript, testImportPage, testGifts, testTreasuryStore, testRecovery, testFort];
+  tests.push(testColonies, testColonyDay, testColonyReview);
+  tests.push(testLiveOpsCalendar, testLiveOpsDays, testLiveOpsWeeks, testLiveOpsSeason, testLiveOpsCaps);   // js/liveops.js
   for (const t of tests) {
     try { await t(); } catch (e) { results.fail++; results.failures.push(`${t.name}: threw ${e && e.stack}`); console.log(`  THREW ${e && e.stack}`); }
   }
@@ -1808,6 +2300,7 @@ function testRecovery() {
   if (!QUICK) {
     const runs = TUNING_ARG ? [[TUNING_ARG, 'custom tuning']] : [[FILE_DEFAULT, 'shipped preset'], [SPEC, 'DESIGN2 spec numbers, for comparison']];
     if (ARGS.includes('--no-compare')) runs.length = 1;
+    try { liveOpsPacing(21); } catch (e) { results.fail++; results.failures.push(`liveOpsPacing: threw ${e && e.stack}`); console.log(`  THREW ${e && e.stack}`); }
     for (const [tuning, label] of runs) { try { pacingBot(DAYS, tuning, label); } catch (e) { results.fail++; results.failures.push(`pacingBot: threw ${e && e.stack}`); console.log(`  THREW ${e && e.stack}`); } }
   }
   console.log(`\n${results.pass} passed, ${results.fail} failed`);

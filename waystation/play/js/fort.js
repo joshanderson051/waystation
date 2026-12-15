@@ -638,7 +638,7 @@ const Fort = (() => {
     const n = norm(); if (!n || !run) return { ok: false, why: 'none' };
     try {
       const V = await Battle.loadView();
-      V.open({ base: n, army: run.army, seed: run.seed, world: BATTLE, opponent: { name: 'Test attack on your ' + word().toLowerCase(), trophies: null, league: '' }, mode: 'replay', commands: run.commands, townLevel: n.level, speed: 2, onEnd() { }, onClose: o.onClose });
+      V.open({ base: n, army: run.army, seed: run.seed, world: BATTLE, opponent: { name: 'Test attack on your ' + word().toLowerCase(), trophies: null, league: '' }, mode: 'replay', own: true, commands: run.commands, townLevel: n.level, speed: 2, onEnd() { }, onClose: o.onClose });
       return { ok: true };
     } catch (e) { return { ok: false, why: 'view' }; }
   }

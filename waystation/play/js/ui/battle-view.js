@@ -514,7 +514,7 @@ const BattleView = (() => {
         `</div>` +
         `<div class="bv-goals" role="list" aria-label="${esc(W.stars || 'Stars')}">${[['half', '50% destroyed'], ['hub', this.isFort ? this.fortName('keep') : W.townCentre || 'Town centre'], ['all', 'Everything']].map(g => `<span class="bv-goal" role="listitem" data-g="${g[0]}">${SVG.star}<b>${esc(g[1])}</b></span>`).join('')}</div>` +
         (replay ? '' : `<div class="bv-brief" role="status"><b>${esc(op.practice ? 'This is a practice ' + this.place + ', built by the game for your rank.' : op.real || this.isFort ? 'This is another player’s ' + this.place + '.' : 'This is a rival ' + this.word('place', 'town') + ', built like yours.')}</b><span>Destroy ${esc(this.word('building', 'building'))}s to earn ${esc(String(W.stars || 'stars').toLowerCase())}. Tap any ${esc(this.word('building', 'building'))} to see what it is.</span><span class="bv-brief-how">Pick a card, then tap the glowing ${esc(this.word('ground', 'ground'))} to send ${esc(String(W.units || 'units').toLowerCase())} in.</span></div>`) +
-        `<div class="bv-tools">${replay ? '' : `<button type="button" class="bv-btn bv-tool" data-bv="help" aria-label="How to attack">?</button>`}<button type="button" class="bv-btn bv-tool" data-bv="legend" aria-label="What the marks mean" aria-pressed="false">${SVG.key}</button><button type="button" class="bv-btn bv-tool" data-bv="centre" aria-label="Back to the town">${SVG.centre}</button><button type="button" class="bv-btn bv-tool" data-bv="follow" aria-label="Follow the fight" aria-pressed="false">${SVG.eye}</button></div>` +
+        `<div class="bv-tools">${replay ? '' : `<button type="button" class="bv-btn bv-tool" data-bv="help" aria-label="How to attack">?</button>`}<button type="button" class="bv-btn bv-tool" data-bv="legend" aria-label="What the marks mean" aria-pressed="false">${SVG.key}</button><button type="button" class="bv-btn bv-tool" data-bv="centre" aria-label="Back to the town">${SVG.centre}</button><button type="button" class="bv-btn bv-tool" data-bv="follow" aria-label="Follow the fight" aria-pressed="false">${SVG.eye}</button>${replay ? '' : '<button type="button" class="bv-btn bv-tool bv-ff" data-bv="ff" aria-label="Battle speed 1x" aria-pressed="false" hidden>1x</button>'}</div>` +
         `<div class="bv-legend" hidden></div><div class="bv-chip" hidden></div><div class="bv-coach" hidden></div>` +
         `<div class="bv-hint" role="status"></div><div class="bv-banner" aria-hidden="true"></div>` +
         (replay
@@ -541,7 +541,7 @@ const BattleView = (() => {
       if (!this.root) return;
       const $ = s => this.root.querySelector(s);
       this.el = { stage: $('.bv-stage'), canvas: $('.bv-canvas'), clock: $('.bv-clock-time'), clockLabel: $('.bv-clock-label'), pct: $('.bv-pct'), stars: [...this.root.querySelectorAll('.bv-top .bv-stars i')],
-        hint: $('.bv-hint'), banner: $('.bv-banner'), goals: [...this.root.querySelectorAll('.bv-goal')], brief: $('.bv-brief'), tools: $('.bv-tools'), legend: $('.bv-legend'), chipEl: $('.bv-chip'), coach: $('.bv-coach'), bar: $('.bv-bar'), replay: $('.bv-replay'), confirm: $('.bv-confirm'), result: $('.bv-result'), veil: $('.bv-veil'), top: $('.bv-top'), track: $('.bv-track i') };
+        hint: $('.bv-hint'), banner: $('.bv-banner'), goals: [...this.root.querySelectorAll('.bv-goal')], brief: $('.bv-brief'), tools: $('.bv-tools'), legend: $('.bv-legend'), chipEl: $('.bv-chip'), coach: $('.bv-coach'), bar: $('.bv-bar'), replay: $('.bv-replay'), ff: $('.bv-ff'), confirm: $('.bv-confirm'), result: $('.bv-result'), veil: $('.bv-veil'), top: $('.bv-top'), track: $('.bv-track i') };
       this.on(this.root, 'click', e => this.onClick(e));
       this.on(document, 'keydown', e => this.onKey(e), true);
       this.on(document, 'visibilitychange', () => this.onVisibility());
@@ -981,11 +981,12 @@ const BattleView = (() => {
     }
     dropGate(q) { for (const k of ['far', 'near']) if (q[k]) { q[k].destroy(); q[k] = null; } }
     // what BattlePieces.wall and .gate are given for a level: the wall textures that have loaded, the world's wall picture
+    wallKit() { if (!this.wallKitMemo) this.wallKitMemo = BattlePieces.kit ? BattlePieces.kit(this.world, id => this.hasBattleArt(id)) : { look: null, ids: {}, img: null }; return this.wallKitMemo; }
     wallArgs(lvl) {
-      const img = this.wallImg && this.wallImg[lvl], T = this.wallTex && this.wallTex[lvl], tex = {};
+      const img = this.wallImg && this.wallImg.all, T = this.wallTex, tex = {};
       let src = null, box = null; try { if (img) { src = img.source.resource; box = this.box(img); } } catch (e) { src = null; }
       if (T) for (const k of Object.keys(T)) { try { if (T[k]) tex[k] = T[k].source.resource; } catch (e) { /* built instead */ } }
-      return { tex, img: src, box, lvl, colour: this.mode === 'edit' ? this.team : this.rival, scale: BAKE, base: this.world.field ? (this.world.field.pad || '#10151D') : this.groundCss ? darken(this.groundCss, 0.25) : null };
+      return { tex, img: src, box, lvl, look: this.wallKit().look, colour: this.mode === 'edit' || this.o.own ? this.team : this.rival /* your own fort (editor, a defence, a test attack) in your colour */, scale: BAKE, base: this.world.field ? (this.world.field.pad || '#10151D') : this.groundCss ? darken(this.groundCss, 0.25) : null };
     }
     wallGate(v) { const s = this.battle.S[v.i], G = this.gateAt, at = (r, c) => !!G && G.has(r * 100 + c) && !(G.get(r * 100 + c).axis === 'x' ? r !== s.r : c !== s.c); return (at(s.r - 1, s.c) ? 1 : 0) | (at(s.r, s.c + 1) ? 2 : 0) | (at(s.r + 1, s.c) ? 4 : 0) | (at(s.r, s.c - 1) ? 8 : 0); }
     dropStructure(v) { for (const k of ['sp', 'shade', 'crack', 'rub', 'scorch', 'mark', 'badge', 'aim']) if (v[k]) { v[k].destroy(); v[k] = null; } if (v.bar) this.freeBar(v); }
@@ -1042,14 +1043,11 @@ const BattleView = (() => {
         }
         if (!url) continue;
         if (s.kind === 1) {
-          const W = this.wallImg || (this.wallImg = {}), X = this.wallTex || (this.wallTex = {}), lv = s.lvl;
-          if (!(lv in W)) { W[lv] = null; jobs.push(this.load(url).then(t => { if (!t || this.dead) return; W[lv] = t; this.wallsAgain(lv); })); }
-          if (!(lv in X)) {                                  // the wall textures: wt_<level>_<kind>; fallen stone may be a lower level's
-            X[lv] = {};
-            for (const kind of ['face', 'top', 'crown', 'post', 'rubble']) {
-              let id = null; for (let n = lv; n >= (kind === 'rubble' ? 1 : lv) && !id; n--) if (this.hasBattleArt('wt_' + n + '_' + kind)) id = 'wt_' + n + '_' + kind;
-              if (id) jobs.push(this.load(this.packUrl('battle', id, 256)).then(t => { if (!t || this.dead) return; X[lv][kind] = t; this.wallsAgain(lv); }));
-            }
+          // one set of wall pictures for every level (BATTLES.md 25): the world's own, named in its battle data
+          if (!this.wallTex) {
+            const K = this.wallKit(), W = this.wallImg = {}, X = this.wallTex = {};
+            if (K.img && !K.ids.face) jobs.push(this.load(this.packUrl('battle', K.img, 256)).then(t => { if (!t || this.dead) return; W.all = t; this.wallsAgain(); }));
+            for (const [kind, id] of Object.entries(K.ids)) jobs.push(this.load(this.packUrl('battle', id, 256)).then(t => { if (!t || this.dead) return; X[kind] = t; this.wallsAgain(); }));
           }
           v.real = true; continue;
         }
@@ -1555,7 +1553,7 @@ const BattleView = (() => {
     }
     rubble(v, now) {
       if (v.rub) return;
-      if (v.kind === 1) { const g = this.wallPiece(v, 'ruin'), sp = new PIXI.Sprite(g.tex); sp.anchor.set(g.ax, g.ay); sp.position.set(v.x, v.y); sp.scale.set(g.k); sp.zIndex = Math.round(v.y * 10) - 1; sp.alpha = now ? 1 : 0; this.L.sorted.addChild(sp); v.rub = sp; v.rubAt = now ? -1e9 : this.vt; return; }
+      if (v.kind === 1) { const g = this.wallPiece(v, 'ruin'), sp = new PIXI.Sprite(g.tex); sp.anchor.set(g.ax, g.ay); sp.position.set(v.x, v.y); sp.scale.set(g.k); sp.tint = this.gradeInt; sp.zIndex = Math.round(v.y * 10) - 1; sp.alpha = 1; this.L.sorted.addChild(sp); v.rub = sp; v.rubAt = -1e9; return; }   // (BATTLES.md 25) the ruin is there at once: the wall crumbles onto it
       const ex = this.extra && (v.kind === 0 ? this.extra[v.big ? 'rubble_large' : 'rubble_small'] : this.extra['ruin_' + v.id]);
       if (ex) { const sp = new PIXI.Sprite(ex.tex); sp.anchor.set(ex.ax, ex.ay); sp.position.set(v.x, v.y); sp.scale.set(ex.k); sp.alpha = now ? 1 : 0; this.L.decal.addChild(sp); v.rub = sp; v.rubAt = now ? -1e9 : this.vt; return; }
       if (!v.scorch && this.tex.fx.shade) { const sc = new PIXI.Sprite(this.tex.fx.shade); sc.anchor.set(0.5); sc.position.set(v.x, v.y); sc.scale.set(v.big ? 2.3 : 1.7, v.big ? 2.2 : 1.6); sc.tint = 0x140C04; sc.alpha = 0.62; this.L.decal.addChild(sc); v.scorch = sc; }
@@ -1630,7 +1628,7 @@ const BattleView = (() => {
         if (v.fall >= 0) {                                    // down it comes: it sinks into its own dust
           const p = (vt - v.fall) / 520;
           if (p >= 1) { v.fall = -1; sp.visible = false; if (v.shade) v.shade.visible = false; continue; }
-          const e = p * p; sp.visible = true; sp.scale.set(v.k * (1 + 0.06 * Math.sin(p * 20) * (1 - p)), v.k * (1 - 0.72 * e)); sp.position.set(v.x + Math.sin(p * 46) * 2.2 * (1 - p), v.y + e * 4); sp.alpha = p < 0.55 ? 1 : 1 - (p - 0.55) / 0.45; sp.tint = 0xD8C8B0;
+          const e = p * p; sp.visible = true; sp.scale.set(v.k * (1 + 0.06 * Math.sin(p * 20) * (1 - p)), v.k * (1 - (v.kind === 1 ? 0.9 : 0.72) * e)); sp.position.set(v.x + Math.sin(p * 46) * 2.2 * (1 - p), v.y + e * 4); sp.alpha = v.kind === 1 ? 1 : p < 0.55 ? 1 : 1 - (p - 0.55) / 0.45; sp.tint = 0xD8C8B0;
           if (v.shade) v.shade.alpha = SHADE_A * (1 - p);
           continue;
         }
@@ -1638,14 +1636,14 @@ const BattleView = (() => {
           if (v.downAt && v.kind !== 1 && vt - v.downAt < 7000 && vt - (v.smokeAt || 0) > 340 && this.budget()) { v.smokeAt = vt; const k = 1 - (vt - v.downAt) / 7000; this.part('puff', v.x + rand(-10, 10), v.y, 4, rand(-4, 4), 0, rand(16, 30), 1600, { tint: 0x5A544C, s0: 0.2, s1: 0.7 * (0.5 + k), a0: 0.45 * k + 0.1, drag: 0.4 }); if (Math.random() < 0.4 * k) this.part('ember', v.x + rand(-10, 10), v.y, 6, rand(-10, 10), rand(-4, 4), rand(30, 60), 800, { tint: 0xFFA040, add: true, s0: 0.8, s1: 0.2 }); }
           continue;
         }
-        if (v.kind === 1) { const st = v.hp <= v.max * 0.3 ? 'half' : v.hp <= v.max * 0.6 ? 'crack' : 'ok'; if (st !== (v.wst || 'ok')) { v.wst = st; this.dress(v); } }
+        if (v.kind === 1) { const st = v.hp <= v.max * 0.3 ? 'half' : v.hp <= v.max * 0.6 ? 'crack' : 'ok'; if (st !== (v.wst || 'ok')) { const worse = st !== 'ok'; v.wst = st; this.dress(v); if (worse && this.budget()) { this.dust(v.x, v.y, st === 'half' ? 3 : 1, 0.5, 0x9C8C70, 1.2); this.chips(v.x, v.y, v.top * 0.6, st === 'half' ? 4 : 2, this.look === 'space' ? [0xB9C4D0, 0x6F7C8C] : [0xD8CDB4, 0xA8926C], 0.6); } } }
         const sh = vt - v.shake, fi = vt - v.fire;
         let x = v.x, sx = 1, sy = 1;
         if (sh >= 0 && sh < 240) { const k = 1 - sh / 240; x += Math.sin(sh / 14) * (v.heavy ? 2.4 : 1.3) * k; sy -= 0.035 * k * (v.heavy ? 1.6 : 1); sx += 0.02 * k; }
         if (fi >= 0 && fi < 200) { const k = Math.sin(fi / 200 * Math.PI); sy += 0.07 * k; sx -= 0.03 * k; }
         sp.position.set(x, v.y); sp.scale.set(v.k * sx, v.k * sy);
         const f = v.hp / v.max, fl = vt - v.flash;
-        sp.tint = fl >= 0 && fl < 90 ? 0xFFD9C8 : f < 0.3 ? 0xC9B6A6 : f < 0.6 ? 0xE6DACE : (v.kind ? this.gradeInt : 0xFFFFFF);
+        sp.tint = fl >= 0 && fl < 90 ? 0xFFD9C8 : v.kind === 1 ? this.gradeInt : f < 0.3 ? 0xC9B6A6 : f < 0.6 ? 0xE6DACE : (v.kind ? this.gradeInt : 0xFFFFFF);
         if (f < 0.6 && v.kind !== 1 && v.kind !== 4) {
           if (!v.crack) { v.crack = new PIXI.Sprite(this.tex.fx.crack); v.crack.anchor.set(0.5); this.L.sorted.addChild(v.crack); }
           v.crack.position.set(x, v.y - v.top * 0.42); v.crack.zIndex = sp.zIndex + 1; v.crack.scale.set(Math.min(0.62, v.top / 96) * (v.big ? 1.3 : 1)); v.crack.alpha = f < 0.3 ? 0.95 : 0.55;
@@ -1701,7 +1699,11 @@ const BattleView = (() => {
       this.advance(dt, false);
       this.draw(Math.min(dt, 100));
     }
-    speedNow() { return this.mode === 'replay' ? this.speed : (BattleViewDebug.speed || 1); }
+    speedNow() { return this.mode === 'replay' ? this.speed : BattleViewDebug.speed > 1 ? BattleViewDebug.speed : this.speed; }
+    // Fast forward in a fight (FEEL-1215): 1x, 2x, 4x. Only the view's clock runs faster: the core still steps one
+    // 100 ms tick at a time and every command keeps the tick it was given at, so the server's replay is unchanged.
+    showFf() { const f = this.el && this.el.ff; if (f && f.hidden && this.mode === 'fight') f.hidden = false; }
+    setFf(n) { this.speed = n === 2 || n === 4 ? n : 1; const f = this.el && this.el.ff; if (f) { f.textContent = this.speed + 'x'; f.setAttribute('aria-pressed', String(this.speed > 1)); f.setAttribute('aria-label', 'Battle speed ' + this.speed + 'x'); } }
     advance(dt, undrawn) {
       const b = this.battle;
       if (!this.ready || this.paused || this.dead || this.mode === 'edit') return;
@@ -1782,7 +1784,7 @@ const BattleView = (() => {
       try { if (this.app) this.app.destroy({ removeView: false }, { children: true, texture: false, textureSource: false, context: true }); } catch (e) { /* already gone */ }
       this.app = null;
       for (const t of this.tex.own.slice().reverse()) { try { t.destroy(t.source && t.frame && t.frame.width === t.source.width && t.frame.height === t.source.height); } catch (e) { /* shared source already freed */ } }
-      this.tex = { fx: {}, piece: new Map(), unit: {}, geom: new Map(), own: [] }; this.houseTex = null; this.rubTex = null; this.wallImg = null; this.wallTex = null; this.gates = []; this.wallVer = 0; this.softTex = null; this.extra = null; this.artMemo = null; this.editMarks = null; this.hdLoads = null; this.hdMaps = null; this.sharp = null; this.scars = null; this.scarIn = null;
+      this.tex = { fx: {}, piece: new Map(), unit: {}, geom: new Map(), own: [] }; this.houseTex = null; this.rubTex = null; this.wallImg = null; this.wallTex = null; this.wallKitMemo = null; this.gates = []; this.wallVer = 0; this.softTex = null; this.extra = null; this.artMemo = null; this.editMarks = null; this.hdLoads = null; this.hdMaps = null; this.sharp = null; this.scars = null; this.scarIn = null;
     }
     async prepareScene() {
       await this.initPixi();
@@ -2023,7 +2025,7 @@ const BattleView = (() => {
       const u = b.U[b.U.length - 1]; if (u && !this.U[u.i]) this.unitView(u);
       this.ripple(p.x, p.y, true); this.deployFx(p.x, p.y); cue('drop', this.order.indexOf(role)); this.dropAt = this.vt;
       if (this.coachStep === 1 || this.coachStep === 2) this.coach(3);
-      if (!this.firstDrop) { this.firstDrop = true; this.hint('', 0); this.banner(esc(this.word('battle', 'Battle')) + '!', 'go', 900); }
+      if (!this.firstDrop) { this.firstDrop = true; this.hint('', 0); this.banner(esc(this.word('battle', 'Battle')) + '!', 'go', 900); this.showFf(); }
       this.refreshBar();
       return true;
     }
@@ -2102,7 +2104,7 @@ const BattleView = (() => {
         if (low && ticks <= 100 && ticks > 0 && this.mode === 'fight') cue('tick');
       }
       if (label !== this.clockLabel) { this.clockLabel = label; el.clockLabel.textContent = label; }
-      if (this.phase !== b.phase) { if (this.phase === 'scout' && b.phase === 'fight' && !this.firstDrop && this.mode === 'fight') { this.banner(esc(this.word('battle', 'Battle')) + '!', 'go', 900); this.hint('', 0); } this.phase = b.phase; this.root.dataset.phase = b.phase; }
+      if (this.phase !== b.phase) { if (this.phase === 'scout' && b.phase === 'fight' && !this.firstDrop && this.mode === 'fight') { this.banner(esc(this.word('battle', 'Battle')) + '!', 'go', 900); this.hint('', 0); } this.phase = b.phase; this.root.dataset.phase = b.phase; if (b.phase === 'fight') this.showFf(); }
       // the percent follows what has been seen to fall, not what the core already knows
       let down = 0; for (const v of this.S) if (!v.alive && v.fall < 0 && b.S[v.i].counts) down++; else if (v.fall >= 0 && b.S[v.i].counts) down++;
       const pct = b.over && this.resultShown ? Math.floor(b.down * 100 / b.total) : Math.floor(down * 100 / b.total);
@@ -2128,6 +2130,7 @@ const BattleView = (() => {
         case 'legend': { cue('ui'); this.hideChip(); const on = this.el.legend.hidden; this.el.legend.hidden = !on; btn.setAttribute('aria-pressed', String(on)); break; }
         case 'centre': cue('ui'); this.recentre(); break;
         case 'follow': cue('ui'); this.setFollow(!this.follow); break;
+        case 'ff': if (this.mode !== 'fight' || b.over) break; cue('ui'); this.setFf(this.speed === 1 ? 2 : this.speed === 2 ? 4 : 1); break;
         case 'train': { cue('ui'); this.close(); setTimeout(() => { try { if (typeof BattlePanel !== 'undefined') BattlePanel.open('army'); } catch (x) { /* the panel is the game's own */ } }, 80); break; }
         case 'replay': { cue('ui'); const o = this.o, cmds = this.commands.slice(); this.close(); setTimeout(() => open(Object.assign({}, o, { mode: 'replay', commands: cmds, onEnd: null, onClose: null, speed: 2 })), 120); break; }
         case 'attack': { cue('ui'); this.close(); setTimeout(() => { try { if (typeof BattlePanel !== 'undefined') { BattlePanel.open('attack'); setTimeout(() => { const q = document.querySelector('#panel [data-act="find"], #panel [data-act="next"]'); if (q && typeof Battle !== 'undefined' && !Battle.match) q.click(); }, 260); } } catch (x) { /* the panel is the game's own */ } }, 80); break; }

@@ -14,6 +14,8 @@
 //              one-time offer ready for this player (reaching a level or a region, OFFERS.md section 6), the notice is
 //              that offer instead: a card in front of the town with its real 24-hour countdown, which the store starts
 //              when the card first shows and enforces. Weekly specials new this week come before older offers.
+//              Fair play (FEEL-1215): no notice in a player's first session, at most one in 8 hours, none during a battle
+//              or for half an hour after a lost one, and none in a visit that opened with the welcome-back screen.
 // ============================================================
 'use strict';
 
@@ -153,7 +155,8 @@ const OfferPop = (() => {
     minLevel: 3,                 // never before the city's third level: the first two are for learning the game
     minPlayMs: 5 * 60e3,         // nor in the first five minutes after the page opened
     perVisit: 1,                 // OFFERS.md 7: at most one notice in a visit (the page opened once) ...
-    gapMs: 8 * 3600e3,           // ... and at most one in any eight hours, so reopening the game does not bring another
+    gapMs: 8 * 3600e3,           // ... and at most one in any eight hours, so reopening the game does not bring another (release 1215: the owner kept 8 h, OFFERS.md 7 and 8)
+    afterLossMs: 30 * 60e3,      // FEEL-1215: nothing for this long after a lost battle (a won one may still bring its notice)
     quietAfter: 3,               // closed or left unanswered this many times in a row ...
     quietMs: 3 * 24 * 3600e3,    // ... and none for three days
     delayMs: 7000,               // it waits for the level-up's own celebration to pass
@@ -175,6 +178,10 @@ const OfferPop = (() => {
   const AWAY = (() => { try { const s = state(), prev = Number(s.visit) || 0; s.visit = T0; write(s); return prev ? T0 - prev : 0; } catch (e) { return 0; } })();
   const storeOpen = () => { try { return typeof Store !== 'undefined' && Store && Store.mode !== 'off' && typeof Store.offersOn === 'function' ? Store.offersOn() : false; } catch (e) { return false; } };
   const level = () => { try { return Math.floor(Number(Sim.state.level) || 1); } catch (e) { return 1; } };
+  // FEEL-1215: the visit in which this town was founded is its player's first session: no notice in it. A save brought
+  // from the cloud keeps its own founding time, so a player on a new device is not new.
+  const firstSession = () => { try { const p = Meta.profile; return !!(p && Number(p.createdAt) >= T0 - 60e3); } catch (e) { return false; } };
+  let hushed = false;   // the welcome-back screen opened this visit (OfferPop.hush): it stays a visit without selling
   const busy = () => {
     try {
       if (typeof UI === 'undefined' || !UI.started) return 'not-started';
@@ -182,6 +189,7 @@ const OfferPop = (() => {
       if (typeof Overlays !== 'undefined' && Overlays.anyOpen()) return 'something-open';
       if (UI.panel) return 'panel-open';
       if (document.body.getAttribute('data-screen') !== 'game' && document.body.getAttribute('data-screen')) return 'not-in-town';
+      if (document.querySelector('.bv')) return 'something-open';   // FEEL-1215: a fight or a replay on screen, whatever holds it
     } catch (e) { return 'unknown'; }
     return null;
   };
@@ -192,6 +200,10 @@ const OfferPop = (() => {
     const s = state(), now = Date.now(), asked = trigger === 'short';
     if (!storeOpen()) return 'no-store';                       // no store behind this build (or a store app without billing)
     if (s.off) return 'switched-off';
+    // FEEL-1215 fair play. Tools that set _minPlayMs to 0 ("as if played a while") lift the first-session rule with it.
+    if (api._minPlayMs > 0 && firstSession()) return 'first-session';
+    if (s.lossAt && now - s.lossAt < RULES.afterLossMs && now >= s.lossAt) return 'after-a-loss';
+    if (hushed && !asked) return 'welcome-back';
     if (asked) { if (shortThisVisit) return 'one-a-visit'; }
     else {
       if (trigger === 'levelup' && level() < RULES.minLevel) return 'too-early';
@@ -315,7 +327,9 @@ const OfferPop = (() => {
   // A one-time offer the store has ready comes first: the store starts its 24 hours as its card shows. A new rank, a new
   // region and the visit itself raise only a one-time offer; a level-up and a new age may name another offer when none is ready.
   async function consider(trigger) {
-    let why = refuse(trigger); if (why) return { shown: false, why };
+    let why = refuse(trigger);
+    if (why === 'first-session' && trigger === 'account') { const s = state(); s.accountDue = true; write(s); }   // FEEL-1215: named in a later visit instead
+    if (why) return { shown: false, why };
     let r; try { r = await Store.offers({ force: true }); } catch (e) { r = null; }
     if (!r || !r.ok) return { shown: false, why: 'store-silent' };
     why = refuse(trigger); if (why) return { shown: false, why };   // something opened while the store answered
@@ -352,16 +366,20 @@ const OfferPop = (() => {
   function visit() {
     if (tries++ >= RULES.sessionTries) return;
     // back after a day or more: this visit's notice may name any offer, this week's specials first (OFFERS.md 7)
-    consider(api._away >= RULES.awayMs ? 'return' : 'session').then(res => {
-      if (res.shown || ['no-store', 'switched-off', 'one-a-day', 'quiet-week', 'nothing-to-show', 'store-silent'].includes(res.why)) return;
+    const due = !!state().accountDue;   // FEEL-1215: the first session held back the new account's offer
+    consider(due ? 'account' : api._away >= RULES.awayMs ? 'return' : 'session').then(res => {
+      if (due && (res.shown || res.why === 'nothing-to-show')) { const s = state(); delete s.accountDue; write(s); }
+      if (res.shown || ['no-store', 'switched-off', 'one-a-day', 'quiet-week', 'nothing-to-show', 'store-silent', 'first-session', 'welcome-back'].includes(res.why)) return;
       setTimeout(visit, RULES.sessionEveryMs);
     }, () => { /* the store's own trouble */ });
   }
   function setOff(v) { const s = state(); s.off = !!v; write(s); if (v && el) close('off'); }
-  const api = { RULES, _minPlayMs: RULES.minPlayMs, consider, close, point, setOff, short, watch, afterAccount: () => later('account'), away: () => api._away, _away: AWAY, isOff: () => !!state().off, available: storeOpen, current: () => current,
+  // FEEL-1215: the welcome-back screen asks for a visit without notices (a notice already up goes)
+  function hush() { hushed = true; if (el && currentTrigger !== 'short') close('replace'); }
+  const api = { RULES, _minPlayMs: RULES.minPlayMs, consider, close, point, setOff, short, watch, hush, firstSession, afterAccount: () => later('account'), away: () => api._away, _away: AWAY, isOff: () => !!state().off, available: storeOpen, current: () => current,
     // the specials with a real end running now (the Store button's count)
     running: () => live.filter(o => o.endsAt > Date.now()),
-    reset() { clearTimeout(timer); clearInterval(ticker); ticker = 0; if (el) { el.remove(); el = null; } if (scrim) { scrim.remove(); scrim = null; } if (onKey) { document.removeEventListener('keydown', onKey, true); onKey = null; } mem = null; tries = 0; shownThisVisit = 0; shortThisVisit = false; try { localStorage.removeItem(KEY); } catch (e) { /* no storage */ } } };
+    reset() { clearTimeout(timer); clearInterval(ticker); ticker = 0; if (el) { el.remove(); el = null; } if (scrim) { scrim.remove(); scrim = null; } if (onKey) { document.removeEventListener('keydown', onKey, true); onKey = null; } mem = null; tries = 0; shownThisVisit = 0; shortThisVisit = false; hushed = false; try { localStorage.removeItem(KEY); } catch (e) { /* no storage */ } } };
   try {
     if (typeof Sim !== 'undefined' && Sim && typeof Sim.on === 'function') {
       Sim.on('levelup', () => later('levelup'));
@@ -370,7 +388,12 @@ const OfferPop = (() => {
       Sim.on('sector', e => { if (e && (e.state === 'unlocked' || e.state === 'switched')) later('region'); });   // the region the game reports is the one it is in
       // OFFERS.md 7: a battle won or lost (not one called off or still on its way); a save's first sign-in is told by the
       // HUD when it pays the account's thank-you (OfferPop.afterAccount)
-      Sim.on('battle', e => { if (e && e.kind === 'result' && !e.cancelled && !e.refused && !e.waiting) later('battle'); });
+      // FEEL-1215: only a won battle brings a notice; a lost one (no stars) starts a quiet half hour
+      Sim.on('battle', e => {
+        if (!e || e.kind !== 'result' || e.cancelled || e.refused) return;
+        if (Number(e.stars) === 0) { const s = state(); s.lossAt = Date.now(); write(s); if (el && currentTrigger !== 'short') close('replace'); return; }
+        if (!e.waiting && Number(e.stars) > 0) later('battle');
+      });
       setTimeout(visit, RULES.minPlayMs + 10e3);
       setTimeout(() => { watch(); setInterval(watch, RULES.watchMs); }, 20e3);
       Sim.on('change', () => { if (el && busy()) close('replace'); });   // a panel or a sheet opened over it: it steps aside and counts as nothing

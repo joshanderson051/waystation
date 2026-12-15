@@ -1,0 +1,489 @@
+// ============================================================
+// BUILD THE AGES — liveops.js: the live-ops calendar (IDEAS-1215 ideas 4, 2 and 3; LIVEOPS-1215.md)
+// Three layers, all driven by the calendar on the device in UTC, the way the weekly specials (workers/shared/weekly.js)
+// and the battle season (battle.js) pick their week and month, so every device and every time zone agree:
+//   - the themed day: each weekday a theme (Build, Trade, Expedition, Battle, Colony, Festival, Harvest) with a small
+//     bonus on that kind of play and three tasks; a task done also moves the weekly event and the season track;
+//   - the weekly event: one of a few templates, chosen by the week, with a points track, five milestones and a countdown
+//     to Monday 00:00 UTC;
+//   - the season track: one free reward road of 30 steps per UTC month, ending with the battle season. A slot for a
+//     later paid lane is marked below (PAID_LANE) and left empty: no price, no store product.
+//
+// Fair by design: nothing here opens by itself (the Missions panel's Events tab, the rail badge and a Next up row show
+// it); every reward is capped per day, week and month (CAPS) and every source of points per day, so a big town and a
+// small one meet the same milestones and a long session cannot outrun the days; the state lives in the profile
+// (profile.liveops), so it travels with the cloud save to every device. Rewards are existing currencies only: minutes of
+// the town's income as money, Antimatter, goods crates, battle medals and the theme packs a player earns anyway (a pack
+// whose `earn` the account already takes on the game's word); no Worker change. A clock set back never opens a period
+// again: a key only moves forward. A clock set forward by hand can open days early, as the daily reward can (no server).
+//
+// Progress is counted from lifetime counters the save already keeps (profile.stats, profile.battle): each period keeps
+// the counters it started from and progress is the difference, so nothing new has to be recorded as play happens.
+//
+// Colonies (branch `colonies`) are optional: the Colony day and Colony week switch on only when a global `Colonies` with
+// `on !== false` exists and reports the player has colonies open (`unlocked()`, else `count() > 0`). Their counters come
+// from `Colonies.liveStats()` -> { founded, supplied, collects } when it exists, else profile.stats.coloniesFounded,
+// colonySupplies and colonyCollects. Without colonies the day falls back to another theme and the week skips Colony week.
+//
+// Port Solace runs this same file: its own names are picked when GAME_INFO is absent (Port Solace has none); every other
+// string is written in Port Solace's words and goes through a world's lexicon at build time (tools/build-game.mjs).
+//
+// Hooks: Meta._fixup calls LiveOps.fixup(p, now); Meta.tick calls LiveOps.tick(now). Exports (global): LiveOps
+// ============================================================
+'use strict';
+
+const LiveOps = (() => {
+  const DAY = 86400e3, WEEK = 7 * DAY;
+  const IS_PS = typeof GAME_INFO === 'undefined';
+  const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
+  const num = v => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : 0; };
+  const int = (v, lo, hi, d) => { const n = Math.floor(Number(v)); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
+  const now = () => (typeof Meta !== 'undefined' && Meta && typeof Meta.now === 'function' ? Meta.now() : Date.now());
+  const fmt = n => Math.round(n).toLocaleString('en-US');
+
+  // ---------------------------------------------------------------- the calendar (UTC, as weekly.js and battle.js)
+  const dayStart = t => Math.floor(t / DAY) * DAY;
+  const dayKey = t => new Date(dayStart(t)).toISOString().slice(0, 10);
+  const weekday = t => (new Date(dayStart(t)).getUTCDay() + 6) % 7;                       // Monday 0 ... Sunday 6
+  const weekStart = t => dayStart(t) - weekday(t) * DAY;
+  const weekKey = t => new Date(weekStart(t)).toISOString().slice(0, 10);                  // its Monday, as weekly.js weekKey
+  const weekNo = t => Math.floor((weekStart(t) + 3 * DAY) / WEEK);                        // whole weeks since the Monday before 1970-01-01
+  const monthKey = t => new Date(t).toISOString().slice(0, 7);                             // as battle.js seasonKey
+  const monthEnd = t => { const d = new Date(t); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1); };
+  const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+  // ---------------------------------------------------------------- tuning: every number a player meets
+  const UNLOCK_RANK = 2;                       // the calendar opens with the first promotion, after the tour
+  const TASK_EVENT_PTS = 5;                    // a themed-day task claimed adds this to the week's event points
+  const STEP_PTS = 35, STEPS = 30;             // the season track: 30 steps of 35 points (a player who plays every day ends it in the month's last week)
+  const PTS = { task: 10, chest: 10, milestone: 15, build: 2, win: 3 };   // season points per source
+  const PTS_DAY = { build: 20, win: 30, all: 100 };                       // what a day can give from builds, from wins, and in all (milestones aside)
+  // Caps per period (income in minutes of the town's income, the rest in units). Above everything the calendar plans to
+  // give in that period, so they only ever bind on bonuses and on a clock moved by hand.
+  const CAPS = { day: { min: 100, am: 1, medals: 6, goods: 12 }, week: { min: 150, am: 8, medals: 0, goods: 10 }, month: { min: 1200, am: 25, medals: 40, goods: 60 } };
+  const CAP_AM_MONTH_ALL = 60;                 // Antimatter from the whole calendar in one UTC month, whatever it came from
+
+  // ---------------------------------------------------------------- colonies and battles: present or not
+  const colonies = () => { try { return typeof Colonies !== 'undefined' && Colonies && Colonies.on !== false ? Colonies : null; } catch (e) { return null; } };
+  function coloniesOpen() {
+    const C = colonies(); if (!C) return false;
+    try { if (typeof C.unlocked === 'function') return !!C.unlocked(); if (typeof C.count === 'function') return C.count() > 0; } catch (e) { return false; }
+    const p = profile(), list = p && p.colonies;
+    // colonies.js keeps { v, list: [...], told, stats }: count the list, not the block's own keys (release 1215)
+    return Array.isArray(list) ? list.length > 0 : isObj(list) && (Array.isArray(list.list) ? list.list.length > 0 : Object.keys(isObj(list.list) ? list.list : list).length > 0);
+  }
+  function colonyStats(p) {
+    const C = colonies();
+    if (C && typeof C.liveStats === 'function') { try { const s = C.liveStats() || {}; return { founded: num(s.founded), supplied: num(s.supplied), collects: num(s.collects) }; } catch (e) { /* fall through */ } }
+    const S = (p && p.stats) || {};
+    return { founded: num(S.coloniesFounded), supplied: num(S.colonySupplies), collects: num(S.colonyCollects) };
+  }
+  const battles = () => typeof Battle !== 'undefined' && !!Battle && Battle.on === true;
+  const battlesOpen = () => { try { return battles() && (typeof Battle.unlocked !== 'function' || !!Battle.unlocked()); } catch (e) { return false; } };
+  const bw = (k, d) => (battles() && typeof Battle.word === 'function' ? Battle.word(k, d) : d);
+  const packsOn = () => { try { return typeof Packs !== 'undefined' && !!Packs && typeof Packs.on === 'function' && Packs.on(); } catch (e) { return false; } };
+
+  // ---------------------------------------------------------------- the counters every task, event and point is measured in
+  const profile = () => (typeof Meta !== 'undefined' && Meta && Meta.profile) || null;
+  function counters(p) {
+    const S = (p && p.stats) || {}, b = (p && p.battle) || {}, col = colonyStats(p);
+    return {
+      built: num(S.buildsDone), upgrades: num(S.upgrades), served: num(S.servedTotal), banked: Math.floor(num(S.collectedCredits)),
+      launched: num(S.expeditionsLaunched), returned: num(S.expeditionsClaimed), discoveries: num(S.discoveries), dailies: num(S.dailyClaims),
+      wins: num(b.wins), fights: num(b.wins) + num(b.losses),
+      colFounded: col.founded, colSupplied: col.supplied, colCollects: col.collects,
+    };
+  }
+  const COUNTER_KEYS = Object.keys(counters({}));
+  const delta = (c, base, k) => Math.max(0, (c[k] || 0) - ((base && base[k]) || 0));
+  const townLevel = () => { try { return Math.max(1, Math.min(5, (Sim.state && Sim.state.level) || 1)); } catch (e) { return 1; } };
+
+  // ---------------------------------------------------------------- the themed days
+  // A task: what it counts (`key`, a counter; `stars`, today's battle stars), its goal (`goal`, plus `per` for each town
+  // level above 1; or `min`, that many minutes of the town's income as money, fixed when the day begins), what it says
+  // and where its Go button leads. Every task pays TASK_REWARD (Festival double) and all three the CHEST.
+  // A bonus (`tip`): `every` units of `key` pay `min` minutes of income or `medals`, at most `max` times a day; or `pct`
+  // per cent of the income collected, at most `max` minutes of income a day.
+  const T = (key, goal, text, go, per) => ({ key, goal, per: per || 0, text, go });
+  const TM = (key, min, text, go) => ({ key, min, text, go });
+  const THEMES = {
+    build: { name: 'Build day', icon: 'build', hue: 'amber', bonus: 'Every build or upgrade finished today pays 3 minutes of income (up to 10).',
+      tip: { key: 'built', every: 1, min: 3, max: 10 },
+      tasks: [T('built', 1, 'Finish {n} build or upgrade', 'panel:build'), TM('banked', 30, 'Collect {n} credits of income', 'panel:station'), T('served', 30, 'Serve {n} ships', 'panel:fleet', 5)] },
+    trade: { name: 'Trade day', icon: 'market', hue: 'amber', bonus: 'Every 20 ships served today pays 2 minutes of income (up to 10 times).',
+      tip: { key: 'served', every: 20, min: 2, max: 10 },
+      tasks: [T('served', 40, 'Serve {n} ships', 'panel:fleet', 10), TM('banked', 30, 'Collect {n} credits of income', 'panel:station'), T('returned', 1, 'Bring home {n} expedition', 'panel:expeditions')] },
+    expedition: { name: 'Expedition day', icon: 'expeditions', hue: 'ice', bonus: 'Every expedition brought home today pays 10 minutes of income (up to 3).',
+      tip: { key: 'returned', every: 1, min: 10, max: 3 },
+      tasks: [T('launched', 2, 'Launch {n} expeditions', 'panel:expeditions'), T('returned', 2, 'Bring home {n} expeditions', 'panel:expeditions'), T('served', 30, 'Serve {n} ships', 'panel:fleet', 5)] },
+    battle: { name: 'Battle day', icon: 'award', hue: 'rose', bonus: 'Every battle won today pays 1 extra medal (up to 5).', needs: 'battles',
+      tip: { key: 'wins', every: 1, medals: 1, max: 5 },
+      tasks: [T('fights', 3, 'Fight {n} battles', 'panel:battle'), T('wins', 2, 'Win {n} battles', 'panel:battle'), T('stars', 5, 'Earn {n} stars in battle', 'panel:battle')] },
+    colony: { name: 'Colony day', icon: 'map', hue: 'sage', bonus: 'Every colony tribute collected today pays 5 minutes of income (up to 5).', needs: 'colonies',
+      tip: { key: 'colCollects', every: 1, min: 5, max: 5 },
+      tasks: [T('colCollects', 2, 'Collect colony tribute {n} times', 'panel:expeditions'), T('colSupplied', 1, 'Send {n} supply run to a colony', 'panel:expeditions'), T('served', 30, 'Serve {n} ships', 'panel:fleet', 5)] },
+    festival: { name: 'Festival day', icon: 'award', hue: 'gold', bonus: "Today's tasks pay double income.", double: true,
+      tasks: [T('served', 40, 'Serve {n} ships', 'panel:fleet', 10), T('built', 1, 'Finish {n} build or upgrade', 'panel:build'), TM('banked', 45, 'Collect {n} credits of income', 'panel:station')] },
+    harvest: { name: 'Harvest day', icon: 'collect', hue: 'sage', bonus: 'Income you collect today pays 5% more (up to 30 minutes of income).',
+      tip: { key: 'banked', pct: 5, max: 30 },
+      tasks: [TM('banked', 60, 'Collect {n} credits of income', 'panel:station'), T('dailies', 1, 'Claim the daily reward', 'daily'), T('returned', 1, 'Bring home {n} expedition', 'panel:expeditions')] },
+  };
+  // Monday to Sunday; a day whose theme needs what this town has not got takes its fallback
+  const WEEK_PLAN = ['build', 'trade', 'expedition', 'battle', 'colony', 'festival', 'harvest'];
+  const FALLBACK = { battle: 'trade', colony: 'build' };
+  const TASK_REWARD = { min: 10, pts: PTS.task };
+  const CHEST = { am: 1, goods: 6, pts: PTS.chest };
+  const needsMet = def => !def.needs || (def.needs === 'battles' ? battlesOpen() : def.needs === 'colonies' ? coloniesOpen() : false);
+  function themeFor(t) { let id = WEEK_PLAN[weekday(t)]; if (!needsMet(THEMES[id])) id = FALLBACK[id] || 'trade'; return id; }
+  // A task nobody could do today is swapped for SPARE when the day begins: a town with nothing left to build or upgrade
+  // anywhere is not asked for a build. The day keeps which slots were swapped (day.swap).
+  const SPARE = T('launched', 1, 'Launch {n} expedition', 'panel:expeditions');
+  function canBuild() {
+    try {
+      const p = profile();
+      for (const id in p.sectors) {
+        const st = p.sectors[id];
+        for (const k in st.cells) if (((st.cells[k] && st.cells[k].lvl) || 1) < 3) return true;
+        for (let r = 0; r < st.grid.length; r++) for (let c = 0; c < st.grid[r].length; c++) if (!st.grid[r][c] && Sim.inPlot(r, c, st)) return true;
+      }
+      const pl = typeof Meta.plot === 'function' ? Meta.plot() : null;
+      return !!(pl && pl.next);
+    } catch (e) { return true; }
+  }
+  const possible = task => task.key !== 'built' || canBuild();
+  const taskOf = (D, i) => (D.swap && D.swap[i] ? SPARE : THEMES[D.theme].tasks[i]);
+  const goalOf = (task, L) => (task.min ? Math.max(50, Math.round(money(task.min) / 50) * 50) : Math.max(1, Math.round(task.goal + task.per * (L - 1))));
+
+  // ---------------------------------------------------------------- the weekly events (templates)
+  // A template: its names, where its points come from (`src`: a counter, points for each unit or one point for `every`
+  // units, and the most one day can give, so a big town and a small one meet the same milestones and the days count
+  // more than one long session), the five milestones and a needs check. Every daily task claimed adds TASK_EVENT_PTS.
+  // The five rewards are the same for every template (MILESTONE_REWARDS).
+  const S = (key, pts, cap, every) => ({ key, pts: pts || 1, cap, every: every || 1 });
+  const AT = [60, 160, 300, 450, 600];
+  const TEMPLATES = [
+    { id: 'fair', name: IS_PS ? 'Convoy Week' : 'Trade Fair', icon: 'market', hue: 'amber', at: AT,
+      blurb: 'Serve ships all week: every ship served is a point, up to 80 a day.',
+      src: [S('served', 1, 80)] },
+    { id: 'builders', name: IS_PS ? 'Shipyard Week' : "Builders' Week", icon: 'build', hue: 'amber', at: AT,
+      blurb: 'Build and upgrade all week: a finished build is 8 points (up to 40 a day), an upgrade 4 more (up to 16), and every 3 ships served a point (up to 30).',
+      src: [S('built', 8, 40), S('upgrades', 4, 16), S('served', 1, 30, 3)] },
+    { id: 'explorers', name: IS_PS ? 'Survey Week' : "Explorers' Week", icon: 'expeditions', hue: 'ice', at: AT,
+      blurb: 'Send expeditions all week: each one out or home is 10 points (up to 20 a day each), a discovery 5 (up to 10), and every 3 ships served a point (up to 30).',
+      src: [S('launched', 10, 20), S('returned', 10, 20), S('discoveries', 5, 10), S('served', 1, 30, 3)] },
+    { id: 'colonists', name: 'Colony Week', icon: 'map', hue: 'sage', at: AT, needs: 'colonies',
+      blurb: 'Found, supply and collect from colonies all week: a new colony is 30 points, a supply run 12, a tribute 6, and every 3 ships served a point (up to 30 a day).',
+      src: [S('colFounded', 30, 30), S('colSupplied', 12, 24), S('colCollects', 6, 36), S('served', 1, 30, 3)] },
+  ];
+  const MILESTONE_REWARDS = [
+    { min: 30, pts: PTS.milestone },
+    { goods: 10, pts: PTS.milestone },
+    { am: 3, pts: PTS.milestone },
+    { min: 90, pts: PTS.milestone },
+    { pack: true, am: 5, pts: PTS.milestone },               // a theme pack the player can earn anyway; else 5 Antimatter
+  ];
+  function templateFor(t) {
+    const list = TEMPLATES.filter(x => needsMet(x));
+    return list[((weekNo(t) % list.length) + list.length) % list.length];
+  }
+  const tplById = id => TEMPLATES.find(x => x.id === id) || null;
+  // the event points a day has given so far: each source held to its daily share
+  const dayEventPts = (tpl, c, base) => tpl.src.reduce((a, s) => a + Math.min(s.cap, Math.floor(delta(c, base, s.key) / s.every) * s.pts), 0);
+
+  // ---------------------------------------------------------------- the season track (free lane)
+  // Step s (1..30): every fifth step Antimatter, the last a theme pack (else Antimatter); the rest income, goods or medals.
+  const STEP_AM = { 5: 2, 10: 3, 15: 3, 20: 4, 25: 5 };
+  function stepReward(s) {
+    if (s === STEPS) return { pack: true, am: 6 };
+    if (STEP_AM[s]) return { am: STEP_AM[s] };
+    const r = s % 5;
+    if (r === 2) return { goods: 8 };
+    if (r === 4) return battles() ? { medals: 3 } : { min: 30 };
+    return { min: 20 + s };
+  }
+  // ---------------------------------------------------------------- PAID LANE: an empty slot, on purpose (IDEAS-1215 idea 14)
+  // A paid second lane would sit beside the free one, step for step, with cosmetics and time-savers only. It is the
+  // owner's decision and needs a price and a store product on Stripe, Apple and Google, and the store Worker's grant, so
+  // that a server knows what was bought. Until then this stays null: nothing is drawn, nothing is sold, nothing is priced.
+  // When it comes: PAID_LANE = { sku, rewards: s => ({ ... }) } and an entitlement check, never a flag in the save.
+  const PAID_LANE = null;
+
+  // ---------------------------------------------------------------- the save (profile.liveops), defaults only
+  const fresh = () => ({ v: 1, day: null, week: null, month: null });
+  const ledger = () => ({ min: 0, am: 0, medals: 0, goods: 0 });
+  const cleanLedger = l => { const o = ledger(); if (isObj(l)) for (const k in o) o[k] = num(l[k]); return o; };
+  const cleanBase = b => { const o = {}; for (const k of COUNTER_KEYS) o[k] = isObj(b) ? num(b[k]) : 0; return o; };
+  const bools = (a, n) => { const o = []; for (let i = 0; i < n; i++) o.push(Array.isArray(a) && a[i] ? 1 : 0); return o; };
+  const isKey = (s, re) => typeof s === 'string' && re.test(s);
+  // Called from Meta._fixup on every load, import and cloud pull. A period that does not read cleanly is dropped and begins
+  // again at the next tick; one that does is cleaned so nothing below has to doubt it.
+  function fixup(p) {
+    const L = isObj(p.liveops) ? p.liveops : (p.liveops = fresh());
+    L.v = 1;
+    const d = L.day;
+    if (!isObj(d) || !isKey(d.key, /^\d{4}-\d{2}-\d{2}$/) || !THEMES[d.theme]) L.day = null;
+    else {
+      d.base = cleanBase(d.base); d.swap = bools(d.swap, 3); d.goals = [0, 1, 2].map(i => { const t = taskOf(d, i); return int(Array.isArray(d.goals) ? d.goals[i] : 0, 1, 1e12, t.min ? 50 : goalOf(t, 1)); });
+      d.prog = d.goals.map((g, i) => int(Array.isArray(d.prog) ? d.prog[i] : 0, 0, g, 0)); d.claimed = bools(d.claimed, 3);
+      d.chest = d.chest ? 1 : 0; d.tips = int(d.tips, 0, 1e12, 0); d.ev = int(d.ev, 0, 1e6, 0);
+      d.act = isObj(d.act) ? { build: int(d.act.build, 0, PTS_DAY.build, 0), win: int(d.act.win, 0, PTS_DAY.win, 0) } : { build: 0, win: 0 };
+      d.pts = int(d.pts, 0, PTS_DAY.all, 0); d.paid = cleanLedger(d.paid);
+    }
+    const w = L.week;
+    if (!isObj(w) || !isKey(w.key, /^\d{4}-\d{2}-\d{2}$/) || !tplById(w.tpl)) L.week = null;
+    else {
+      w.banked = int(w.banked, 0, 1e6, 0); w.extra = int(w.extra, 0, 1e6, 0);
+      w.prog = int(w.prog, 0, 1e6, 0); w.claimed = bools(w.claimed, 5); w.paid = cleanLedger(w.paid);
+    }
+    const m = L.month;
+    if (!isObj(m) || !isKey(m.key, /^\d{4}-\d{2}$/)) L.month = null;
+    else {
+      m.pts = int(m.pts, 0, STEPS * STEP_PTS, 0); m.claimed = bools(m.claimed, STEPS); m.paid = cleanLedger(m.paid); m.amAll = int(m.amAll, 0, 1e6, 0);
+    }
+    return L;
+  }
+
+  // ---------------------------------------------------------------- paying a reward, within the caps
+  function hoursToMoney(hours) {
+    if (!(hours > 0)) return 0;
+    if (typeof Store !== 'undefined' && Store && typeof Store.hoursToMoney === 'function') return Store.hoursToMoney(hours);
+    let mul = 1; try { if (typeof Sim !== 'undefined' && typeof Sim.priceMul === 'function') mul = Number(Sim.priceMul()) || 1; } catch (e) { mul = 1; }
+    return Math.round(Math.max(hours * 60 * (Number(Meta.totalRate()) || 0), hours * 5000 * mul));
+  }
+  const money = min => (min > 0 ? Math.max(1, hoursToMoney(min / 60)) : 0);
+  const pickPack = () => {
+    if (!packsOn()) return null;
+    try { return Packs.list().find(x => x.source === 'reward' && x.earn && !Packs.owned(x.id)) || null; } catch (e) { return null; }
+  };
+  // `scope` is the period the reward belongs to ('day', 'week', 'month'): its caps and its ledger. Returns what was paid.
+  // reward: { min (minutes of income), cr (money, counted against the minutes at today's rate), am, goods, medals, pack, pts, double }
+  function pay(reward, scope, label) {
+    const p = profile(), L = p && p.liveops; if (!p || !L) return null;
+    const per = scope === 'day' ? L.day : scope === 'week' ? L.week : L.month, cap = CAPS[scope], led = per.paid, M = L.month;
+    const room = k => Math.max(0, (cap[k] || 0) - (led[k] || 0));
+    const out = { credits: 0, am: 0, goods: 0, medals: 0, pack: null, capped: false };
+    let wantAM = reward.am || 0;
+    if (reward.pack) { const pk = pickPack(); if (pk) { try { if (Packs.grant(pk.id, label || 'the calendar', true)) { out.pack = pk.name || pk.id; wantAM = 0; } } catch (e) { /* the Antimatter instead */ } } }
+    if (reward.min) {
+      let min = reward.min * (reward.double ? 2 : 1); const r = Math.min(min, room('min')); if (r < min) out.capped = true; min = r;
+      if (min > 0) { out.credits = money(min); led.min += min; Meta.addCredits(out.credits, 'calendar'); }
+    }
+    if (reward.cr) {
+      const perMin = Math.max(1, money(1)), r = Math.min(reward.cr, Math.floor(room('min') * perMin)); if (r < reward.cr) out.capped = true;
+      if (r > 0) { out.credits += r; led.min += r / perMin; Meta.addCredits(r, 'calendar'); }
+    }
+    if (wantAM) {
+      const allRoom = M ? Math.max(0, CAP_AM_MONTH_ALL - M.amAll) : 0, a = Math.min(wantAM, room('am'), allRoom);
+      if (a < wantAM) out.capped = true;
+      if (a > 0) { out.am = a; led.am += a; if (M) M.amAll += a; Meta.addAM(a, 'calendar'); }
+    }
+    if (reward.goods) {
+      const g = Math.min(reward.goods, room('goods')); if (g < reward.goods) out.capped = true;
+      if (g > 0 && Sim.state && typeof Meta._crate === 'function') { const crate = Meta._crate(g); led.goods += g; out.goods = g; out.crate = crate; if (typeof Meta._syncWallet === 'function') Meta._syncWallet(); }
+    }
+    if (reward.medals) {
+      if (battles() && typeof Battle.addMedals === 'function') {
+        const m = Math.min(reward.medals, room('medals')); if (m < reward.medals) out.capped = true;
+        if (m > 0) { Battle.addMedals(m); led.medals += m; out.medals = m; }
+      } else { const min = Math.min(10 * reward.medals, room('min')); if (min > 0) { const c = money(min); led.min += min; out.credits += c; Meta.addCredits(c, 'calendar'); } }
+    }
+    if (reward.pts) addPts(reward.pts, scope === 'week' ? 'week' : 'day');
+    return out;
+  }
+  // Season points: what the day gives is held to PTS_DAY.all; milestone points (scope 'week') are not, being few.
+  function addPts(n, scope) {
+    const L = profile().liveops, M = L.month, D = L.day; if (!M || !(n > 0)) return 0;
+    let a = n;
+    if (scope !== 'week' && D) { a = Math.max(0, Math.min(a, PTS_DAY.all - D.pts)); D.pts += a; }
+    a = Math.max(0, Math.min(a, STEPS * STEP_PTS - M.pts));
+    M.pts += a;
+    return a;
+  }
+  const say = (msg, cls) => { try { if (Sim.state) Sim.log(msg, cls || 'good'); } catch (e) { /* no log */ } };
+  const emit = data => { try { Sim.emit('liveops', data || {}); } catch (e) { /* no listeners */ } };
+
+  // ---------------------------------------------------------------- periods: begin, settle (pay what was earned and left), roll
+  function newDay(t, c) {
+    const theme = themeFor(t), def = THEMES[theme], L = townLevel(), base = cleanBase(c), p = profile();
+    if (p && p.daily && num(p.daily.lastClaimAt) >= dayStart(t) && base.dailies > 0) base.dailies--;   // a daily reward claimed earlier this UTC day counts for today
+    const swap = def.tasks.map(x => (possible(x) ? 0 : 1)), D = { theme, swap };
+    return { key: dayKey(t), theme, swap, base, goals: [0, 1, 2].map(i => goalOf(taskOf(D, i), L)), prog: [0, 0, 0], claimed: [0, 0, 0], chest: 0, tips: 0, ev: 0, act: { build: 0, win: 0 }, pts: 0, paid: ledger() };
+  }
+  function newWeek(t) { return { key: weekKey(t), tpl: templateFor(t).id, banked: 0, extra: 0, prog: 0, claimed: [0, 0, 0, 0, 0], paid: ledger() }; }
+  function newMonth(t) { return { key: monthKey(t), pts: 0, claimed: bools(null, STEPS), paid: ledger(), amAll: 0 }; }
+  // what was done and not claimed when a period ends is paid then, quietly (one line in the log), never lost
+  function settleDay() {
+    const L = profile().liveops, D = L.day; if (!D) return 0;
+    let n = 0;
+    D.goals.forEach((g, i) => { if (!D.claimed[i] && D.prog[i] >= g) { claimTask(i, true); n++; } });
+    if (!D.chest && D.claimed.every(Boolean)) { claimChest(true); n++; }
+    if (L.week && D.key >= L.week.key) { L.week.banked += D.ev; D.ev = 0; L.week.prog = L.week.banked + L.week.extra; }   // the day's event points stay in its week
+    return n;
+  }
+  function settleWeek() { const W = profile().liveops.week; if (!W) return 0; let n = 0; milestones().forEach((m, i) => { if (m.reached && !m.claimed) { claimMilestone(i, true); n++; } }); return n; }
+  function settleMonth() { const M = profile().liveops.month; if (!M) return 0; let n = 0; for (let s = 1; s <= STEPS; s++) if (!M.claimed[s - 1] && M.pts >= s * STEP_PTS) { claimStep(s, true); n++; } return n; }
+  // Keys only move forward: a clock set back keeps the period it has (nothing opens twice).
+  function roll(t, c) {
+    const L = profile().liveops, dk = dayKey(t), wk = weekKey(t), mk = monthKey(t);
+    let settled = 0, changed = false;
+    if (L.day && dk > L.day.key) { settled += settleDay(); L.day = null; }
+    if (L.week && wk > L.week.key) { settled += settleWeek(); L.week = null; }
+    if (L.month && mk > L.month.key) { settled += settleMonth(); L.month = null; }
+    if (!L.month) { L.month = newMonth(t); changed = true; }
+    if (!L.week) { L.week = newWeek(t); changed = true; }
+    if (!L.day) { L.day = newDay(t, c); changed = true; }
+    if (settled) say(`Events: ${settled} reward${settled === 1 ? '' : 's'} you had earned and not claimed ${settled === 1 ? 'was' : 'were'} paid.`);
+    return changed || settled > 0;
+  }
+
+  // ---------------------------------------------------------------- progress, bonuses and points from play
+  function unlocked() { const p = profile(); return !!p && ((p.rank && p.rank.level) || 1) >= UNLOCK_RANK; }
+  function measure(D, c, i) {
+    const task = taskOf(D, i);
+    if (task.key === 'stars') { try { return battles() && typeof Battle.daily === 'function' ? num(Battle.daily().stars) : 0; } catch (e) { return 0; } }   // battle.js counts the UTC day's stars itself
+    return delta(c, D.base, task.key);
+  }
+  function tipDue(def, D, c) {
+    const tp = def.tip, d = delta(c, D.base, tp.key);
+    if (tp.pct) return Math.min(Math.floor(d * tp.pct / 100), money(tp.max));        // money owed so far today
+    return Math.min(tp.max, Math.floor(d / tp.every));                               // times owed so far today
+  }
+  function evaluate(t) {
+    const p = profile(); if (!p || !p.liveops || typeof Sim === 'undefined' || !Sim.state || !unlocked()) return false;
+    const c = counters(p);
+    let changed = roll(t, c);
+    const L = p.liveops, D = L.day, W = L.week, def = THEMES[D.theme];
+    if (dayKey(t) !== D.key) return changed;                         // the clock is behind the stored day: nothing counts until it catches up
+    D.goals.forEach((g, i) => { const v = Math.min(g, measure(D, c, i)); if (v > D.prog[i]) { D.prog[i] = v; changed = true; } });
+    // the day's bonus, as the play happens
+    if (def.tip) {
+      const due = tipDue(def, D, c);
+      if (due > D.tips) {
+        const n = due - D.tips; D.tips = due;
+        const got = pay(def.tip.pct ? { cr: n } : def.tip.medals ? { medals: n * def.tip.medals } : { min: n * def.tip.min }, 'day', def.name);
+        if (got && got.credits >= 1) say(`${def.name} bonus: +${fmt(got.credits)} credits.`);
+        else if (got && got.medals) say(`${def.name} bonus: +${got.medals} ${bw('medals', 'medals').toLowerCase()}.`);
+        changed = true;
+      }
+    }
+    // season points from builds and wins, held to their daily share
+    const b = Math.min(PTS_DAY.build, delta(c, D.base, 'built') * PTS.build), w = Math.min(PTS_DAY.win, delta(c, D.base, 'wins') * PTS.win);
+    if (b > D.act.build) { addPts(b - D.act.build, 'day'); D.act.build = b; changed = true; }
+    if (w > D.act.win) { addPts(w - D.act.win, 'day'); D.act.win = w; changed = true; }
+    // the week's event points from today's play
+    if (W.key <= D.key) {
+      const ev = dayEventPts(tplById(W.tpl), c, D.base);
+      if (ev > D.ev) { D.ev = ev; changed = true; }
+      const v = W.banked + D.ev + W.extra; if (v !== W.prog) { W.prog = v; changed = true; }
+    }
+    return changed;
+  }
+  let lastEval = 0, lastClaimable = -1;
+  function tick(t) {
+    t = t || now();
+    if (t - lastEval < 2000 && t >= lastEval) return;
+    lastEval = t;
+    if (evaluate(t)) { if (typeof Meta._dirty === 'function') Meta._dirty(); }
+    const n = claimable(); if (n !== lastClaimable) { lastClaimable = n; emit({ claimable: n }); }
+  }
+
+  // ---------------------------------------------------------------- claims (the Events tab's buttons; settle* at a period's end)
+  function claimTask(i, quiet) {
+    const L = profile() && profile().liveops, D = L && L.day; if (!D || !unlocked()) return null;
+    if (D.claimed[i] || !(D.prog[i] >= D.goals[i])) return null;
+    D.claimed[i] = 1;
+    const def = THEMES[D.theme], got = pay(Object.assign({}, TASK_REWARD, def.double ? { double: true } : {}), 'day', def.name);
+    if (L.week) { L.week.extra += TASK_EVENT_PTS; L.week.prog += TASK_EVENT_PTS; }
+    done(quiet);
+    return got;
+  }
+  function claimChest(quiet) {
+    const L = profile() && profile().liveops, D = L && L.day; if (!D || D.chest || !D.claimed.every(Boolean)) return null;
+    D.chest = 1;
+    const got = pay(CHEST, 'day', THEMES[D.theme].name);
+    done(quiet);
+    return got;
+  }
+  function milestones() {
+    const L = profile() && profile().liveops, W = L && L.week; if (!W) return [];
+    return tplById(W.tpl).at.map((at, i) => ({ i, at, reward: MILESTONE_REWARDS[i], reached: W.prog >= at, claimed: !!W.claimed[i] }));
+  }
+  function claimMilestone(i, quiet) {
+    const L = profile() && profile().liveops, W = L && L.week, m = milestones()[i]; if (!W || !m || !m.reached || m.claimed) return null;
+    W.claimed[i] = 1;
+    const got = pay(m.reward, 'week', tplById(W.tpl).name);
+    done(quiet);
+    return got;
+  }
+  function claimStep(s, quiet) {
+    const L = profile() && profile().liveops, M = L && L.month; if (!M || s < 1 || s > STEPS || M.claimed[s - 1] || M.pts < s * STEP_PTS) return null;
+    M.claimed[s - 1] = 1;
+    const got = pay(stepReward(s), 'month', IS_PS ? 'the Commission Track' : 'the season track');
+    done(quiet);
+    return got;
+  }
+  // every reward waiting, in one press
+  function claimAll() {
+    const out = { credits: 0, am: 0, goods: 0, medals: 0, packs: [], n: 0, capped: false };
+    const add = g => { if (!g) return; out.n++; out.credits += g.credits || 0; out.am += g.am || 0; out.goods += g.goods || 0; out.medals += g.medals || 0; if (g.pack) out.packs.push(g.pack); if (g.capped) out.capped = true; };
+    const L = profile() && profile().liveops; if (!L) return out;
+    const D = L.day;
+    if (D) { D.goals.forEach((g, i) => { if (!D.claimed[i] && D.prog[i] >= g) add(claimTask(i, true)); }); if (!D.chest && D.claimed.every(Boolean)) add(claimChest(true)); }
+    milestones().forEach((m, i) => { if (m.reached && !m.claimed) add(claimMilestone(i, true)); });
+    const M = L.month;
+    if (M) for (let s = 1; s <= STEPS; s++) if (!M.claimed[s - 1] && M.pts >= s * STEP_PTS) add(claimStep(s, true));
+    if (out.n) done(false);
+    return out;
+  }
+  function done(quiet) {
+    if (typeof Meta._dirty === 'function') Meta._dirty();
+    if (!quiet) { try { Meta.save(); } catch (e) { /* the autosave will */ } lastClaimable = -1; emit({ claimed: true }); }
+  }
+
+  // ---------------------------------------------------------------- read model (the Events tab, the HUD, tests)
+  function claimable() {
+    const L = profile() && profile().liveops; if (!L || !L.day || !unlocked()) return 0;
+    const D = L.day, M = L.month; let n = 0;
+    D.goals.forEach((g, i) => { if (!D.claimed[i] && D.prog[i] >= g) n++; });
+    if (!D.chest && D.claimed.every(Boolean)) n++;
+    n += milestones().filter(m => m.reached && !m.claimed).length;
+    if (M) for (let s = 1; s <= STEPS; s++) if (!M.claimed[s - 1] && M.pts >= s * STEP_PTS) n++;
+    return n;
+  }
+  const fill = (text, n) => { const t = text.replace('{n}', fmt(n)); return n === 1 ? t.replace(/(^|\s)1 ([A-Za-z]+)s(?=\s|$)/, '$11 $2') : t; };   // '1 ships' reads '1 ship', in any world's word
+  function today() {
+    const L = profile() && profile().liveops, D = L && L.day; if (!D) return null;
+    const def = THEMES[D.theme], medal = bw('medals', 'medals').toLowerCase().replace(/s$/, '');
+    const tasks = [0, 1, 2].map(i => taskOf(D, i)).map((x, i) => ({ i, key: x.key, text: fill(x.text.replace('battles', bw('battles', 'battles').toLowerCase()), D.goals[i]), goal: D.goals[i], progress: D.prog[i], done: D.prog[i] >= D.goals[i], claimed: !!D.claimed[i], go: x.go,
+      reward: { min: TASK_REWARD.min * (def.double ? 2 : 1), pts: TASK_REWARD.pts } }));
+    return { key: D.key, theme: D.theme, name: def.name, icon: def.icon, hue: def.hue, bonus: def.bonus.replace(/\bmedal\b/, medal), tasks,
+      chest: { reward: CHEST, ready: !D.chest && D.claimed.every(Boolean), claimed: !!D.chest }, tips: D.tips, tip: def.tip || null,
+      endsAt: Date.parse(D.key + 'T00:00:00Z') + DAY, paid: Object.assign({}, D.paid), caps: CAPS.day, pts: D.pts, ptsCap: PTS_DAY.all, perTask: TASK_EVENT_PTS };
+  }
+  function week() {
+    const L = profile() && profile().liveops, W = L && L.week; if (!W) return null;
+    const tpl = tplById(W.tpl), ms = milestones();
+    return { key: W.key, id: tpl.id, name: tpl.name, blurb: tpl.blurb, icon: tpl.icon, hue: tpl.hue, points: W.prog, extra: W.extra, perTask: TASK_EVENT_PTS, milestones: ms, goal: ms.length ? ms[ms.length - 1].at : 0,
+      endsAt: Date.parse(W.key + 'T00:00:00Z') + WEEK, paid: Object.assign({}, W.paid), caps: CAPS.week };
+  }
+  function season() {
+    const L = profile() && profile().liveops, M = L && L.month; if (!M) return null;
+    const step = Math.min(STEPS, Math.floor(M.pts / STEP_PTS));
+    const steps = []; for (let s = 1; s <= STEPS; s++) steps.push({ s, at: s * STEP_PTS, reward: stepReward(s), reached: M.pts >= s * STEP_PTS, claimed: !!M.claimed[s - 1] });
+    let endsAt = monthEnd(Date.parse(M.key + '-01T00:00:00Z'));
+    try { if (battles() && typeof Battle.seasonEnd === 'function') { const e = Battle.seasonEnd(); if (e > now() && monthKey(e - 1) === M.key) endsAt = e; } } catch (e) { /* the month's end */ }
+    return { key: M.key, name: IS_PS ? 'Commission Track' : 'Season track', month: MONTHS[+M.key.slice(5, 7) - 1] || '', points: M.pts, step, steps, stepPts: STEP_PTS, total: STEPS, endsAt,
+      sources: PTS, daily: PTS_DAY, paid: Object.assign({}, M.paid), caps: CAPS.month, amAll: M.amAll, amAllCap: CAP_AM_MONTH_ALL, battles: battles(), paidLane: PAID_LANE };
+  }
+
+  return {
+    on: true, IS_PS, fixup, tick, evaluate, unlocked, UNLOCK_RANK,
+    today, week, season, claimable, claimTask, claimChest, claimMilestone, claimStep, claimAll, money,
+    packFor: () => { const x = pickPack(); return x ? x.name : null; },   // the pack a pack reward would give now, by name (else its Antimatter)
+    // tests and tools
+    THEMES, TEMPLATES, WEEK_PLAN, CAPS, CAP_AM_MONTH_ALL, PTS, PTS_DAY, STEPS, STEP_PTS, MILESTONE_REWARDS, PAID_LANE,
+    stepReward, themeFor, templateFor, counters, coloniesOpen, battlesOpen,
+    keys: t => ({ day: dayKey(t), week: weekKey(t), month: monthKey(t), weekday: weekday(t), weekNo: weekNo(t), monthEnd: monthEnd(t), weekEnd: weekStart(t) + WEEK, dayEnd: dayStart(t) + DAY }),
+    _reset() { lastEval = 0; lastClaimable = -1; },
+  };
+})();

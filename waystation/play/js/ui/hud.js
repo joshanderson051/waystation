@@ -44,7 +44,8 @@ const MetaAdapter = {
     if (has(Meta, 'expeditionSlots')) {
       const v = Meta.expeditionSlots();
       if (v && typeof v === 'object') return v;                       // already {used, max}
-      return { used: this.expeditions().filter(x => x.status === 'out').length, max: Number(v) || 0 };   // Meta returns the slot count
+      /*col:slots*/ const col = typeof Colonies !== 'undefined' && Colonies.on ? Colonies.busySlots() : 0;   // a founding voyage holds a slot (colonies.js)
+      return { used: this.expeditions().filter(x => x.status === 'out').length + col, max: Number(v) || 0 };   // Meta returns the slot count
     }
     const s = S(); const T = s && typeof Sim !== 'undefined' ? Sim.totals() : null; const max = T ? Math.min(3, 1 + (T.counts.comms ? 1 : 0) + (T.counts.shipyard ? 1 : 0)) : 1; return { used: this.expeditions().filter(x => x.status === 'out').length, max }; },
   activeSector() { const s = S(); return (s && s.sector) || (this.profile() && this.profile().activeSector) || 'home'; },
@@ -551,6 +552,7 @@ const UI = {
     // the daily sheet and any celebration wait until the tour ends
     const tour = !!fresh && typeof Tutorial !== 'undefined' && Tutorial && !Tutorial.done;
     if (tour) this.startTour(); else this.scheduleDaily(900);
+    try { if (typeof Tutorial !== 'undefined' && Tutorial && Tutorial.tips) Tutorial.tips(); } catch (e) { /* no tips */ }   // FEEL-1215: the rest of a short first tour, later
     /*qa:tourBack*/ // The tour starts by itself only where nothing is built yet. Someone whose page reloaded part-way through (or whose
     // phone closed the app) comes back to a station with a dock and no tour: offer it once, then leave them be.
     if (!tour && typeof Tutorial !== 'undefined' && Tutorial && !Tutorial.done) {
@@ -905,8 +907,8 @@ const UI = {
   // { n: count | true (dot) | 0, cls } for a rail button; 'more' carries the first badge of the panels under it (A4)
   badgeFor(id) {
     switch (id) {
-      case 'missions': return { n: MetaAdapter.missions().filter(m => m.claimable).length + MetaAdapter.achievementBadge(), cls: 'amber' };
-      case 'expeditions': return { n: MetaAdapter.expeditions().filter(x => x.status === 'ready').length, cls: 'ice' };
+      case 'missions': return { n: MetaAdapter.missions().filter(m => m.claimable).length + MetaAdapter.achievementBadge() + (typeof LiveOpsPanel !== 'undefined' ? LiveOpsPanel.badge() : 0), cls: 'amber' };   /*lo:badge*/
+      case 'expeditions': return { n: MetaAdapter.expeditions().filter(x => x.status === 'ready').length + (typeof Colonies !== 'undefined' && Colonies.on ? Colonies.badge() : 0), cls: 'ice' };   /*col:badge*/
       // OFFERS.md 7: the number of specials with a real end running now (a one-time offer, this week's), else the old dot
       case 'store': { let n = 0; try { n = typeof OfferPop !== 'undefined' && OfferPop.running ? OfferPop.running().length : 0; } catch (e) { n = 0; } return { n: n || (StoreAdapter.offer() ? true : 0), cls: 'am' }; }
       case 'station': { const ready = MetaAdapter.readyCells().length; return { n: ready > 0 && MetaAdapter.canCollectAll() ? ready : 0, cls: 'amber' }; }
@@ -936,6 +938,7 @@ const UI = {
     if (d) items.push(d.claimable ? { at: now, icon: 'calendar', label: 'Daily reward ready', go: 'daily', hue: 'amber', ready: true } : { at: now + Fmt.toMidnight(now), icon: 'calendar', label: 'Daily reward', go: 'daily', hue: 'amber' });
     const pl = MetaAdapter.plot();
     if (pl && pl.clearing) items.push({ at: pl.clearing.endsAt || now + (pl.clearing.remainingMs || 0), icon: 'territory', label: `Ring ${pl.clearing.ring} cleared`, go: 'plot', hue: 'ice' });
+    if (typeof LiveOpsPanel !== 'undefined') LiveOpsPanel.nextUp(items, now);   /*lo:nextup*/ // the calendar: one row
     for (const x of this.shortages()) items.push(x);   // a shortage that leaves buildings dark or idle comes first
     items.sort((a, b) => a.at - b.at);
     const top = items.slice(0, 3);
@@ -1000,6 +1003,7 @@ const UI = {
     if (go === 'crisis') return this.crisisSheet();
     if (go === 'rep') return this.repSheet();
     if (go === 'daily') return this.openDaily();
+    if (go === 'events') { this.openPanel('missions'); if (this._inst && this._inst.setTab) this._inst.setTab('events'); return; }   /*lo:go*/
     if (go === 'plot') return this.plotConfirm();
     if (go.startsWith('panel:')) return this.openPanel(go.slice(6));
     const m = /^cell:(\d+),(\d+)$/.exec(go); if (m) { this.focusCell(+m[1], +m[2]); this.select(+m[1], +m[2]); }
@@ -1266,6 +1270,7 @@ const UI = {
       `<div class="tile"><span class="tile-lbl">Income</span><span class="tile-val num" data-m="income"></span></div></div>`;
     h += `<div class="menu-rows">`;
     h += row('daily', 'calendar', 'Daily reward', daily ? (daily.claimable ? '<span class="chip amber" data-shape="up">Ready</span>' : 'Claimed today') : '');
+    if (typeof LiveOpsPanel !== 'undefined') h += LiveOpsPanel.menuRow(row);   /*lo:menu*/
     h += row('pause', s.speed ? 'pause' : 'play', s.speed ? 'Pause the station' : 'Resume the station', s.speed ? '' : '<span class="chip warn" data-shape="sq">Paused</span>');
     if (cloud && !cloud.hidden) { const CLOUD_WORD = { 'signed-out': `Sign up +${this.ACCOUNT_BONUS}`, synced: 'Synced', dirty: 'Pending', syncing: 'Syncing', offline: 'Offline', error: 'Error' }; h += row('cloud', 'cloud', 'Cloud save', esc(CLOUD_WORD[cloud.dataset.state] || '')); }
     if (has(Sim, 'recruitInfo')) { const r = Sim.recruitInfo(); if (r && r.why !== 'nobody') h += row('recruit', 'people', esc(this.recruitLabels().short), r.ok ? `<span class="chip good" data-shape="up">Ready</span>` : r.why === 'cooldown' ? `${Fmt.n(Math.ceil(r.wait))} d` : r.why === 'full' ? 'Homes full' : ''); }
@@ -1659,6 +1664,19 @@ const UI = {
   showAway(d) {
     if (!d) return;
     const banked = d.banked != null ? d.banked : d.credits;
+    // FEEL-1215: back after three days or more: the same report as a welcome back, with what waits and a small gift; no
+    // offer notice in this visit (OfferPop.hush)
+    const w = d.welcome && !d.welcome.claimed ? d.welcome : null;
+    if (w) {
+      // release 1215: the row says what waits in the banks; four days away often finds them full since the day the player
+      // left, so what accrued in the absence alone can read 0 (Take the gift collects them)
+      let inBanks = banked; try { inBanks = Math.max(banked || 0, MetaAdapter.bankedTotal()); } catch (e) { /* no town */ }
+      try { if (typeof OfferPop !== 'undefined' && OfferPop.hush) OfferPop.hush(); } catch (e) { /* no offers file */ }
+      let missions = 0, daily = false; try { missions = MetaAdapter.missions().filter(m => m.claimable).length; const dd = MetaAdapter.daily(); daily = !!(dd && dd.claimable); } catch (e) { /* no profile */ }
+      const take = () => { const g = typeof Meta !== 'undefined' && Meta.claimWelcome ? Meta.claimWelcome() : 0; if (g) { try { Overlays.fly($('#sheet .sheet-box') || document.body, this.anchor('credits'), { n: 8, icon: 'credits', hue: 'amber' }); } catch (e) { /* no flight */ } this.toast(`Welcome back: +${Fmt.n(g)} cr`, 'good', { icon: 'credits' }); } if (inBanks && MetaAdapter.canCollectAll()) this.collectAll(); this.refresh(); };
+      Overlays.away(Object.assign({}, d, { banked: inBanks }), { welcome: { gift: w.gift, missions, daily }, onTake: take, onClose: () => { if (w && !w.claimed) take(); } });
+      return;
+    }
     Overlays.away(Object.assign({}, d, { banked }), { onCollect: banked && MetaAdapter.canCollectAll() ? () => this.collectAll() : null });
   },
   openDaily() {

@@ -35,8 +35,16 @@ const FortEditor = (() => {
     if (u == null) { try { const a = v && v.wallArgs ? v.wallArgs(n) : { lvl: n, scale: 3 }; u = BattlePieces.gateCard(a, 160).toDataURL(); } catch (e) { u = ''; } if (u) gateCards.set(k, u); }
     return u || '';
   }
+  // a wall's card: a short run as the fort draws it, in the world's one wall look (BATTLES.md 25)
+  const wallCards = new Map();
+  function wallUrl(lvl) {
+    const v = E.view, n = Math.max(1, Math.min(3, lvl | 0 || 1)), k = n + ':' + (v ? v.wallVer | 0 : 'x'); let u = wallCards.get(k);
+    if (u == null) { try { const a = v && v.wallArgs ? v.wallArgs(n) : { lvl: n, scale: 3 }; u = BattlePieces.wallCard(a, 160).toDataURL(); } catch (e) { u = ''; } if (u) wallCards.set(k, u); }
+    return u || '';
+  }
   function picUrl(id, lvl) {
     if (id === 'gate') return typeof BattlePieces !== 'undefined' && BattlePieces.gateCard ? gateUrl(lvl) : '';
+    if (id === 'wall' && typeof BattlePieces !== 'undefined' && BattlePieces.wallCard && E.view) { const u = wallUrl(lvl); if (u) return u; }
     if (Fort.CORE[id]) { const pic = Fort.pictureOf(id); try { if (typeof Art !== 'undefined' && Art.has('modules', pic)) return Art.url('modules', pic, 64) || ''; } catch (e) { /* none */ } return ''; }
     try { if (typeof Art !== 'undefined' && Art.has('battle', id + '@' + (lvl || 1))) return Art.url('battle', id + '@' + (lvl || 1), 64) || ''; } catch (e) { /* the stand-in */ }
     try { return typeof BattleTown !== 'undefined' && BattleTown.cardUrl ? BattleTown.cardUrl(id, lvl || 1) : ''; } catch (e) { return ''; }

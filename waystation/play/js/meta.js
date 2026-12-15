@@ -13,8 +13,12 @@ const DAY_MS = 86400e3;
 const cellKey = (r, c) => `${r},${c}`;
 const pad2 = n => String(n).padStart(2, '0');
 
+// FEEL-1215 welcome back: how long away counts as a return, and the gift (credits per minute of income, and a floor)
+const WELCOME_BACK = { awayMs: 3 * 24 * 3600e3, rateMinutes: 60, min: 3000 };
+
 const Meta = {
   profile: null,
+  _welcome: null,                 // FEEL-1215: { gift, claimed } after three days or more away (claimWelcome)
   _offline: null,                 // the "while you were away" summary, read once through offlineSummary
   _acc: null,                     // per-session accumulators (mission throttle, autosave, inactive-sector accrual)
   _convoyWas: null,
@@ -25,7 +29,7 @@ const Meta = {
   // ---------------------------------------------------------- 4.12 profile: create, load, migrate, save, export, import
   _newProfile(now) {
     return {
-      v: 2, playerId: `p${now.toString(36)}${irnd(0, 2 ** 30).toString(36)}`, createdAt: now, lastSeenAt: now, savedAt: 0,
+      v: 2, playerId: `p${now.toString(36)}${irnd(0, 2 ** 30).toString(36)}`, createdAt: now, lastSeenAt: now, savedAt: 0, welcomeAt: 0,
       credits: TIMERS.START_CREDITS, am: TIMERS.START_AM,
       rank: { xp: 0, level: 1 },
       activeSector: 'home', unlocked: ['home'], sectors: {},
@@ -74,6 +78,8 @@ const Meta = {
     p.expeditions.list ||= []; p.expeditions.charts ||= {}; p.expeditions.runs ||= {};
     p.entitlements.history ||= []; p.entitlements.owned ||= {}; p.entitlements.liveries ||= []; p.entitlements.titles ||= []; p.entitlements.tokens ||= { livery: 0 };
     p.entitlements.redeemed ||= [];
+    // FEEL-1215 review: when the last welcome-back gift was given; a save from before it (or a broken value) has had none
+    if (!(typeof p.welcomeAt === 'number' && Number.isFinite(p.welcomeAt) && p.welcomeAt >= 0)) p.welcomeAt = 0;
     if (typeof p.settings.livery !== 'string' || !p.settings.livery) p.settings.livery = 'default';
     for (const id in p.sectors) { const st = Sim.sanitize(p.sectors[id]); if (!st) delete p.sectors[id]; else st.sector = SECTORS[id] ? id : st.sector; }
     if (!p.sectors[p.activeSector]) p.activeSector = p.sectors.home ? 'home' : Object.keys(p.sectors)[0];
@@ -86,6 +92,8 @@ const Meta = {
     if (typeof p.credits !== 'number' || !isFinite(p.credits)) p.credits = p.sectors[p.activeSector].credits || 0;
     if (typeof p.am !== 'number' || !isFinite(p.am)) p.am = 0;
     if (typeof Battle !== 'undefined' && Battle.on) Battle.fixup(p, now);   /*bt:fixup*/ // battles (battle.js): profile.battle, defaults only
+    if (typeof Colonies !== 'undefined' && Colonies.on) Colonies.fixup(p, now);   /*col:fixup*/ // colonies (colonies.js): profile.colonies, defaults only
+    if (typeof LiveOps !== 'undefined' && LiveOps.on) LiveOps.fixup(p, now);   /*lo:fixup*/ // the live-ops calendar (liveops.js): profile.liveops, defaults only
     return p;
   },
 
@@ -340,7 +348,7 @@ const Meta = {
       this.profile = p; this._fixup(p, now); this._acc = this._freshAcc(now); this._bindActive();
       this._convoyWas = this.convoyActive();
       this._proveProfile(false);
-      this._offlineEvent = null;   /*qa:awayGone2*/
+      this._offlineEvent = null; this._welcome = null;   /*qa:awayGone2*/
     } catch (e) {                                              // what is stored cannot be used: the station in memory stays
       this.profile = keep.profile; this._acc = keep.acc; this._convoyWas = keep.convoy;
       try { if (this.profile) this._bindActive(); } catch (e2) { /* it was bound before */ }
@@ -378,7 +386,7 @@ const Meta = {
       Sim.emit('change'); Sim.emit('log');
       this._trial = false;
       if (keep.profile && keep.profile.asideAt && !p.asideAt) p.asideAt = keep.profile.asideAt;   /*qa:importMark*/ // a copy set aside is still waiting
-      this._offlineEvent = null;   /*qa:awayGone*/ // an away report belonged to the profile this one replaces
+      this._offlineEvent = null; this._welcome = null;   /*qa:awayGone*/ // an away report belonged to the profile this one replaces
     } catch (e) {
       this.profile = keep.profile; this._acc = keep.acc; this._offline = keep.offline; this._convoyWas = keep.convoy;
       try { if (this.profile) { this._bindActive(); Sim.emit('sector', { id: this.profile.activeSector, state: 'switched' }); Sim.emit('change'); Sim.emit('log'); } } catch (e2) { /* the station that was running draws as it did */ }
@@ -447,6 +455,11 @@ const Meta = {
       this._offline = summary;
       /*qa:H2*/ // kept as well as sent: at the start this runs before the HUD listens, and the HUD picks it up from here (hud.js init)
       this._offlineEvent = { ms: elapsed, credits: summary.credits, banked: summary.banked, events: summary.events, builds: summary.builds.length, expeditions: summary.expeditions, served: summary.served, summary };
+      /*fb:welcome*/ // FEEL-1215: back after three days or more: a calm welcome-back screen and a small gift in the main
+      // currency (an hour of the town's income, at least the second day's daily reward), taken once (claimWelcome).
+      // Also three days since the last gift (p.welcomeAt), so moving the device clock back and on again gives nothing; a
+      // clock that went back before that stamp leaves it as it is.
+      if (elapsed >= WELCOME_BACK.awayMs && now - (p.welcomeAt || 0) >= WELCOME_BACK.awayMs) { p.welcomeAt = now; this._welcome = { gift: Math.max(WELCOME_BACK.min, Math.round(this.totalRate() * WELCOME_BACK.rateMinutes)), claimed: false }; this._offlineEvent.welcome = this._welcome; }
       Sim.emit('offline', this._offlineEvent);
     }
     this._syncWallet();
@@ -454,6 +467,13 @@ const Meta = {
   },
 
   get offlineSummary() { const s = this._offline; this._offline = null; return s; },
+  // FEEL-1215: the welcome-back gift, once; 0 when there is none (or it was taken, or the save it was for was replaced)
+  claimWelcome() {
+    const w = this._welcome; if (!w || w.claimed || !this.profile || !Sim.state) return 0;
+    w.claimed = true; this.addCredits(w.gift, 'welcome back');
+    Sim.log('Welcome back. A gift for coming back was added.', 'good'); this.save();
+    return w.gift;
+  },
 
   // ---------------------------------------------------------- wallet (4.5: shared; Sim.state.credits is the live mirror)
   get credits() { return Sim.state ? Sim.state.credits : (this.profile ? this.profile.credits : 0); },
@@ -499,7 +519,7 @@ const Meta = {
 
   // ---------------------------------------------------------- 4.2 hoppers (banks)
   // rank 3 (in place of Collect all, now open to all): a little of the rank 5 bonus; rank 5: all of it
-  _rateBonus() { const L = this.rank.level, region = 1 + 0.08 * (Sim.regionIndex ? Sim.regionIndex() : 0); return region * (L >= 5 ? 1 + ECON.rankRateBonus : L >= 3 ? 1 + ECON.rankRateBonus * 0.4 : 1); },
+  _rateBonus() { const L = this.rank.level, region = 1 + 0.08 * (Sim.regionIndex ? Sim.regionIndex() : 0); return region * (L >= 5 ? 1 + ECON.rankRateBonus : L >= 3 ? 1 + ECON.rankRateBonus * 0.4 : 1) * (typeof Colonies !== 'undefined' && Colonies.on ? Colonies.rateBonus() : 1); },   /*col:bonus*/ // each colony level: +2% (colonies.js)
   _rate(def, lvl) { return (def.rate || 0) * TIMERS.RATE_MUL[clamp(lvl, 1, 3) - 1] * this._rateBonus(); },
   _cap(def, lvl) { return Math.round(this._rate(def, lvl) * TIMERS.CAP_MINUTES[clamp(lvl, 1, 3) - 1]); },
   totalRate() {                              // active station, credits per real minute
@@ -903,7 +923,8 @@ const Meta = {
     const T = Sim.totals();
     if (!T.counts[EXPEDITIONS.requires]) return { ok: false, id: null, why: 'Needs a Docking Bay' };
     const slots = this.expeditionSlots(T), open = this._openExpeditions();
-    if (open.length >= slots) return { ok: false, id: null, why: slots === 1 ? 'The expedition slot is busy' : `All ${slots} expedition slots are busy` };
+    /*col:slots*/ const busy = typeof Colonies !== 'undefined' && Colonies.on ? Colonies.busySlots() : 0;   // a founding voyage holds a slot (colonies.js)
+    if (open.length + busy >= slots) return { ok: false, id: null, why: slots === 1 ? 'The expedition slot is busy' : `All ${slots} expedition slots are busy` };
     const cost = this.expeditionCost(def);
     if (s.credits < cost) return { ok: false, id: null, why: `Needs ${fmt(cost)} credits`, cost };
     s.credits -= cost; Sim.earn(-cost, 'expeditions'); this._syncWallet();
@@ -1436,7 +1457,9 @@ const Meta = {
     if (ca !== this._convoyWas) { this._convoyWas = ca; Sim.emit('convoy', { active: ca, endsAt: this.convoy().endsAt }); }
     this.evalMissions(now);
     this._syncWallet();
+    if (typeof Colonies !== 'undefined' && Colonies.on) Colonies.tick(now);   /*col:tick*/ // founding voyages, levels, tribute, decisions (colonies.js)
     if (typeof Battle !== 'undefined' && Battle.on) Battle.tick(now);   /*bt:tick*/ // training, the season, results still to send
+    if (typeof LiveOps !== 'undefined' && LiveOps.on) LiveOps.tick(now);   /*lo:tick*/ // the themed day, the weekly event, the season track (liveops.js)
     if (now - a.lastSave >= TIMERS.AUTOSAVE_MS) this.save(now);
   },
 };

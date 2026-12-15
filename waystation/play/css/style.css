@@ -1231,6 +1231,9 @@ body[data-placing] .hint { color: var(--ivory); }
 .away-ic .ic { width: 18px; height: 18px; vertical-align: 0; }
 .away-lbl { flex: 1; min-width: 0; color: var(--ink-2); font-size: var(--fs-body-lg); }
 .away-val { font: 600 18px/1 var(--font-mono); color: var(--ink); }
+/* FEEL-1215 welcome back: the gift row */
+.away-gift { display: flex; align-items: center; gap: 12px; min-height: 52px; margin-top: 6px; padding: 8px 12px; border: 1px solid var(--amber); border-radius: 3px; background: linear-gradient(90deg, rgba(255, 184, 77, .18), rgba(255, 184, 77, .04)); color: var(--amber); }
+.away-gift .ic { width: 20px; height: 20px; flex: none; } .away-gift .away-lbl { color: var(--ink); }
 .away-events { margin-top: 10px; display: flex; flex-direction: column; gap: 4px; }
 .away-ev { font: 400 13px/1.4 var(--font-body); color: var(--ink-2); padding-left: 12px; position: relative; }
 .away-ev::before { content: ''; position: absolute; left: 0; top: 8px; width: 5px; height: 5px; background: var(--ice); }
@@ -1382,6 +1385,12 @@ body[data-boot] #statusbar > .spine, body[data-boot] #contextbar > .spine { anim
 .tour-spacer { flex: 1; }
 a.btn { text-decoration: none; }
 body[data-motion="reduced"] .tour-dim, body[data-motion="reduced"] .tour-ring, body[data-motion="reduced"] .tour-callout { transition: none; }
+/* FEEL-1215: a later tip (ui/tutorial.js tips): no dim, and only its button takes a tap, so it never stands in the way */
+#tour-tip { position: fixed; inset: 0; z-index: 44; pointer-events: none; }
+#tour-tip.out { opacity: 0; transition: opacity 240ms var(--ease-exit); }
+#tour-tip .tour-callout { width: 340px; pointer-events: none; }
+#tour-tip .tour-callout .btn { pointer-events: auto; min-height: 44px; }
+#tour-tip .tour-ring { transition: none; }
 
 /* A2.1 accounts: cloud glyph, title band lozenge, portal, recovery phrase, chooser, settings shelf */
 .sb-btn.cloud[data-state="signed-out"] { color: var(--ink-3); }
@@ -2922,6 +2931,7 @@ body:not([data-kit]) .bt-panel .panel-title { background: linear-gradient(180deg
 .bv-tool svg { width: 22px; height: 22px; fill: #2B1B08; stroke: none; }
 .bv-tool[aria-pressed="true"] { background: linear-gradient(#FFE27A, #F5A623); box-shadow: inset 0 2px 0 rgba(255, 255, 255, .6), 0 0 0 3px #fff, 0 3px 0 rgba(0, 0, 0, .45); }
 .bv[data-phase="over"] .bv-tools, .bv[data-phase="load"] .bv-tools, .bv[data-phase="over"] .bv-goals { display: none; }
+.bv[data-coach] .bv-ff { display: none; }   /* FEEL-1215: the fast-forward button waits while the first fight's coach card is up */
 .bv-legend { position: absolute; right: calc(60px + var(--bv-sr)); top: calc(var(--bv-goals-top, 84px) + 36px); z-index: 5; width: min(258px, calc(100% - 76px)); padding: 10px 12px; border: 2px solid #2A1C0A; border-radius: 14px; background: rgba(255, 247, 224, .97); box-shadow: 0 5px 0 rgba(0, 0, 0, .35); color: #2B1B08; font-size: 14px; line-height: 1.2; }
 .bv-legend-h { display: block; margin-bottom: 6px; font-size: 16px; }
 .bv-legend ul { display: grid; gap: 5px; margin: 0; padding: 0; list-style: none; }

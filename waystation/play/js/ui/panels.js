@@ -878,9 +878,13 @@ const Panels = {
 
   // ---------------------------------------------------------- Expeditions (4.6, 5.2)
   expeditions(host, ctx) {
-    const F = frame(host, { id: 'expeditions', title: 'Expeditions', sub: '' }, ctx), sig = {};
+    /*col:tabs*/ const col = typeof Colonies !== 'undefined' && Colonies.on && typeof ColonyPanel !== 'undefined';   // a Colonies tab (ui/colonies.js)
+    let tab = 'voyages';
+    const F = frame(host, { id: 'expeditions', title: 'Expeditions', sub: '', tabs: col ? ColonyPanel.tabs() : null, tab }, ctx), sig = {};
     const render = () => {
       const s = ctx.state(); if (!s) return;
+      if (col && tab === 'colonies') { ColonyPanel.render(F, ctx, sig); return; }   /*col:render*/
+      if (col) ColonyPanel.badge(F);
       const T = Sim.totals(), slots = ctx.meta.slots(), list = ctx.meta.expeditions().filter(x => x.status !== 'claimed');
       const hasDock = (T.counts.dock || 0) > 0;
       F.setSub(`${slots.used} of ${slots.max} slot${slots.max === 1 ? '' : 's'} in use ${MID} ${hasDock ? 'docking bay ready' : `<span class="c-warn">${GLYPH.sq} needs a Docking Bay</span>`}`);
@@ -921,14 +925,17 @@ const Panels = {
       paint(F.body, h, sig, 'e', ctx.meta);
     };
     F.body.addEventListener('click', e => {
+      if (col && tab === 'colonies') { ColonyPanel.click(e, ctx, render); return; }   /*col:click*/
       const b = e.target.closest('button[data-act]'); if (!b || b.disabled) return;
       const act = b.dataset.act;
       if (act === 'launch') ctx.ui.launch(b.dataset.sector);
       else if (act === 'debrief') ctx.ui.debrief(b.dataset.exp, b);
       else if (act === 'instant') ctx.ui.instantReturn(b.dataset.exp);
     });
+    /*col:tab*/ const setTab = id => { tab = col && id === 'colonies' ? 'colonies' : 'voyages'; F.setTab(tab); render(); };
+    if (F.tabs) F.tabs.addEventListener('click', e => { const b = e.target.closest('.ptab'); if (b) { setTab(b.dataset.tab); ctx.sound.click(); } });
     render();
-    return { update() { tickTimers(F.body, ctx.meta); render(); }, destroy() { } };
+    return { update() { tickTimers(F.body, ctx.meta); render(); }, destroy() { }, setTab };
   },
 
   // ---------------------------------------------------------- Map (4.5, 5.2): SVG constellation + sector card
@@ -1035,9 +1042,10 @@ const Panels = {
   // ---------------------------------------------------------- Missions (4.7, 5.2)
   missions(host, ctx) {
     let tab = 'missions';
-    const F = frame(host, { id: 'missions', title: 'Missions', sub: '', tabs: [{ id: 'missions', label: 'Missions' }, { id: 'achievements', label: 'Achievements' }], tab }, ctx), sig = {};
+    const LO = typeof LiveOpsPanel !== 'undefined' ? LiveOpsPanel : null;   /*lo:tab*/ // the calendar's Events tab (ui/liveops-panel.js)
+    const F = frame(host, { id: 'missions', title: 'Missions', sub: '', tabs: [{ id: 'missions', label: 'Missions' }, { id: 'achievements', label: 'Achievements' }].concat(LO ? LO.tabs() : []), tab }, ctx), sig = {};
     const open = new Set();
-    const render = () => { if (tab === 'achievements') renderAch(); else renderMissions(); };
+    const render = () => { if (tab === 'events' && LO) LO.render(F, ctx, sig); else if (tab === 'achievements') renderAch(); else renderMissions(); };
     // A1.3: lifetime, tiered; claimable first, then in progress, gold last
     const renderAch = () => {
       const list = ctx.meta.achievements();
@@ -1094,9 +1102,10 @@ const Panels = {
         `<div class="mission-reward">${Overlays.rewardChips(m.reward, 'sm')}</div></div>` +
         (m.claimable ? `<button type="button" class="btn big primary" data-claim="${esc(m.id)}">${icon('collect', 16)}<span>Claim</span></button>` : (m.done || m.claimed) ? `<span class="chip good" data-shape="up">Claimed</span>` : '') + `</div>`;
     };
-    const setTab = id => { tab = id === 'achievements' ? 'achievements' : 'missions'; F.setTab(tab); render(); };
+    const setTab = id => { tab = id === 'achievements' ? 'achievements' : id === 'events' && LO && LO.tabs().length ? 'events' : 'missions'; F.setTab(tab); render(); };
     if (F.tabs) F.tabs.addEventListener('click', e => { const b = e.target.closest('.ptab'); if (b) { setTab(b.dataset.tab); ctx.sound.click(); } });
     F.body.addEventListener('click', e => {
+      if (tab === 'events' && LO && LO.click(e, ctx, () => { sig.lo = ''; render(); })) return;
       const b = e.target.closest('button[data-claim]'); if (b) { ctx.ui.claimMission(b.dataset.claim, b); return; }
       const ab = e.target.closest('button[data-claim-ach]'); if (ab) { ctx.ui.claimAchievement(ab.dataset.claimAch, ab); return; }
       const ch = e.target.closest('.chapter[data-chapter]'); if (ch) { const n = ch.dataset.chapter; if (open.has(n)) open.delete(n); else open.add(n); ctx.sound.click(); sig.mi = ''; render(); }

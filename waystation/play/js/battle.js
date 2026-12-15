@@ -894,7 +894,7 @@ const Battle = (() => {
     if (!rp) return { ok: false, why: 'gone' };
     try {
       const V = await loadView();
-      V.open({ base: rp.base, army: rp.army, seed: rp.seed, world: worldFor(), opponent: { name: entry.name || '', trophies: entry.trophies || 0, league: BC.league(entry.trophies || 0).name }, mode: 'replay', commands: rp.commands, onEnd() { } });
+      V.open({ base: rp.base, army: rp.army, seed: rp.seed, world: worldFor(), opponent: { name: entry.name || '', trophies: entry.trophies || 0, league: BC.league(entry.trophies || 0).name }, mode: 'replay', own: entry.kind === 'defence', commands: rp.commands, onEnd() { } });
     } catch (e) { return { ok: false, why: 'view' }; }
     return { ok: true };
   }
