@@ -81,7 +81,7 @@ const Colonies = (() => {
   const P = () => (Meta.profile && Meta.profile.colonies) || null;
 
   // ---------------------------------------------------------------- the save (profile.colonies), defaults only
-  const fresh = () => ({ v: 1, list: [], told: 0, stats: { founded: 0, collected: 0, goods: 0, supplied: 0, decisions: 0, levels: 0 } });
+  const fresh = () => ({ v: 1, list: [], told: 0, stats: { founded: 0, collected: 0, goods: 0, supplied: 0, decisions: 0, levels: 0, collects: 0 } });
   // Called from Meta._fixup on every load, import and cloud pull. A save from before colonies gets the defaults; what is
   // there is cleaned so nothing below doubts it. profile.v stays 2. A colony is never dropped for want of a slot.
   function fixup(p, t) {
@@ -309,7 +309,7 @@ const Colonies = (() => {
     if (qty > 0) brokered = Meta._stow([{ good, qty }]);
     if (money > 0) { Sim.state.credits += money; Sim.earn(money, 'colonies'); }
     Meta._syncWallet();
-    c.stats.collected += money; c.stats.goods += qty;
+    c.stats.collected += money; c.stats.goods += qty; c.stats.collects = (c.stats.collects | 0) + 1;   // collects: the live-ops Colony day counts each tribute taken
     Meta._dirty(); emit('collected', { site: id, money, qty, good }); Sim.emit('change');
     return { ok: true, money, qty, good, brokered };
   }
@@ -417,5 +417,8 @@ const Colonies = (() => {
   function site(id) { return SITE[id] || null; }
 
   Sim.on('colony', () => Meta._dirty());
-  return { on: true, rules: R, words: W, sites: SITES, fixup, tick, settle, view, open, slots, canFound, found, collect, collectAll, upgrade, skip, supply, decide, rateBonus, busySlots, timers, badge, site, goodOf };
+  // for the live-ops calendar (liveops.js, release 1215): open, how many colonies, and its three lifetime counters
+  const count = () => { const c = P(); return c ? c.list.length : 0; };
+  const liveStats = () => { const c = P(), st = (c && c.stats) || {}; return { founded: st.founded | 0, supplied: st.supplied | 0, collects: st.collects | 0 }; };
+  return { on: true, rules: R, words: W, sites: SITES, unlocked: open, count, liveStats, fixup, tick, settle, view, open, slots, canFound, found, collect, collectAll, upgrade, skip, supply, decide, rateBonus, busySlots, timers, badge, site, goodOf };
 })();

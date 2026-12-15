@@ -14,7 +14,7 @@
 //              one-time offer ready for this player (reaching a level or a region, OFFERS.md section 6), the notice is
 //              that offer instead: a card in front of the town with its real 24-hour countdown, which the store starts
 //              when the card first shows and enforces. Weekly specials new this week come before older offers.
-//              Fair play (FEEL-1215): no notice in a player's first session, at most one in a day, none during a battle
+//              Fair play (FEEL-1215): no notice in a player's first session, at most one in 8 hours, none during a battle
 //              or for half an hour after a lost one, and none in a visit that opened with the welcome-back screen.
 // ============================================================
 'use strict';
@@ -155,7 +155,7 @@ const OfferPop = (() => {
     minLevel: 3,                 // never before the city's third level: the first two are for learning the game
     minPlayMs: 5 * 60e3,         // nor in the first five minutes after the page opened
     perVisit: 1,                 // OFFERS.md 7: at most one notice in a visit (the page opened once) ...
-    gapMs: 24 * 3600e3,          // ... and at most one in a day (FEEL-1215: was eight hours), so reopening the game does not bring another
+    gapMs: 8 * 3600e3,           // ... and at most one in any eight hours, so reopening the game does not bring another (release 1215: the owner kept 8 h, OFFERS.md 7 and 8)
     afterLossMs: 30 * 60e3,      // FEEL-1215: nothing for this long after a lost battle (a won one may still bring its notice)
     quietAfter: 3,               // closed or left unanswered this many times in a row ...
     quietMs: 3 * 24 * 3600e3,    // ... and none for three days

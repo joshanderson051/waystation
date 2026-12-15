@@ -871,14 +871,14 @@ function testLiveOpsDays() {
   const gf = WF.L.claimTask(0);
   check('a Festival task pays 20 minutes of income', gf && gf.credits === WF.L.money(20), gf);
 
-  // colonies: the theme and the week switch on only with the feature
-  const stub = { f: 'colonies-stub.js', code: "var Colonies = { on: true, unlocked() { return true; }, liveStats() { return { founded: 1, supplied: this.s || 0, collects: this.c || 0 }; } };" };
+  // colonies: the theme and the week switch on only with the feature (release 1215: the stubs carry the no-op hooks meta.js now calls)
+  const stub = { f: 'colonies-stub.js', code: "var Colonies = { on: true, fixup() {}, tick() {}, rateBonus() { return 1; }, busySlots() { return 0; }, badge() { return 0; }, timers() { return []; }, unlocked() { return true; }, liveStats() { return { founded: 1, supplied: this.s || 0, collects: this.c || 0 }; } };" };
   const WC = liveWorld({ start: MON + 4 * DAY, extra: [stub] });
   check('with colonies open, Friday is Colony day', WC.L.coloniesOpen() && WC.L.today().theme === 'colony', WC.L.today() && WC.L.today().theme);
   WC.G('Colonies').c = 2; WC.G('Colonies').s = 1; WC.clock.now += 5000; WC.tickL();
   check('colony tasks count Colonies.liveStats()', WC.L.today().tasks[0].done && WC.L.today().tasks[1].done, WC.L.today().tasks);
   check('Colony week joins the rotation only with colonies', WC.L.TEMPLATES.some(x => x.id === 'colonists') && !W.L.TEMPLATES.filter(x => !x.needs).some(x => x.id === 'colonists'));
-  const closed = { f: 'colonies-closed.js', code: 'var Colonies = { on: true, unlocked() { return false; } };' };
+  const closed = { f: 'colonies-closed.js', code: 'var Colonies = { on: true, fixup() {}, tick() {}, rateBonus() { return 1; }, busySlots() { return 0; }, badge() { return 0; }, timers() { return []; }, unlocked() { return false; } };' };
   const WX = liveWorld({ start: MON + 4 * DAY, extra: [closed] });
   check('colonies in the build but not open yet: Friday falls back to Build day', !WX.L.coloniesOpen() && WX.L.today().theme === 'build');
 }
@@ -2129,8 +2129,9 @@ function testColonies() {
   const cap = C.view().colonies[0].cap;
   check('the bank stops at 8 hours of tribute', near(x.bank, cap.money, 0.5) && C.view().colonies[0].full, { bank: x.bank, cap });
   check('timers: a push when the bank fills, and none once full', !C.timers().some(t => t.dueAt <= clock.now));
-  const cr1 = s.credits, col = C.collect(x.site);
+  const cr1 = s.credits, cn0 = C.liveStats().collects, col = C.collect(x.site);
   check('collect(): the bank becomes money and goods in stock', col.ok && s.credits === cr1 + col.money && col.money === Math.floor(cap.money) && x.bank < 1 && x.goods < 1, col);
+  check('collect() counts one tribute for the live-ops Colony day (liveStats)', C.liveStats().collects === cn0 + 1 && C.liveStats().founded === 1 && C.count() === 1, C.liveStats());
   check('collect on an empty bank is refused', !C.collect(x.site).ok);
 
   // supply: offered in the last day, half pay when it runs out
@@ -2199,10 +2200,34 @@ function testColonies() {
 }
 
 // ============================================================ run
+// ============================================================ release 1215: colonies and the live-ops calendar together
+// LiveOps switches on Colony day (Friday) and Colony Week when Colonies says colonies are open (Colonies.unlocked) and
+// counts its tasks from Colonies.liveStats().
+function testColonyDay() {
+  sec('Release 1215: Colony day and Colony Week with colonies.js and liveops.js loaded together');
+  if (!COLONY_SRC) { console.log('  (no colonies.js here: skipped)'); return; }
+  const W = liveWorld({ extra: COLONY_SRC }), L = W.L, C = W.G('Colonies'), p = W.Meta.profile;
+  const FRI = MON + 4 * DAY;
+  const weeks = () => { const ids = new Set(); for (let i = 0; i < 8; i++) ids.add(L.templateFor(MON + i * 7 * DAY).id); return ids; };
+  check('both globals are there and Colonies offers what LiveOps asks for', C && C.on === true && typeof C.unlocked === 'function' && typeof C.count === 'function' && typeof C.liveStats === 'function');
+  check('colonies still locked (level 1, one region): Friday is Build day, no Colony Week', !C.unlocked() && !L.coloniesOpen() && L.themeFor(FRI) === 'build' && !weeks().has('colonists'), { theme: L.themeFor(FRI), weeks: [...weeks()] });
+  const home = p.activeSector, other = Object.keys(W.SECTORS).find(id => id !== home && !p.unlocked.includes(id));
+  p.sectors[home].level = 3; p.unlocked.push(other);
+  check('colonies open (level 3, two regions): Friday is Colony day', C.unlocked() && L.coloniesOpen() && L.themeFor(FRI) === 'colony', { theme: L.themeFor(FRI) });
+  check('Colony Week enters the weekly rotation (4 templates)', weeks().has('colonists') && weeks().size === 4, [...weeks()]);
+  W.clock.now = FRI + 2 * HOUR; W.tickL();
+  let t = L.today();
+  check('on Friday the day is Colony day with its tribute and supply tasks', t && t.theme === 'colony' && t.tasks.length === 3, t && t.tasks.map(x => x.kind || x.id));
+  const st = p.colonies.stats; st.collects = (st.collects | 0) + 2; st.supplied = (st.supplied | 0) + 1;
+  W.clock.now += 5000; W.tickL(); t = L.today();
+  const colTasks = t.tasks.filter(x => /coll|supp|tribute/i.test(JSON.stringify(x)));
+  check('two tributes and a supply run complete those two tasks (counted through Colonies.liveStats)', colTasks.length >= 2 && colTasks.every(x => x.done), t.tasks);
+}
+
 (async function main() {
   console.log(`Port Solace v2 sim-test  (${FILES.join(', ')})`);
   const tests = [testNewProfileAndTutorial, testHoppers, testOffline, testExpeditions, testMissions, testDaily, testRanks, testSectors, testExportImportAndReset, testMigration, testV1Sim, testStore, testConvoyAndMisc, testShippedPreset, testPlots, testAchievements, testLiveries, testMigrateScript, testImportPage, testGifts, testTreasuryStore, testRecovery, testFort];
-  tests.push(testColonies);
+  tests.push(testColonies, testColonyDay);
   tests.push(testLiveOpsCalendar, testLiveOpsDays, testLiveOpsWeeks, testLiveOpsSeason, testLiveOpsCaps);   // js/liveops.js
   for (const t of tests) {
     try { await t(); } catch (e) { results.fail++; results.failures.push(`${t.name}: threw ${e && e.stack}`); console.log(`  THREW ${e && e.stack}`); }

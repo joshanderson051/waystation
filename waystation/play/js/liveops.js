@@ -69,7 +69,8 @@ const LiveOps = (() => {
     const C = colonies(); if (!C) return false;
     try { if (typeof C.unlocked === 'function') return !!C.unlocked(); if (typeof C.count === 'function') return C.count() > 0; } catch (e) { return false; }
     const p = profile(), list = p && p.colonies;
-    return Array.isArray(list) ? list.length > 0 : isObj(list) && Object.keys(isObj(list.list) ? list.list : list).length > 0;
+    // colonies.js keeps { v, list: [...], told, stats }: count the list, not the block's own keys (release 1215)
+    return Array.isArray(list) ? list.length > 0 : isObj(list) && (Array.isArray(list.list) ? list.list.length > 0 : Object.keys(isObj(list.list) ? list.list : list).length > 0);
   }
   function colonyStats(p) {
     const C = colonies();
