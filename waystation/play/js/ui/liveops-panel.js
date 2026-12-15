@@ -92,6 +92,7 @@ const LiveOpsPanel = (() => {
     const ch = d.chest;
     h += `<div class="lo-row${ch.ready ? ' ready' : ch.claimed ? ' done' : ''}"><span class="lo-n">All three</span><span class="lo-r">${chips(ch.reward)}</span>` +
       (ch.ready ? claimBtn('data-lo-chest') : ch.claimed ? `<span class="chip good" data-shape="up">Claimed</span>` : `<span class="lo-lock">${d.tasks.filter(t => t.claimed).length} of 3</span>`) + `</div>`;
+    if (typeof PuzzlePanel !== 'undefined') h += PuzzlePanel.html();   /*pz:events*/ // the picture of the week (ui/puzzle.js)
     // this week
     h += shelf(w.name, `ends in ${countdown(w.endsAt)}`, { hue: `var(--${w.hue})`, attrs: ' data-lo-week' });
     h += `<div class="lo-head" style="--hue:var(--${w.hue})"><span class="lo-ic">${icon(w.icon, 24)}</span><div><div class="lo-t">${Fmt.n(w.points)} points</div><div class="lo-s">${esc(w.blurb)} Each task done today adds ${w.perTask}.</div></div></div>`;
@@ -141,6 +142,7 @@ const LiveOpsPanel = (() => {
   }
   function click(e, ctx, again) {
     const b = e.target.closest('button'); if (!b) return false;
+    if (typeof PuzzlePanel !== 'undefined' && PuzzlePanel.click(e, ctx, again)) return true;   /*pz:click*/
     let got = null, what = '';
     if (b.hasAttribute('data-lo-all')) { got = LiveOps.claimAll(); what = 'Events'; if (!got.n) got = null; }
     else if (b.dataset.loTask != null) { got = LiveOps.claimTask(+b.dataset.loTask); what = 'Task'; }
@@ -158,10 +160,11 @@ const LiveOpsPanel = (() => {
   }
 
   // ---------------------------------------------------------------- the HUD: the rail badge, a Next up row, the phone menu's row
-  const badge = () => { try { return LiveOps.unlocked() ? LiveOps.claimable() : 0; } catch (e) { return 0; } };
+  const badge = () => { try { return LiveOps.unlocked() ? LiveOps.claimable() + (typeof PuzzlePanel !== 'undefined' ? PuzzlePanel.badge() : 0) : 0; } catch (e) { return 0; } };   /*pz:badge*/
   function nextUp(items, now) {
     if (!LiveOps.unlocked()) return;
-    const n = badge(), d = LiveOps.today(); if (!d) return;
+    if (typeof PuzzlePanel !== 'undefined') PuzzlePanel.nextUp(items, now);   /*pz:nextup*/
+    const n = LiveOps.claimable(), d = LiveOps.today(); if (!d) return;
     if (n) items.push({ at: now, icon: 'calendar', label: `Events ${MIDDOT} ${n} to claim`, go: 'events', hue: 'amber', ready: true });
     else { const left = d.tasks.filter(t => !t.done).length; if (left) items.push({ at: d.endsAt, icon: d.icon, label: `${d.name} ${MIDDOT} ${3 - left} of 3`, go: 'events', hue: d.hue === 'gold' ? 'amber' : d.hue }); }
   }
