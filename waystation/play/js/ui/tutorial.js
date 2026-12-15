@@ -35,6 +35,12 @@ const TOUR_STEPS = [
   { id: 'finish', title: 'You have the bridge.', text: 'A reward waits here every day, the Store sells Antimatter when you are in a hurry, and the manual covers everything in depth.', phoneText: 'A reward waits in this menu every day, the Store under More sells Antimatter when you are in a hurry, and the manual covers everything in depth.', offText: 'A reward waits here every day, and the manual covers everything in depth.', offPhoneText: 'A reward waits in this menu every day, and the manual covers everything in depth.', target: ['#btn-daily', '#sb-menu'], place: 'below', finish: true, manual: true },
 ];
 const phoneLayout = () => !!(typeof UI !== 'undefined' && UI && UI.phone);
+// FEEL-1215, a shorter first session: a new player's first tour is the steps that ask for something (build, power,
+// storage, a collect) plus missions and the finish, so the first real choice comes sooner. These steps leave it and come
+// back one at a time later as tips: a small card beside the thing, when the town is quiet and nothing is open, that never
+// blocks a tap. Replay the tour (Settings) still shows every step. A profile whose first tour was the full one gets no tips.
+const TOUR_LATER = ['status', 'timers', 'kit-ground', 'fleet', 'map', 'kit-ages', 'expeditions'];
+const TIP_RULES = { firstMs: 60e3, gapMs: 120e3, idleMs: 12e3, showMs: 16e3, everyMs: 2000 };
 
 const Tutorial = {
   active: false,
@@ -53,6 +59,9 @@ const Tutorial = {
     if (this.active) return true;
     if (!o.replay && this.done) return false;
     this._replay = !!o.replay;
+    this.steps = this._replay ? TOUR_STEPS : TOUR_STEPS.filter(s => !TOUR_LATER.includes(s.id));   // FEEL-1215
+    if (!this._replay) { const set = this.settings(); if (!Array.isArray(set.tips)) set.tips = []; }   // this profile's later steps come as tips
+    this.hideTip();
     this.build();
     this.active = true;
     document.body.setAttribute('data-tour', '');
@@ -65,6 +74,9 @@ const Tutorial = {
   end(finished) {
     if (!this.active) return;
     this.active = false;
+    // FEEL-1215: a replayed tour showed every step, and a skipped first tour says the player wants none: no tips then
+    if (this._replay || !finished) { const set = this.settings(); if (Array.isArray(set.tips) || this._replay) set.tips = TOUR_LATER.slice(); }
+    this._tipLast = Date.now();   // the first tip waits its full minute after the tour
     this.markDone();
     this.unbind();
     document.body.removeAttribute('data-tour');
@@ -238,6 +250,79 @@ const Tutorial = {
     call.dataset.side = side;
     call.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
     if (fresh) { call.classList.remove('in'); void call.offsetWidth; call.classList.add('in'); }
+  },
+
+  // ---------------------------------------------------------- FEEL-1215: the rest of the tour, one tip at a time
+  _tipEl: null, _tipTimer: 0, _tipIdle: 0, _tipLast: 0, _tipHide: 0, _tipCount: 0,
+  pendingTips() {
+    const set = this.settings(); if (!set.tutorialDone || !Array.isArray(set.tips)) return [];
+    return TOUR_STEPS.filter(s => TOUR_LATER.includes(s.id) && !set.tips.includes(s.id));
+  },
+  // called once by the HUD when the game has started; does nothing for a profile with no tips due
+  tips() {
+    if (this._tipTimer) return;
+    this._tipIdle = this._tipLast = Date.now();
+    const touched = e => { this._tipIdle = Date.now(); if (this._tipEl && !(e.target && e.target.closest && e.target.closest('#tour-tip [data-tip-act]'))) this.hideTip(); };
+    for (const t of ['pointerdown', 'keydown', 'wheel']) window.addEventListener(t, touched, true);
+    this._tipTimer = setInterval(() => this.tipTick(), TIP_RULES.everyMs);
+  },
+  tipBusy() {
+    try {
+      if (this.active || document.hidden) return true;
+      if (typeof UI === 'undefined' || !UI.started || UI.panel) return true;
+      if (typeof Overlays !== 'undefined' && Overlays.anyOpen()) return true;
+      const scr = document.body.getAttribute('data-screen'); if (scr && scr !== 'game') return true;
+      if (typeof EngineAdapter !== 'undefined' && EngineAdapter.placing && EngineAdapter.placing()) return true;
+      if (document.querySelector('.bv, .offer-pop, #title:not([hidden])')) return true;
+    } catch (e) { return true; }
+    return false;
+  },
+  tipTick() {
+    if (this._tipEl) { if (this.tipBusy()) this.hideTip(); return; }
+    const now = Date.now(), list = this.pendingTips();
+    if (!list.length) { if (this.settings().tutorialDone) { clearInterval(this._tipTimer); this._tipTimer = -1; } return; }
+    if (now - this._tipLast < (this._tipCount ? TIP_RULES.gapMs : TIP_RULES.firstMs) || now - this._tipIdle < TIP_RULES.idleMs || this.tipBusy()) return;
+    this.showTip(list[0]);
+  },
+  // the first target of a step that is on screen now (a tip opens nothing: a card inside a closed panel is passed over)
+  tipRect(st) {
+    if (st.target === 'hub') return this.hubRect();
+    for (const sel of Array.isArray(st.target) ? st.target : [st.target]) {
+      const el = document.querySelector(sel); if (!el || !el.offsetWidth) continue;
+      const r = el.getBoundingClientRect(); if (r.width && r.height && r.bottom > 0 && r.top < innerHeight) return { x: r.left, y: r.top, w: r.width, h: r.height };
+    }
+    return null;
+  },
+  showTip(st) {
+    const set = this.settings(); set.tips = [...(set.tips || []), st.id]; if (typeof MetaAdapter !== 'undefined' && MetaAdapter) MetaAdapter.saveSettings();   // shown once, read or not
+    this._tipLast = Date.now(); this._tipCount++;
+    const r = this.tipRect(st), el = document.createElement('div'), phone = phoneLayout();
+    el.id = 'tour-tip';
+    el.innerHTML = (r ? `<i class="tour-ring"></i>` : '') + `<div class="tour-callout glass cut tip" role="status" data-step="${st.id}"><i class="spine"></i>` +
+      `<div class="tour-kicker">Tip</div><h3 class="tour-title"></h3><p class="tour-text"></p>` +
+      `<div class="tour-actions"><span class="tour-spacer"></span><button type="button" class="btn primary" data-tip-act="ok"><span>Got it</span></button></div></div>`;
+    el.querySelector('.tour-title').textContent = st.title;
+    el.querySelector('.tour-text').textContent = (phone && st.phoneText) || st.text;
+    el.addEventListener('click', e => { if (e.target.closest('[data-tip-act]')) { if (typeof Sound !== 'undefined' && Sound) Sound.click(); this.hideTip(); } });
+    document.body.appendChild(el); this._tipEl = el;
+    const call = el.querySelector('.tour-callout'), ring = el.querySelector('.tour-ring'), W = innerWidth, H = innerHeight, m = 12, gap = 14;
+    const cw = call.offsetWidth || 340, ch = call.offsetHeight || 160;
+    let x = (W - cw) / 2, y = H - ch - (phone ? 120 : 80);
+    if (r) {
+      ring.style.transform = `translate(${Math.round(r.x - 8)}px, ${Math.round(r.y - 8)}px)`; ring.style.width = Math.round(r.w + 16) + 'px'; ring.style.height = Math.round(r.h + 16) + 'px';
+      const below = r.y + r.h + gap + ch <= H - m, above = r.y - gap - ch >= m, right = r.x + r.w + gap + cw <= W - m, left = r.x - gap - cw >= m;
+      const side = st.place === 'below' && below ? 'below' : !phone && right ? 'right' : !phone && left ? 'left' : above ? 'above' : below ? 'below' : 'above';
+      if (side === 'right') { x = r.x + r.w + gap; y = r.y + r.h / 2 - ch / 2; } else if (side === 'left') { x = r.x - gap - cw; y = r.y + r.h / 2 - ch / 2; }
+      else if (side === 'below') { x = r.x + r.w / 2 - cw / 2; y = r.y + r.h + gap; } else { x = r.x + r.w / 2 - cw / 2; y = r.y - gap - ch; }
+    }
+    x = Math.max(m, Math.min(x, W - cw - m)); y = Math.max(m, Math.min(y, H - ch - m));
+    call.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`; call.classList.add('in');
+    clearTimeout(this._tipHide); this._tipHide = setTimeout(() => this.hideTip(), TIP_RULES.showMs);
+    if (typeof Sound !== 'undefined' && Sound && Sound.open) Sound.open();
+  },
+  hideTip() {
+    clearTimeout(this._tipHide); const el = this._tipEl; if (!el) return;
+    this._tipEl = null; this._tipLast = Date.now(); el.classList.add('out'); setTimeout(() => el.remove(), 260);
   },
 
   // ---------------------------------------------------------- waitFor

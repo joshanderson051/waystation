@@ -552,6 +552,7 @@ const UI = {
     // the daily sheet and any celebration wait until the tour ends
     const tour = !!fresh && typeof Tutorial !== 'undefined' && Tutorial && !Tutorial.done;
     if (tour) this.startTour(); else this.scheduleDaily(900);
+    try { if (typeof Tutorial !== 'undefined' && Tutorial && Tutorial.tips) Tutorial.tips(); } catch (e) { /* no tips */ }   // FEEL-1215: the rest of a short first tour, later
     /*qa:tourBack*/ // The tour starts by itself only where nothing is built yet. Someone whose page reloaded part-way through (or whose
     // phone closed the app) comes back to a station with a dock and no tour: offer it once, then leave them be.
     if (!tour && typeof Tutorial !== 'undefined' && Tutorial && !Tutorial.done) {
@@ -1660,6 +1661,16 @@ const UI = {
   showAway(d) {
     if (!d) return;
     const banked = d.banked != null ? d.banked : d.credits;
+    // FEEL-1215: back after three days or more: the same report as a welcome back, with what waits and a small gift; no
+    // offer notice in this visit (OfferPop.hush)
+    const w = d.welcome && !d.welcome.claimed ? d.welcome : null;
+    if (w) {
+      try { if (typeof OfferPop !== 'undefined' && OfferPop.hush) OfferPop.hush(); } catch (e) { /* no offers file */ }
+      let missions = 0, daily = false; try { missions = MetaAdapter.missions().filter(m => m.claimable).length; const dd = MetaAdapter.daily(); daily = !!(dd && dd.claimable); } catch (e) { /* no profile */ }
+      const take = () => { const g = typeof Meta !== 'undefined' && Meta.claimWelcome ? Meta.claimWelcome() : 0; if (g) { try { Overlays.fly($('#sheet .sheet-box') || document.body, this.anchor('credits'), { n: 8, icon: 'credits', hue: 'amber' }); } catch (e) { /* no flight */ } this.toast(`Welcome back: +${Fmt.n(g)} cr`, 'good', { icon: 'credits' }); } if (banked && MetaAdapter.canCollectAll()) this.collectAll(); this.refresh(); };
+      Overlays.away(Object.assign({}, d, { banked }), { welcome: { gift: w.gift, missions, daily }, onTake: take, onClose: () => { if (w && !w.claimed) take(); } });
+      return;
+    }
     Overlays.away(Object.assign({}, d, { banked }), { onCollect: banked && MetaAdapter.canCollectAll() ? () => this.collectAll() : null });
   },
   openDaily() {
