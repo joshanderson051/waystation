@@ -189,7 +189,7 @@ const BattlePanel = (() => {
       const line = md === 'raid'
         ? `<b>${esc(modeName('raid'))}:</b> as many as you like. No ${tr} won or lost, and the other side loses nothing. ${rd.full ? `Full spoils for ${plural(rd.full, 'more win')} today.` : rd.half ? `Half spoils for ${plural(rd.half, 'more win')} today.` : 'No more spoils today: practice only.'}`
         : rk.left ? `<b>${esc(modeName('ranked'))}:</b> ${tr} won and lost. ${rk.left} of ${rk.allowance} left today. Rivals are matched by ${tr} and ${esc(place())} level, never by what anyone bought.`
-          : `<b>All ${rk.allowance} ${esc(String(modeName('ranked')).toLowerCase())} battles are fought today.</b> More in ${countdown(rk.resetsAt)}. ${esc(modeName('raid'))}s are unlimited.`;
+          : `<b>All ${rk.allowance} ${esc(String(modeName('ranked')).toLowerCase())} battles are fought today.</b> More in <span class="bt-nw">${countdown(rk.resetsAt)}</span>. ${esc(modeName('raid'))}s are unlimited.`;
       return `<div class="bt-mode" role="group" aria-label="Battle mode">${seg('raid', `No ${tr} at stake`)}${seg('ranked', rk.left ? `${rk.left} of ${rk.allowance} left today` : 'None left today')}</div>` +
         `<p class="bt-note bt-mode-note${md === 'ranked' && !rk.left ? ' warn' : ''}"><span>${line}</span></p>`;
     };
@@ -222,7 +222,7 @@ const BattlePanel = (() => {
       if (!m) {
         const md = Battle.mode(), used = md === 'ranked' && !Battle.ranked().left;
         h += `<div class="bt-seek"><div class="bt-seek-art">${glyph(md === 'raid' ? 'scout' : 'battle', 44)}</div><div class="bt-seek-title">${esc(W('findRival', 'Find a Rival'))}</div>` +
-          `<p class="bt-seek-text">${md === 'raid' ? `A ${esc(place())} near your own level, for a ${esc(String(modeName('raid')).toLowerCase())}: nothing is at stake on either side.` : `A station near your own ${esc(W('trophies', 'Trophies').toLowerCase())}.`} Look it over, then send your army in. Nothing in your own station is ever at risk.</p>` +
+          `<p class="bt-seek-text">${md === 'raid' ? `A ${esc(place())} near your own level, for a ${esc(String(modeName('raid')).toLowerCase())}: nothing is at stake on either side.` : used ? `Today’s ${esc(String(modeName('ranked')).toLowerCase())} battles are fought. A ${esc(String(modeName('raid')).toLowerCase())} puts nothing at stake and pays spoils as usual.` : `A station near your own ${esc(W('trophies', 'Trophies').toLowerCase())}.`} Look it over, then send your army in. Nothing in your own station is ever at risk.</p>` +
           (used ? `<button type="button" class="btn big primary bt-wide" data-mode="raid">${glyph('scout', 16)}<span>${esc(modeName('raid'))} instead</span></button></div>`
             : `<button type="button" class="btn big primary bt-wide" data-act="find"${M.busy ? ' disabled' : ''}>${glyph('find', 16)}<span>${esc(W('findRival', 'Find a Rival'))}</span></button></div>`);
       } else {

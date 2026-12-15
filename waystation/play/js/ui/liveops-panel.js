@@ -136,11 +136,11 @@ const LiveOpsPanel = (() => {
   // ---------------------------------------------------------------- the sprint race: two hours, five computer towns, prizes by place
   function race() {
     const s = LiveOps.sprint && LiveOps.sprint(); if (!s) return '';
-    const r = s.run, live = r && !r.done, word = s.word;
+    const r = s.run, live = r && !r.done, served = LiveOps.IS_PS ? 'vessels served' : 'ships served';   // whole phrases: the lexicon leaves a lone word alone
     let h = shelf('Sprint race', live ? `ends in ${countdown(r.endsAt)}` : `${s.left} of ${s.perDay} left today`, { hue: 'var(--rose)', attrs: ' data-lo-race' });
     const goal = r ? r.goal : s.goal;
-    h += `<div class="lo-head" style="--hue:var(--rose)"><span class="lo-ic">${icon('award', 24)}</span><div><div class="lo-t">Race five rival stations to ${Fmt.n(goal)} ${word} served</div>` +
-      `<div class="lo-s">The rivals are <b>computer stations</b>, not players. You have ${s.hours} hours; only ${word} served while the game is open count.</div></div></div>`;
+    h += `<div class="lo-head" style="--hue:var(--rose)"><span class="lo-ic">${icon('award', 24)}</span><div><div class="lo-t">Race five rival stations to ${Fmt.n(goal)} ${served}</div>` +
+      `<div class="lo-s">The rivals are <b>computer stations</b>, not players. You have ${s.hours} hours; only ${served} while the game is open count.</div></div></div>`;
     if (r) {
       if (r.done) h += `<p class="lo-fine"><b>${r.prog >= r.goal ? `You finished ${r.placeText}.` : `Time is up: you came ${r.placeText} with ${Fmt.n(r.prog)} of ${Fmt.n(r.goal)}.`}</b></p>`;
       r.field.forEach((x, i) => {
@@ -189,7 +189,7 @@ const LiveOpsPanel = (() => {
     else if (b.hasAttribute('data-lo-race-claim')) { got = LiveOps.claimSprint(); what = 'Sprint race'; }
     else if (b.hasAttribute('data-lo-race-start')) {
       const r = LiveOps.startSprint();
-      if (r.ok) { if (ctx.sound) ctx.sound.click(); ctx.ui.toast(`Race on: ${Fmt.n(r.goal)} ${LiveOps.sprint().word} served in two hours`, 'gold', { icon: 'calendar', ms: 3600 }); }
+      if (r.ok) { if (ctx.sound) ctx.sound.click(); ctx.ui.toast(`Race on: ${Fmt.n(r.goal)} ${LiveOps.IS_PS ? 'vessels served' : 'ships served'} in two hours`, 'gold', { icon: 'calendar', ms: 3600 }); }
       else ctx.ui.toast(r.why === 'used' ? 'All of today\u2019s races are run' : r.why === 'running' ? 'A race is already under way' : 'Races are not open yet', 'warn');
       again(); try { ctx.ui.refresh(); } catch (x) { /* the next tick */ } return true;
     }

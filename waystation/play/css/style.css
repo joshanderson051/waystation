@@ -2209,6 +2209,7 @@ body:not([data-battle]) .rail-btn[data-panel="battle"] { display: none; }
 .bt-mode-btn:disabled { opacity: .55; cursor: default; }
 .bt-mode-btn:focus-visible { outline: 2px solid var(--amber-hi); outline-offset: 2px; }
 .bt-mode-note { margin-top: 6px; }
+.bt-mode-note .bt-nw { white-space: nowrap; }
 .btn.bt-wide { width: 100%; min-height: 46px; font-size: 15px; margin-top: 4px; }
 .bt-rival { margin: 4px 0; border-radius: 6px; border: 1px solid color-mix(in srgb, var(--bt-team) 55%, var(--edge)); background: linear-gradient(180deg, var(--glass-3), var(--glass-2)); overflow: hidden; box-shadow: 0 6px 18px rgba(0,0,0,.35); }
 .bt-thumb { position: relative; aspect-ratio: 25 / 14; background: #0b0d10; border-bottom: 1px solid var(--edge); }

@@ -547,7 +547,7 @@ const LiveOps = (() => {
     const L = profile() && profile().liveops; if (!L) return null;
     const t = now(), s = L.sprint, r = s && s.run, key = dayKey(t), used = s && s.key === key ? s.starts : 0;
     const out = { perDay: SPRINT.perDay, left: Math.max(0, SPRINT.perDay - used), hours: SPRINT.ms / 3600e3, goal: sprintGoal(townLevel()), prizes: SPRINT_PRIZES, caps: CAPS.sprint,
-      paid: s ? Object.assign({}, s.paid) : ledger(), resetsAt: dayStart(t) + DAY, can: canSprint(t), word: IS_PS ? 'vessels' : 'ships', run: null };
+      paid: s ? Object.assign({}, s.paid) : ledger(), resetsAt: dayStart(t) + DAY, can: canSprint(t), run: null };
     if (r) {
       const at = r.done ? r.at : Math.max(r.start, Math.min(t, r.end));
       const field = rivalsOf(r).map(x => ({ name: x.name, computer: true, prog: rivalProg(r, x, at), done: x.finishAt <= at }));
