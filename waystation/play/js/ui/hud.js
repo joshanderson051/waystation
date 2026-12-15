@@ -907,7 +907,7 @@ const UI = {
   // { n: count | true (dot) | 0, cls } for a rail button; 'more' carries the first badge of the panels under it (A4)
   badgeFor(id) {
     switch (id) {
-      case 'missions': return { n: MetaAdapter.missions().filter(m => m.claimable).length + MetaAdapter.achievementBadge(), cls: 'amber' };
+      case 'missions': return { n: MetaAdapter.missions().filter(m => m.claimable).length + MetaAdapter.achievementBadge() + (typeof LiveOpsPanel !== 'undefined' ? LiveOpsPanel.badge() : 0), cls: 'amber' };   /*lo:badge*/
       case 'expeditions': return { n: MetaAdapter.expeditions().filter(x => x.status === 'ready').length + (typeof Colonies !== 'undefined' && Colonies.on ? Colonies.badge() : 0), cls: 'ice' };   /*col:badge*/
       // OFFERS.md 7: the number of specials with a real end running now (a one-time offer, this week's), else the old dot
       case 'store': { let n = 0; try { n = typeof OfferPop !== 'undefined' && OfferPop.running ? OfferPop.running().length : 0; } catch (e) { n = 0; } return { n: n || (StoreAdapter.offer() ? true : 0), cls: 'am' }; }
@@ -938,6 +938,7 @@ const UI = {
     if (d) items.push(d.claimable ? { at: now, icon: 'calendar', label: 'Daily reward ready', go: 'daily', hue: 'amber', ready: true } : { at: now + Fmt.toMidnight(now), icon: 'calendar', label: 'Daily reward', go: 'daily', hue: 'amber' });
     const pl = MetaAdapter.plot();
     if (pl && pl.clearing) items.push({ at: pl.clearing.endsAt || now + (pl.clearing.remainingMs || 0), icon: 'territory', label: `Ring ${pl.clearing.ring} cleared`, go: 'plot', hue: 'ice' });
+    if (typeof LiveOpsPanel !== 'undefined') LiveOpsPanel.nextUp(items, now);   /*lo:nextup*/ // the calendar: one row
     for (const x of this.shortages()) items.push(x);   // a shortage that leaves buildings dark or idle comes first
     items.sort((a, b) => a.at - b.at);
     const top = items.slice(0, 3);
@@ -1002,6 +1003,7 @@ const UI = {
     if (go === 'crisis') return this.crisisSheet();
     if (go === 'rep') return this.repSheet();
     if (go === 'daily') return this.openDaily();
+    if (go === 'events') { this.openPanel('missions'); if (this._inst && this._inst.setTab) this._inst.setTab('events'); return; }   /*lo:go*/
     if (go === 'plot') return this.plotConfirm();
     if (go.startsWith('panel:')) return this.openPanel(go.slice(6));
     const m = /^cell:(\d+),(\d+)$/.exec(go); if (m) { this.focusCell(+m[1], +m[2]); this.select(+m[1], +m[2]); }
@@ -1268,6 +1270,7 @@ const UI = {
       `<div class="tile"><span class="tile-lbl">Income</span><span class="tile-val num" data-m="income"></span></div></div>`;
     h += `<div class="menu-rows">`;
     h += row('daily', 'calendar', 'Daily reward', daily ? (daily.claimable ? '<span class="chip amber" data-shape="up">Ready</span>' : 'Claimed today') : '');
+    if (typeof LiveOpsPanel !== 'undefined') h += LiveOpsPanel.menuRow(row);   /*lo:menu*/
     h += row('pause', s.speed ? 'pause' : 'play', s.speed ? 'Pause the station' : 'Resume the station', s.speed ? '' : '<span class="chip warn" data-shape="sq">Paused</span>');
     if (cloud && !cloud.hidden) { const CLOUD_WORD = { 'signed-out': `Sign up +${this.ACCOUNT_BONUS}`, synced: 'Synced', dirty: 'Pending', syncing: 'Syncing', offline: 'Offline', error: 'Error' }; h += row('cloud', 'cloud', 'Cloud save', esc(CLOUD_WORD[cloud.dataset.state] || '')); }
     if (has(Sim, 'recruitInfo')) { const r = Sim.recruitInfo(); if (r && r.why !== 'nobody') h += row('recruit', 'people', esc(this.recruitLabels().short), r.ok ? `<span class="chip good" data-shape="up">Ready</span>` : r.why === 'cooldown' ? `${Fmt.n(Math.ceil(r.wait))} d` : r.why === 'full' ? 'Homes full' : ''); }
