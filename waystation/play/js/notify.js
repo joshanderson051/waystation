@@ -137,6 +137,7 @@ const Notify = (() => {
         out.push({ id: 'daily', kind: 'daily', title: 'Daily reward ready', dueAt: at.getTime() });
       }
     }
+    if (typeof Colonies !== 'undefined' && Colonies.on) out.push(...Colonies.timers());   /*col:push*/ // under kinds the push Worker knows (colonies.js)
     if (testAt && now - testAt < TEST_WINDOW_MS) out.push({ id: 'test', kind: 'test', title: 'Test notification', dueAt: testAt });
     const visible = !all && hasDoc() && document.visibilityState === 'visible';
     const horizon = now + (visible ? NEAR_MS : 1000);

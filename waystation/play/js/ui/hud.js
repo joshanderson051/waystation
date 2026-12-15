@@ -44,7 +44,8 @@ const MetaAdapter = {
     if (has(Meta, 'expeditionSlots')) {
       const v = Meta.expeditionSlots();
       if (v && typeof v === 'object') return v;                       // already {used, max}
-      return { used: this.expeditions().filter(x => x.status === 'out').length, max: Number(v) || 0 };   // Meta returns the slot count
+      /*col:slots*/ const col = typeof Colonies !== 'undefined' && Colonies.on ? Colonies.busySlots() : 0;   // a founding voyage holds a slot (colonies.js)
+      return { used: this.expeditions().filter(x => x.status === 'out').length + col, max: Number(v) || 0 };   // Meta returns the slot count
     }
     const s = S(); const T = s && typeof Sim !== 'undefined' ? Sim.totals() : null; const max = T ? Math.min(3, 1 + (T.counts.comms ? 1 : 0) + (T.counts.shipyard ? 1 : 0)) : 1; return { used: this.expeditions().filter(x => x.status === 'out').length, max }; },
   activeSector() { const s = S(); return (s && s.sector) || (this.profile() && this.profile().activeSector) || 'home'; },
@@ -906,7 +907,7 @@ const UI = {
   badgeFor(id) {
     switch (id) {
       case 'missions': return { n: MetaAdapter.missions().filter(m => m.claimable).length + MetaAdapter.achievementBadge(), cls: 'amber' };
-      case 'expeditions': return { n: MetaAdapter.expeditions().filter(x => x.status === 'ready').length, cls: 'ice' };
+      case 'expeditions': return { n: MetaAdapter.expeditions().filter(x => x.status === 'ready').length + (typeof Colonies !== 'undefined' && Colonies.on ? Colonies.badge() : 0), cls: 'ice' };   /*col:badge*/
       // OFFERS.md 7: the number of specials with a real end running now (a one-time offer, this week's), else the old dot
       case 'store': { let n = 0; try { n = typeof OfferPop !== 'undefined' && OfferPop.running ? OfferPop.running().length : 0; } catch (e) { n = 0; } return { n: n || (StoreAdapter.offer() ? true : 0), cls: 'am' }; }
       case 'station': { const ready = MetaAdapter.readyCells().length; return { n: ready > 0 && MetaAdapter.canCollectAll() ? ready : 0, cls: 'amber' }; }
