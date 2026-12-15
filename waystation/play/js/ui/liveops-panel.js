@@ -52,6 +52,17 @@ const LiveOpsPanel = (() => {
       '.lo-shop .lo-n{flex:1 1 auto;min-width:0;font-size:13px;opacity:1;line-height:1.3}',
       '.lo-shop .lo-n small{display:block;font-size:12px;opacity:.75}',
       '.lo-pts{display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border-radius:9px;font-size:12px;background:rgba(255,255,255,.07);box-shadow:inset 0 0 0 1px rgba(255,255,255,.12)}',
+      '.lo-race{display:grid;grid-template-columns:28px minmax(0,1fr) auto;align-items:center;gap:4px 8px;min-height:44px;padding:6px 10px;margin:4px 0;border-radius:8px;background:rgba(0,0,0,.22);box-shadow:inset 0 0 0 1px rgba(255,255,255,.06)}',
+      '.lo-race.you{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--amber) 70%,transparent);background:color-mix(in srgb,var(--amber) 10%,rgba(0,0,0,.22))}',
+      '.lo-race .lo-pl{font-weight:700;font-size:13px;text-align:center}',
+      '.lo-race .lo-nm{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;min-width:0;font-size:13px;line-height:1.3}',
+      '.lo-race .lo-nm b{overflow-wrap:anywhere}',
+      '.lo-race .lo-cpu{font-size:12px;padding:1px 6px;border-radius:8px;background:rgba(255,255,255,.08);box-shadow:inset 0 0 0 1px rgba(255,255,255,.14);white-space:nowrap}',
+      '.lo-race .lo-v{font-size:12px;white-space:nowrap}',
+      '.lo-race .lo-bar{grid-column:2/4;height:6px;border-radius:3px;background:rgba(255,255,255,.08);overflow:hidden}',
+      '.lo-race .lo-bar>i{display:block;height:100%;width:var(--p);background:var(--hue,var(--amber))}',
+      '.lo-go{display:flex;justify-content:center;margin:6px 0}',
+      '.lo-go .btn{min-height:44px}',
     ].join('\n');
     document.head.appendChild(el);
   }
@@ -120,6 +131,7 @@ const LiveOpsPanel = (() => {
     const ch = d.chest;
     h += `<div class="lo-row${ch.ready ? ' ready' : ch.claimed ? ' done' : ''}"><span class="lo-n">All three</span><span class="lo-r">${chips(ch.reward)}</span>` +
       (ch.ready ? claimBtn('data-lo-chest') : ch.claimed ? `<span class="chip good" data-shape="up">Claimed</span>` : `<span class="lo-lock">${d.tasks.filter(t => t.claimed).length} of 3</span>`) + `</div>`;
+    h += race();
     // this week
     h += shelf(w.name, `ends in ${countdown(w.endsAt)}`, { hue: `var(--${w.hue})`, attrs: ' data-lo-week' });
     h += `<div class="lo-head" style="--hue:var(--${w.hue})"><span class="lo-ic">${icon(w.icon, 24)}</span><div><div class="lo-t">${Fmt.n(w.points)} points</div><div class="lo-s">${esc(w.blurb)} Each task done today adds ${w.perTask}.</div></div></div>`;
@@ -194,6 +206,33 @@ const LiveOpsPanel = (() => {
     return h;
   }
 
+  // ---------------------------------------------------------------- the sprint race: two hours, five computer towns, prizes by place
+  function race() {
+    const s = LiveOps.sprint && LiveOps.sprint(); if (!s) return '';
+    const r = s.run, live = r && !r.done, served = LiveOps.IS_PS ? 'vessels served' : 'ships served';   // whole phrases: the lexicon leaves a lone word alone
+    let h = shelf('Sprint race', live ? `ends in ${countdown(r.endsAt)}` : `${s.left} of ${s.perDay} left today`, { hue: 'var(--rose)', attrs: ' data-lo-race' });
+    const goal = r ? r.goal : s.goal;
+    h += `<div class="lo-head" style="--hue:var(--rose)"><span class="lo-ic">${icon('award', 24)}</span><div><div class="lo-t">Race five rival stations to ${Fmt.n(goal)} ${served}</div>` +
+      `<div class="lo-s">The rivals are <b>computer stations</b>, not players. You have ${s.hours} hours; only ${served} while the game is open count.</div></div></div>`;
+    if (r) {
+      if (r.done) h += `<p class="lo-fine"><b>${r.prog >= r.goal ? `You finished ${r.placeText}.` : `Time is up: you came ${r.placeText} with ${Fmt.n(r.prog)} of ${Fmt.n(r.goal)}.`}</b></p>`;
+      r.field.forEach((x, i) => {
+        h += `<div class="lo-race${x.you ? ' you' : ''}" style="--hue:var(--${x.you ? 'amber' : 'rose'})"><span class="lo-pl num">${i + 1}</span>` +
+          `<span class="lo-nm"><b>${esc(x.name)}</b>${x.computer ? '<span class="lo-cpu">Computer station</span>' : ''}</span><span class="lo-v num">${x.done ? `${icon('check', 12)} ` : ''}${Fmt.n(x.prog)} / ${Fmt.n(r.goal)}</span>` +
+          `<span class="lo-bar"><i style="--p:${(Math.min(1, x.prog / Math.max(1, r.goal)) * 100).toFixed(1)}%"></i></span></div>`;
+      });
+      if (r.done && r.prize && !r.claimed) h += `<div class="lo-row ready"><span class="lo-n">${esc(r.placeText)}</span><span class="lo-r">${chips(r.prize)}</span>${claimBtn('data-lo-race-claim')}</div>`;
+      else if (r.done && r.claimed && r.prize) h += `<div class="lo-row done"><span class="lo-n">${esc(r.placeText)}</span><span class="lo-r">${chips(r.prize)}</span><span class="chip good" data-shape="up">Claimed</span></div>`;
+    }
+    if (!live) {
+      if (s.can.ok) h += `<div class="lo-go"><button type="button" class="btn big primary" data-lo-race-start>${icon('award', 16)}<span>${r ? 'Race again' : 'Start a race'}</span></button></div>`;
+      else if (s.can.why === 'used') h += `<p class="lo-fine">All ${s.perDay} races are run today. More in ${countdown(s.resetsAt)}.</p>`;
+      if (!r) h += `<div class="lo-row"><span class="lo-n">1st</span><span class="lo-r">${chips(s.prizes[0])}</span></div><div class="lo-row"><span class="lo-n">2nd</span><span class="lo-r">${chips(s.prizes[1])}</span></div><div class="lo-row"><span class="lo-n">3rd</span><span class="lo-r">${chips(s.prizes[2])}</span></div>`;
+    }
+    h += `<p class="lo-fine">Prizes by place, in what you already earn; up to ${s.perDay} races a UTC day and at most ${s.caps.min} minutes of income, ${s.caps.am} Antimatter and ${s.caps.medals} ${esc(medalWord(s.caps.medals))} from races a day. Finishing a race also adds to this week's event.</p>`;
+    return h;
+  }
+
   // ---------------------------------------------------------------- claims: the money and Antimatter fly to the bar, one short note
   function feedback(got, btn, ctx, what) {
     if (!got) { ctx.ui.toast('Nothing to claim there yet', 'warn'); return; }
@@ -242,6 +281,13 @@ const LiveOpsPanel = (() => {
       const r = LiveOps.buyShop(+b.dataset.loShop);
       if (r.ok && r.credits) { try { Overlays.fly(b, ctx.ui.anchor('credits'), { n: 8, icon: 'credits', onHit: () => ctx.ui.anchorHit('credits') }); } catch (x) { /* no anchors */ } }
       ctx.ui.toast(r.ok ? `Bought: ${r.item}` : r.why, r.ok ? 'gold' : 'warn', { icon: 'award', ms: 3200 });
+      again(); try { ctx.ui.refresh(); } catch (x) { /* the next tick */ } return true;
+    }
+    else if (b.hasAttribute('data-lo-race-claim')) { got = LiveOps.claimSprint(); what = 'Sprint race'; }
+    else if (b.hasAttribute('data-lo-race-start')) {
+      const r = LiveOps.startSprint();
+      if (r.ok) { if (ctx.sound) ctx.sound.click(); ctx.ui.toast(`Race on: ${Fmt.n(r.goal)} ${LiveOps.IS_PS ? 'vessels served' : 'ships served'} in two hours`, 'gold', { icon: 'calendar', ms: 3600 }); }
+      else ctx.ui.toast(r.why === 'used' ? 'All of today\u2019s races are run' : r.why === 'running' ? 'A race is already under way' : 'Races are not open yet', 'warn');
       again(); try { ctx.ui.refresh(); } catch (x) { /* the next tick */ } return true;
     }
     else if (b.hasAttribute('data-lo-more')) { S.allSteps = !S.allSteps; if (ctx.sound) ctx.sound.click(); again(); return true; }

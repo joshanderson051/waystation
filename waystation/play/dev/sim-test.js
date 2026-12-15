@@ -1845,6 +1845,98 @@ const BATTLE_SRC = (() => {
   if (!files.every(x => fs.existsSync(x))) return null;
   return files.map(x => ({ f: path.basename(x), code: fs.readFileSync(x, 'utf8') }));
 })();
+function testLiveOpsSprint() {
+  sec('LiveOps 6. The sprint race: two hours against five computer towns, clock-safe, prizes capped');
+  const W = liveWorld(), L = W.L, M = W.Meta, p = M.profile, tick = ms => { W.clock.now += ms; W.tickL(); };
+  check('a race can start once the calendar is open', L.canSprint().ok && L.sprint().left === 3 && !L.sprint().run);
+  const st = L.startSprint(), lvl = W.Sim.state.level;
+  check('a race starts with a goal by town level and ends in two hours', st.ok && st.goal === L.SPRINT.base + L.SPRINT.per * (lvl - 1) && st.endsAt === W.clock.now + 2 * HOUR && L.sprint().left === 2, st);
+  const run = L.sprint().run;
+  check('five rivals, every one labelled a computer town, and the player', run.field.length === 6 && run.field.filter(x => x.computer).length === 5 && run.field.filter(x => x.you).length === 1, run.field);
+  check('a second race cannot start while one runs', L.startSprint().why === 'running');
+  p.stats.servedTotal += 10; tick(5000);
+  check('ships served while the game runs count', L.sprint().run.prog === 10, L.sprint().run.prog);
+  p.stats.servedTotal += 100; tick(5 * MIN);
+  check('ships served across a gap (the game closed, or the clock moved on) do not', L.sprint().run.prog === 10, L.sprint().run.prog);
+  const at = W.clock.now; W.clock.now -= HOUR; p.stats.servedTotal += 50; W.tickL(); W.clock.now += 1000; p.stats.servedTotal += 50; W.tickL();
+  check('a clock set back counts nothing', L.sprint().run.prog === 10, L.sprint().run.prog);
+  W.clock.now = at + 2000; p.stats.servedTotal += 5; W.tickL();
+  check('...and counts again once it passes the last moment seen', L.sprint().run.prog === 15, L.sprint().run.prog);
+  const ev0 = p.liveops.week.extra, c0 = L.claimable();
+  p.stats.servedTotal += 500; tick(5000);
+  const done = L.sprint().run;
+  const ahead = L.rivalsOf(p.liveops.sprint.run).filter(x => x.finishAt < done.finishedAt).length;
+  check('reaching the goal ends the race; the place counts the computer towns that finished first', done.done && done.prog === done.goal && done.place === 1 + ahead && done.ready, done);
+  check('finishing adds to the week\'s event and leaves one prize to claim', p.liveops.week.extra === ev0 + 5 && L.claimable() === c0 + 1, { extra: p.liveops.week.extra - ev0 });
+  const cr = W.Sim.state.credits, g = L.claimSprint();
+  check('the prize pays in what the town already earns', g && g.credits > 0 && W.Sim.state.credits === cr + g.credits && L.claimSprint() === null && !L.sprint().run.ready, g);
+  // two more races today, then none
+  for (let i = 0; i < 2; i++) { L.startSprint(); p.stats.servedTotal += 1; tick(5000); p.stats.servedTotal += 1000; tick(5000); L.claimSprint(); }
+  const sp = p.liveops.sprint.paid;
+  check('three races a UTC day, then none until midnight', L.startSprint().why === 'used' && L.sprint().left === 0, L.sprint());
+  check('the races\' prizes keep to their own daily caps', sp.min <= L.CAPS.sprint.min && sp.am <= L.CAPS.sprint.am && sp.medals <= L.CAPS.sprint.medals, sp);
+  // the next day: a race left alone, then a clock jumped past its end
+  const W2 = liveWorld({ start: MON + DAY }), L2 = W2.L, p2 = W2.Meta.profile;
+  L2.startSprint(); p2.stats.servedTotal += 7; W2.clock.now += 3000; W2.tickL();
+  p2.stats.servedTotal += 900; W2.clock.now += 3 * HOUR; W2.tickL();
+  const r2 = L2.sprint().run;
+  check('a clock jumped past the end settles the race with what was counted before it', r2.done && r2.prog === 7 && r2.place >= 2, r2);
+  check('the same day and start give the same computer towns', JSON.stringify(L2.rivalsOf(p2.liveops.sprint.run)) === JSON.stringify(L2.rivalsOf(JSON.parse(JSON.stringify(p2.liveops.sprint.run)))));
+  W2.clock.now = MON + 2 * DAY + HOUR; W2.tickL();
+  check('an unclaimed prize is paid when the day ends, and the day\'s starts come back', p2.liveops.sprint.run.claimed === 1 && L2.sprint().left === 3);
+  // the save
+  const json = W2.Meta.export(), bad = JSON.parse(json); bad.liveops.sprint = { key: '2026-12-16', starts: 99, paid: { min: -4 }, run: { start: 'x' } };
+  const imp = W2.Meta.import(JSON.stringify(bad)), S2 = W2.Meta.profile.liveops.sprint;
+  check('a broken race record is cleaned on load', imp.ok && S2.starts === 3 && S2.paid.min === 0 && S2.run === null, S2);
+  const bad2 = JSON.parse(json); bad2.liveops.sprint.run = Object.assign({}, bad2.liveops.sprint.run, { end: 9e15, prog: 1e9 });
+  W2.Meta.import(JSON.stringify(bad2)); const r3 = W2.Meta.profile.liveops.sprint.run;
+  check('a race\'s end is always two hours after its start, its progress never past the goal', r3.end === r3.start + 2 * HOUR && r3.prog <= r3.goal, r3);
+}
+// ============================================================ raid or ranked (BATTLES.md section 26; js/battle.js)
+async function testBattleModes() {
+  sec('Battles: raid or ranked (a daily allowance of ranked battles; raids move no trophies)');
+  if (!BATTLE_SRC) { console.log('  (no battle core or content in this repository: skipped)'); return; }
+  const W = makeWorld({ extra: BATTLE_SRC, seed: 21 }); W.Meta.init();
+  const T = W.G('Battle'), s = W.Sim.state, P = () => W.Meta.profile.battle;
+  s.credits = 5e6; s.rep = 5;
+  const ids = Object.keys(W.MODULES).filter(id => W.MODULES[id].tier === 1);
+  for (let n = 0; n < 60 && T.levelOf() < 3; n++) {
+    let done = false;
+    for (let i = 0; i < ids.length && !done; i++) { const id = ids[(n + i) % ids.length]; for (let r = s.plot.r0; r <= s.plot.r1 && !done; r++) for (let c = s.plot.c0; c <= s.plot.c1 && !done; c++) if (W.Sim.canPlace(id, r, c).ok) done = W.Sim.place(id, r, c); }
+    if (!done) { const ring = s.plot.ring; s.plot = W.Sim.plotAt(s, ring + 1); if (s.plot.ring === ring) break; }
+    for (const k in s.cells) { s.cells[k].readyAt = null; delete s.cells[k].totalMs; delete s.cells[k].startedAt; }
+    W.Sim.recomputeLevel();
+  }
+  W.Meta.tick(W.clock.now);
+  check('a town opens battles in ranked, with the day\'s allowance whole', T.unlocked() && T.mode() === 'ranked' && T.ranked().left === T.MODES.rankedPerDay && T.ranked().allowance === 8, T.ranked());
+  check('the mode is the player\'s choice and stays in the save', T.setMode('raid') && P().mode === 'raid' && T.mode() === 'raid' && !T.setMode('nonsense'));
+  const fight = async () => { P().army = { shield: 4, ranged: 20 }; P().levels = { shield: 4, ranged: 4, hero1: 4 }; P().rest = {}; T._S.match = null; const f = await T.find(); if (!f.ok) return { f }; const M = T.match, army = T.army(); await T.attack(); T._S.fighting = false;   /* no fight screen here: the attack counts, then the result is made as the screen would */ const res = T.finish(M, army, T.autoCommands(M.base, army, M.seed, T.townLevel(), T.fortSpace())); return { f, M, res, R: T.lastResult }; };
+  P().trophies = 1500; P().shieldUntil = W.clock.now + HOUR; P().streak = 2;
+  const rd = await fight();
+  check('a raid rival puts no trophies at stake, and its practice fort is never past what the fort level meets', rd.M && rd.M.mode === 'raid' && rd.M.win === 0 && rd.M.lose === 0 && rd.M.loot.every(l => l.trophies === 0) && (!rd.M.practice || rd.M.opponent.trophies <= 299), rd.M && { win: rd.M.win, t: rd.M.opponent.trophies });
+  check('a raid moves no trophies, keeps the run of wins and the shield', !!rd.R && P().trophies === 1500 && rd.R.delta === 0 && P().streak === 2 && P().shieldUntil > W.clock.now && rd.R.mode === 'raid', rd.R && { d: rd.R.delta, t: P().trophies, streak: P().streak });
+  check('the log marks it a raid', P().log[0].mode === 'raid');
+  check('a raid does not use a ranked battle', T.ranked().used === 0);
+  const shares = []; if (rd.res && rd.res.stars >= 1) shares.push(rd.R.loot.raidShare);
+  for (let i = 0; i < 80 && shares.length < 22; i++) { const x = await fight(); if (x.res && x.res.stars >= 1) shares.push(x.R.loot.raidShare); }
+  check('raid spoils: full for the day\'s first 10 wins, half to 20, then none', shares.length >= 22 && shares.slice(0, 10).every(x => x === 1) && shares.slice(10, 20).every(x => x === 0.5) && shares.slice(20).every(x => x === 0) && T.raidLeft().full === 0 && T.raidLeft().half === 0, shares);
+  // ranked: the allowance
+  T.setMode('ranked'); P().trophies = 100; let n = 0, refused = null;
+  for (let i = 0; i < 12; i++) { const x = await fight(); if (x.f && !x.f.ok) { refused = x.f; break; } if (x.res) n++; }
+  check('eight ranked battles a UTC day, then a refusal before any fee is paid', n === 8 && refused && refused.why === 'ranked-used' && T.ranked().left === 0, { n, refused });
+  check('a ranked battle drops the shield, as before', P().shieldUntil <= W.clock.now);
+  check('raids stay open when the ranked battles are used', T.setMode('raid') && (await T.find()).ok && T.match.mode === 'raid');
+  W.clock.now = Math.floor(W.clock.now / DAY) * DAY + DAY + MIN; W.Meta.tick(W.clock.now);
+  check('the allowance comes back at midnight (UTC)', T.ranked().left === 8 && T.ranked().used === 0, T.ranked());
+  // signed in: the server's count holds, and the mode is sent
+  const sent = [];
+  W.ctx.Account = { available: true, state: { signedIn: true }, battleMe: async () => ({ ok: false }),
+    battleMatch: async b => { sent.push(b); return { ok: false, code: 'ranked-used', used: 8, allowance: 8, left: 0, resetsAt: W.clock.now + HOUR } } };
+  T.setMode('ranked'); T._S.match = null; const sr = await T.find();
+  check('signed in, the mode goes to the server, and its refusal holds', sent.length === 1 && sent[0].mode === 'ranked' && !sr.ok && sr.why === 'ranked-used' && T.ranked().left === 0, { sent, sr, rk: T.ranked() });
+  delete W.ctx.Account;
+}
+
 // ============================================================ the fort (BATTLES.md section 21; js/fort.js)
 // A battle base of its own: raiders meet the fort, never the town. Saves from before are taken over once (a fresh player,
 // a mid player with defences, a late player with two towns of them): the town is unchanged to the byte, the fort inherits
@@ -1987,6 +2079,7 @@ async function testFort() {
     const W = makeWorld({ extra: FORT_SRC, seed: 31 }); W.Meta.init(); W.record('battle');
     growTo(W, 3);
     const F = W.G('Fort'), T = W.G('Battle'), s = W.Sim.state, f = W.Meta.profile.battle.fort; s.credits = 5e6;
+    T.MODES.rankedPerDay = 1000;   // the practice taper below fights more ranked battles than a day allows
     check('battles open: the guide starts at its first step', T.unlocked() && F.guide().step === 1 && !F.guide().keep);
     const m = F.side() >> 1;
     check('step one: the keep in the middle, for nothing', F.place('keep', m, m).ok && F.guide().step === 2 && F.cost('keep', 1) === 0 && F.ready());
@@ -2365,9 +2458,9 @@ function testColonyReview() {
 
 (async function main() {
   console.log(`Port Solace v2 sim-test  (${FILES.join(', ')})`);
-  const tests = [testNewProfileAndTutorial, testHoppers, testOffline, testExpeditions, testMissions, testDaily, testRanks, testSectors, testExportImportAndReset, testMigration, testV1Sim, testStore, testConvoyAndMisc, testShippedPreset, testPlots, testAchievements, testLiveries, testMigrateScript, testImportPage, testGifts, testTreasuryStore, testRecovery, testFort];
+  const tests = [testNewProfileAndTutorial, testHoppers, testOffline, testExpeditions, testMissions, testDaily, testRanks, testSectors, testExportImportAndReset, testMigration, testV1Sim, testStore, testConvoyAndMisc, testShippedPreset, testPlots, testAchievements, testLiveries, testMigrateScript, testImportPage, testGifts, testTreasuryStore, testRecovery, testBattleModes, testFort];
   tests.push(testColonies, testColonyDay, testColonyReview);
-  tests.push(testLiveOpsCalendar, testLiveOpsDays, testLiveOpsWeeks, testLiveOpsSeason, testLiveOpsCaps, testSeasonPass, testMedalShop);   // js/liveops.js
+  tests.push(testLiveOpsCalendar, testLiveOpsDays, testLiveOpsWeeks, testLiveOpsSeason, testLiveOpsCaps, testSeasonPass, testMedalShop, testLiveOpsSprint);   // js/liveops.js
   for (const t of tests) {
     try { await t(); } catch (e) { results.fail++; results.failures.push(`${t.name}: threw ${e && e.stack}`); console.log(`  THREW ${e && e.stack}`); }
   }

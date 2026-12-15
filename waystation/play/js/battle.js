@@ -41,6 +41,13 @@ const Battle = (() => {
   // Practice forts (BATTLES.md section 22): full spoils for the day's first 10 wins against them, half up to 20, then
   // trophies only (the account Worker's PAY.practiceFull and practiceMax: change both together).
   const PRACTICE = { full: 10, max: 20 };
+  // Raid and ranked battles (BATTLES.md section 26). Ranked: trophies as before, at most rankedPerDay begun in one UTC day.
+  // Raid: as many as the hourly limits allow, no trophies won or lost on either side, full spoils for the day's first
+  // raidFull wins, half up to raidMax, then nothing (the account Worker's PAY.rankedPerDay, raidFull, raidMax: change both
+  // together). Signed in the Worker keeps the count and decides; signed out the save keeps its own.
+  const MODES = { rankedPerDay: 8, raidFull: 10, raidMax: 20 };
+  const raidShare = n => (n >= MODES.raidMax ? 0 : n >= MODES.raidFull ? 0.5 : 1);
+  const DAY_MS = 86400e3;
   const streakMedals = n => { let m = 0; for (const [at, md] of STREAK) if (n >= at) m = md; return m; };
   const streakNext = n => { for (const [at, md] of STREAK) if (n < at) return { at, medals: md }; return null; };
   const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -61,7 +68,7 @@ const Battle = (() => {
   function seasonEnd(t) { const d = new Date(t); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1); }
   function fresh(t) {
     return { v: 1, trophies: 0, best: 0, medals: 0, wins: 0, losses: 0, defWins: 0, defLosses: 0, army: {}, levels: {}, queue: [], rest: {}, def: {}, log: [],
-      season: seasonKey(t), paid: {}, daily: { key: '', stars: 0, bonus: false, chest: false }, pending: [], rewards: [], shieldUntil: 0, raidAt: 0, nextId: 1, seen: false, streak: 0, bestStreak: 0, defSeenAt: 0, defGuide: 0 };
+      season: seasonKey(t), paid: {}, daily: { key: '', stars: 0, bonus: false, chest: false }, pending: [], rewards: [], shieldUntil: 0, raidAt: 0, nextId: 1, seen: false, streak: 0, bestStreak: 0, defSeenAt: 0, defGuide: 0, mode: 'ranked' };
   }
   // Called from Meta._fixup on every load, import and cloud pull. A save without the field gets the defaults; what is
   // there is cleaned so that nothing below has to doubt it. profile.v stays 2.
@@ -73,6 +80,7 @@ const Battle = (() => {
     b.best = Math.max(b.best, b.trophies); b.bestStreak = Math.max(b.bestStreak, b.streak);
     if (!Number.isFinite(b.defSeenAt) || b.defSeenAt < 0) b.defSeenAt = 0;
     b.defGuide = b.defGuide === 1 ? 1 : 0;                      // the guided first placement: done once (or skipped), never again
+    b.mode = b.mode === 'raid' ? 'raid' : 'ranked';             // the battle mode last chosen (section 26)
     for (const k of Object.keys(b.army)) { if (!ROLE_IDS.includes(k)) delete b.army[k]; else { b.army[k] = int(b.army[k], 0, 1000, 0); if (!b.army[k]) delete b.army[k]; } }
     for (const k of Object.keys(b.levels)) { if (!own(BC.ROLES, k)) delete b.levels[k]; else b.levels[k] = int(b.levels[k], 1, R.maxUnitLevel, 1); }
     b.queue = b.queue.filter(q => isObj(q) && ROLE_IDS.includes(q.role) && Number.isFinite(q.readyAt) && Number.isFinite(q.ms)).slice(0, 400);
@@ -511,11 +519,12 @@ const Battle = (() => {
     b.season = k; Meta._dirty(); emit('season', { was });
     return true;
   }
+  // today's row of counts (UTC): stars, the bonus and chest, practice wins, ranked battles begun, raid wins
+  function dayRow(t) { const b = P(), k = utcDay(t); if (b.daily.key !== k) b.daily = { key: k, stars: 0, bonus: false, chest: false, practice: 0, ranked: 0, raid: 0 }; return b.daily; }
   // server: the account pays the five-star bonus itself (a gift); only the count is kept here
   function dailyStars(stars, t, server) {
-    const b = P(), k = utcDay(t), out = {};
-    if (b.daily.key !== k) b.daily = { key: k, stars: 0, bonus: false, chest: false, practice: 0 };
-    const D = b.daily; D.stars += stars;
+    const out = {};
+    const D = dayRow(t); D.stars += stars;
     if (!D.bonus && D.stars >= STAR_BONUS.stars) { D.bonus = true; if (!server) Meta.addAM(STAR_BONUS.am, 'star bonus'); out.starBonus = STAR_BONUS.am; }
     if (!D.chest && stars >= 3) { D.chest = true; addMedals(CHEST.medals); out.chest = CHEST.medals; }
     return out;
@@ -652,26 +661,31 @@ const Battle = (() => {
       const r = await this.go('battleMe'); if (!r.ok) return r;
       return { ok: true, trophies: int(r.trophies, 0, 1e6, 0), best: int(r.best, 0, 1e6, 0), wins: int(r.wins, 0, 1e9, 0), losses: int(r.losses, 0, 1e9, 0), shieldUntil: Number(r.shieldUntil) || 0,
         defWins: int(r.defWins, 0, 1e9, 0), defLosses: int(r.defLosses, 0, 1e9, 0), streak: this.streak(r.streak),
-        seasonEndsAt: Number(r.seasonEndsAt) || 0, fortSetup: r.fortSetup === true,
+        seasonEndsAt: Number(r.seasonEndsAt) || 0, fortSetup: r.fortSetup === true, ranked: this.ranked(r.ranked), raid: this.raid(r.raid),
         rewards: (Array.isArray(r.rewards) ? r.rewards : []).filter(x => isObj(x) && typeof x.id === 'string').map(x => ({ id: x.id, kind: x.kind === 'season' ? 'season' : 'league', league: String(x.league || ''), season: x.kind === 'season' ? x.id.slice(7) : undefined, am: int(x.am, 0, 1e6, 0), medals: int(x.medals, 0, 1e6, 0), pack: !!x.pack, server: true })),
-        log: (Array.isArray(r.log) ? r.log : []).filter(x => isObj(x) && x.id != null).map(x => ({ id: String(x.id), server: x.id, at: Number(x.at) || 0, kind: x.role === 'defence' ? 'defence' : 'attack', name: this.name(x.opponent, x.nameSeed), real: this.real(x.opponent), seed: x.nameSeed, stars: int(x.stars, 0, 3, 0), pct: int(x.pct, 0, 100, 0), delta: int(x.delta, -99, 99, 0), revenge: x.role === 'defence' && x.revenge === true })) };
+        log: (Array.isArray(r.log) ? r.log : []).filter(x => isObj(x) && x.id != null).map(x => ({ id: String(x.id), server: x.id, at: Number(x.at) || 0, kind: x.role === 'defence' ? 'defence' : 'attack', name: this.name(x.opponent, x.nameSeed), real: this.real(x.opponent), seed: x.nameSeed, stars: int(x.stars, 0, 3, 0), pct: int(x.pct, 0, 100, 0), delta: int(x.delta, -99, 99, 0), revenge: x.role === 'defence' && x.revenge === true, mode: x.mode === 'raid' ? 'raid' : 'ranked' })) };
     },
     // attacks won in a row, as the server counts them (an older Worker says nothing: null, and the save counts)
     streak(s) { return isObj(s) ? { n: int(s.n, 0, 1e6, 0), best: int(s.best, 0, 1e6, 0), medals: int(s.medals, 0, 1e3, 0) } : null; },
+    // the day's ranked battles and raid wins as the server counts them (an older Worker says nothing: null)
+    ranked(x) { return isObj(x) && Number.isFinite(x.allowance) ? { used: int(x.used, 0, 1e6, 0), allowance: int(x.allowance, 1, 1e6, MODES.rankedPerDay), resetsAt: Number(x.resetsAt) || 0 } : null; },
+    raid(x) { return isObj(x) && Number.isFinite(x.wins) ? { wins: int(x.wins, 0, 1e6, 0) } : null; },
     async base(playerId, name, base) { return this.carried(await this.go('battleBase', this.carry({ playerId, name, base }))); },
-    async match(playerId, skip, revenge) {
-      const r = this.carried(await this.go('battleMatch', this.carry(Object.assign({ playerId, skip: skip || [] }, revenge ? { revenge } : {})))); if (!r.ok) return r;
+    async match(playerId, skip, revenge, mode) {
+      const r = this.carried(await this.go('battleMatch', this.carry(Object.assign({ playerId, skip: skip || [] }, revenge ? { revenge } : {}, mode ? { mode } : {}))));
+      if (!r.ok) { if (r.code === 'ranked-used') serverCounts(this.ranked(r), null); return r; }
+      serverCounts(this.ranked(r.ranked), this.raid(r.raid));
       if (r.core !== BC.VERSION) return { ok: false, code: 'core' };                    // the server runs other rules: its result could not be checked against ours
       let base; try { base = BC.normalizeBase(r.base); } catch (e) { return { ok: false, code: 'base' }; }
       if (!r.practice && !revenge && isOwn(base)) return { ok: false, code: 'own' };      // never the player's own fort (section 22): a practice fort instead
       const win = isObj(r.win) ? r.win : {}, lose = isObj(r.lose) ? r.lose : {};
       return { ok: true, matchId: String(r.matchId), seed: r.seed, base, opponent: this.opponent(r.opponent), expiresAt: Number(r.expiresAt) || 0,
         win: Number.isFinite(win.trophies) ? win.trophies : null, lose: Number.isFinite(lose.trophies) ? lose.trophies : null,
-        loot: Array.isArray(win.loot) && win.loot.length === 3 ? win.loot.map(l => this.loot(l)) : null, practice: r.practice === true };
+        loot: Array.isArray(win.loot) && win.loot.length === 3 ? win.loot.map(l => this.loot(l)) : null, practice: r.practice === true, mode: r.mode === 'raid' ? 'raid' : 'ranked' };
     },
     async result(matchId, army, commands) {
       const r = await this.go('battleResult', { matchId, army, commands, core: BC.VERSION }); if (!r.ok) return r;
-      return { ok: true, id: r.battleId, stars: int(r.stars, 0, 3, 0), pct: int(r.pct, 0, 100, 0), trophies: int(r.trophies, 0, 1e6, null), delta: int(r.delta, -99, 99, 0), loot: this.loot(r.loot), giftId: isObj(r.loot) ? r.loot.giftId : null, promoted: !!r.promoted, shieldUntil: Number(r.shieldUntil) || 0, streak: this.streak(r.streak) };
+      return { ok: true, id: r.battleId, mode: r.mode === 'raid' ? 'raid' : 'ranked', stars: int(r.stars, 0, 3, 0), pct: int(r.pct, 0, 100, 0), trophies: int(r.trophies, 0, 1e6, null), delta: int(r.delta, -99, 99, 0), loot: this.loot(r.loot), giftId: isObj(r.loot) ? r.loot.giftId : null, promoted: !!r.promoted, shieldUntil: Number(r.shieldUntil) || 0, streak: this.streak(r.streak) };
     },
     replay(id) { return this.go('battleReplay', id); },
     async leaderboard() { const r = await this.go('battleLeaderboard'); if (!r.ok) return r; return { ok: true, top: (Array.isArray(r.top) ? r.top : []).filter(isObj).map(x => this.opponent(x)), me: isObj(r.me) ? { place: int(r.me.place, 0, 1e9, 0), trophies: int(r.me.trophies, 0, 1e6, 0) } : null }; },
@@ -690,6 +704,7 @@ const Battle = (() => {
     if (r.streak && !b.pending.length) { b.streak = r.streak.n; b.bestStreak = Math.max(b.bestStreak, r.streak.best, r.streak.n); }
     followServer(b, r.log, had);
     S.serverRewards = r.rewards; S.serverLog = r.log; S.seasonEndsAt = r.seasonEndsAt;
+    serverCounts(r.ranked, r.raid);
     if (hasFort()) Fort.serverSays(r);
     const away = awayReport(b, r.log, r.shieldUntil, now());
     Meta._dirty(); emit('me');
@@ -765,27 +780,64 @@ const Battle = (() => {
     return gone ? { ok: false, why: 'gone' } : { ok: true };
   }
 
+  // ---------------------------------------------------------------- raid or ranked (BATTLES.md section 26)
+  // The mode the next rival is sought in: the player's last choice, kept in the save. Changing it lets the rival on the
+  // card go (unless it is a revenge, which is ranked whatever the choice).
+  function mode() { const b = P(); return b && b.mode === 'raid' ? 'raid' : 'ranked'; }
+  function setMode(m) {
+    const b = P(); if (!b || (m !== 'raid' && m !== 'ranked') || S.fighting) return false;
+    if (b.mode === m) return true;
+    b.mode = m; Meta._dirty();
+    if (S.match && !S.match.revenge && S.match.mode !== m) S.match = null;
+    emit('mode', { mode: m }); emit('match');
+    return true;
+  }
+  // the server's count of today's ranked battles is the one that holds while signed in; its raid wins never lower ours
+  function serverCounts(rk, rd) {
+    if (!P()) return;
+    const t = now(), D = dayRow(t);
+    if (rk) { S.rankedAllowance = rk.allowance; if (!rk.resetsAt || rk.resetsAt > t) D.ranked = rk.used; }
+    if (rd) D.raid = Math.max(D.raid || 0, rd.wins);
+  }
+  const todays = () => { const b = P(); return b && b.daily && b.daily.key === utcDay(now()) ? b.daily : {}; };
+  // today's ranked battles: { used, allowance, left, resetsAt (the next UTC midnight) }
+  function ranked() {
+    const t = now(), allowance = signedIn() && S.rankedAllowance ? S.rankedAllowance : MODES.rankedPerDay, used = todays().ranked || 0;
+    return { used, allowance, left: Math.max(0, allowance - used), resetsAt: Math.floor(t / DAY_MS) * DAY_MS + DAY_MS };
+  }
+  // today's raid wins and what is left at full and at half spoils
+  function raidLeft() { const n = todays().raid || 0; return { wins: n, full: Math.max(0, MODES.raidFull - n), half: Math.max(0, MODES.raidMax - Math.max(n, MODES.raidFull)), share: raidShare(n) }; }
+  // the fort level rivals are matched by in a raid: the fort's (or the town base's), else the town's
+  function fortLevel() { const n = defNorm(); return n && n.level ? n.level : townLevel(); }
+  // a raid's practice fort: near the player's trophies, never stronger than the fort level meets (the Worker's raidFortTrophies)
+  function raidFortTrophies(t0, lvl, seed) { const t = Math.max(0, t0 + (seed % 121) - 60); return lvl <= 3 ? Math.min(t, 299) : lvl === 4 ? Math.min(t, 799) : t; }
+
   // ---------------------------------------------------------------- finding a rival
   const nextFee = () => price(200);
-  function previews(mine, theirs, lg) {
+  function previews(mine, theirs, lg, md) {
+    if (md === 'raid') {                                    // a raid: no trophies; the spoils as the day's raid wins have left them
+      const sh = raidLeft().share;
+      return { win: 0, lose: 0, loot: [1, 2, 3].map(s => { const l = lootFor(s, lg); return Object.assign({ trophies: 0 }, l, { money: Math.floor((l.money || 0) * sh), medals: Math.floor((l.medals || 0) * sh) }); }) };
+    }
     // what each number of stars pays (the core decides how the trophies grow with the stars)
     // (a win now would be the streak's next: its medals are in the preview, as the server puts them in its own)
     const more = streakMedals((P().streak || 0) + 1);
     return { win: BC.trophyChange(mine, theirs, 3).attacker, lose: BC.trophyChange(mine, theirs, 0).attacker, loot: [1, 2, 3].map(s => { const l = lootFor(s, lg); return Object.assign({ trophies: BC.trophyChange(mine, theirs, s).attacker }, l, { medals: l.medals + more }); }) };
   }
   // o (a revenge): the raider's name, the trophies they came with and the seed their town grows from
-  function localMatch(o) {
+  function localMatch(o, md) {
     const b = P(), seed = o ? o.seed >>> 0 : rand32(), towns = (BATTLE.rivals && BATTLE.rivals.towns) || [];
-    const theirs = o ? o.trophies : Math.max(0, b.trophies + (seed % 121) - 60);
+    const raid = !o && (md || mode()) === 'raid';               // a revenge is ranked
+    const theirs = o ? o.trophies : raid ? raidFortTrophies(b.trophies, fortLevel(), seed) : Math.max(0, b.trophies + (seed % 121) - 60);
     const base = BC.generateFort ? BC.normalizeBase(BC.generateFort({ world: gameId(), trophies: theirs, seed })) : BC.generateBase({ world: gameId(), trophies: theirs, seed, townIds: typeof MODULES !== 'undefined' ? Object.keys(MODULES) : undefined });   // a practice fort (section 22)
     const name = o && o.name ? o.name : towns.length ? towns[(seed >>> 7) % towns.length] : word('rival', 'Rival Station');   /*ps*/
-    return Object.assign({ id: 'm' + seed.toString(36), server: false, practice: true, seed, base, opponent: { name, trophies: theirs, league: BC.league(theirs).name, practice: true }, expiresAt: 0, townLevel: townLevel(), extraSpace: fortSpace() }, previews(b.trophies, theirs));
+    return Object.assign({ id: 'm' + seed.toString(36), server: false, practice: true, seed, base, opponent: { name, trophies: theirs, league: BC.league(theirs).name, practice: true }, expiresAt: 0, townLevel: townLevel(), extraSpace: fortSpace(), mode: raid ? 'raid' : 'ranked' }, previews(b.trophies, theirs, undefined, raid ? 'raid' : 'ranked'));
   }
   // a match as the server offered it (Net.match), in the shape the panel and the fight take
   function fromServer(r) {
-    const b = P(), pv = previews(b.trophies, r.opponent.trophies);
+    const b = P(), pv = previews(b.trophies, r.opponent.trophies, undefined, r.mode);
     if (r.practice) r.opponent.practice = true;
-    return { id: r.matchId, matchId: r.matchId, server: true, practice: !!r.practice, seed: r.seed, base: r.base, opponent: r.opponent, expiresAt: r.expiresAt, townLevel: townLevel(), extraSpace: fortSpace(),
+    return { id: r.matchId, matchId: r.matchId, server: true, practice: !!r.practice, mode: r.mode === 'raid' ? 'raid' : 'ranked', seed: r.seed, base: r.base, opponent: r.opponent, expiresAt: r.expiresAt, townLevel: townLevel(), extraSpace: fortSpace(),
       win: r.win != null ? r.win : pv.win, lose: r.lose != null ? r.lose : pv.lose, loot: (r.loot || pv.loot).map((l, i) => (l.trophies != null ? l : Object.assign({ trophies: pv.loot[i].trophies }, l))) };
   }
   // ---------------------------------------------------------------- the scout's report on the rival on the card
@@ -823,15 +875,18 @@ const Battle = (() => {
   async function find(o) {
     o = o || {};
     if (S.fighting) return { ok: false, why: 'fighting' };
+    const md = o.mode === 'raid' || o.mode === 'ranked' ? o.mode : mode();
+    if (md === 'ranked' && ranked().left <= 0) return { ok: false, why: 'ranked-used', resetsAt: ranked().resetsAt };   // before any fee is paid
     if (o.next && S.match) { const fee = nextFee(); if (!pay(fee, 'scouting')) return { ok: false, why: 'money', need: fee - money() }; Sim.emit('change'); }
     let m = null;
     if (signedIn()) {
       if (o.next && S.match && S.match.server) S.skipped.push(S.match.matchId);
       const skip = S.skipped.slice(-20);
-      const r = await Net.match(Meta.profile.playerId, skip);
+      const r = await Net.match(Meta.profile.playerId, skip, null, md);
       if (r.ok) m = fromServer(r);
+      else if (r.code === 'ranked-used') { if (S.match && S.match.mode === 'ranked') { S.match = null; emit('match'); } return { ok: false, why: 'ranked-used', resetsAt: ranked().resetsAt }; }   // the server's count holds
     }
-    if (!m) m = localMatch();
+    if (!m) m = localMatch(null, md);
     S.match = m; emit('match');
     return { ok: true, match: m };
   }
@@ -867,7 +922,8 @@ const Battle = (() => {
   }
   async function attack() {
     const chk = canAttack(); if (!chk.ok) return chk;
-    const m = S.match, army = armyNow();
+    const m = S.match, army = armyNow(), counted = m.mode !== 'raid' && !m.revenge && !m.started;   // a ranked battle begun counts against today's
+    if (counted && ranked().left <= 0) { S.match = null; emit('match'); return { ok: false, why: 'ranked-used' }; }
     S.fighting = true; emit('fight');
     if (m.server && !m.started) {
       // the server counts the barracks of the fort it holds: a fort changed since its last upload goes first (BATTLES.md 21)
@@ -875,8 +931,10 @@ const Battle = (() => {
       let r = await Net.start(m.matchId);
       if (!r.ok && r.open) { await Net.result(r.open, army, [{ t: 0, kind: 'end' }]); r = await Net.start(m.matchId); }   // an earlier fight was left open: it is ended as it stands, then this one begins
       if (r.ok || r.missing) m.started = r.ok;                                  // (a Worker without /battle/start: the match is fought as before)
-      else { S.fighting = false; S.match = Net.final(r) ? null : localMatch(); emit('match'); emit('fight'); return { ok: false, why: Net.final(r) ? 'expired' : 'offline' }; }
+      else if (r.code === 'ranked-used') { S.fighting = false; S.match = null; refresh(); emit('match'); emit('fight'); return { ok: false, why: 'ranked-used' }; }
+      else { S.fighting = false; S.match = Net.final(r) ? null : localMatch(null, m.mode); emit('match'); emit('fight'); return { ok: false, why: Net.final(r) ? 'expired' : 'offline' }; }
     }
+    if (counted) { const D = dayRow(now()); D.ranked = (D.ranked || 0) + 1; Meta._dirty(); }
     // The fight screen calls onEnd once with the result and the commands the core took; what comes back (or what the
     // promise that comes back resolves to) is what the battle paid, for its result card. Closed without an end (the
     // player left while scouting): the same as an end with no commands.
@@ -921,11 +979,11 @@ const Battle = (() => {
       if (HERO_IDS.includes(k)) b.rest[k] = t + BC.ROLES[k].trainSec * 1000;
       else { b.army[k] = Math.max(0, (b.army[k] || 0) - used[k]); if (!b.army[k]) delete b.army[k]; }
     }
-    b.shieldUntil = 0;                                                                              // attacking drops the shield
+    if (m.mode !== 'raid') b.shieldUntil = 0;                                                      // attacking drops the shield (a raid does not: section 26)
     revengeTaken(m);
     S.match = null;
     if (m.server) {
-      b.pending.push({ id: m.matchId, army, commands, at: t, used, opp: m.opponent, stars: res.stars, pct: res.pct, practice: !!m.practice, replay: { base: m.base, seed: m.seed } });
+      b.pending.push({ id: m.matchId, army, commands, at: t, used, opp: m.opponent, stars: res.stars, pct: res.pct, practice: !!m.practice, mode: m.mode === 'raid' ? 'raid' : 'ranked', replay: { base: m.base, seed: m.seed } });
       Meta._dirty(); Meta.save();
       emit('fight');
       sendPending(true);
@@ -936,23 +994,26 @@ const Battle = (() => {
     return res;
   }
   function settleLocal(m, army, commands, res, t) {
-    const b = P(), before = league(), d = BC.trophyChange(b.trophies, m.opponent.trophies, res.stars).attacker;
+    const raid = m.mode === 'raid';                          // a raid: no trophies, no run of wins, no league (section 26)
+    const b = P(), before = league(), d = raid ? 0 : BC.trophyChange(b.trophies, m.opponent.trophies, res.stars).attacker;
     const loot = lootFor(res.stars, before);
-    if (m.practice && res.stars >= 1) {                       // a practice fort's spoils taper off within the day (section 22)
-      const k = utcDay(t); if (b.daily.key !== k) b.daily = { key: k, stars: 0, bonus: false, chest: false, practice: 0 };
-      const n = b.daily.practice || 0, share = n >= PRACTICE.max ? 0 : n >= PRACTICE.full ? 0.5 : 1;
-      b.daily.practice = n + 1; loot.money = Math.floor((loot.money || 0) * share); loot.medals = Math.floor((loot.medals || 0) * share); loot.practiceShare = share;
+    if (raid && res.stars >= 1) {                             // a raid's spoils taper off within the day
+      const D = dayRow(t), n = D.raid || 0, share = raidShare(n);
+      D.raid = n + 1; loot.money = Math.floor((loot.money || 0) * share); loot.medals = Math.floor((loot.medals || 0) * share); loot.raidShare = share;
+    } else if (m.practice && res.stars >= 1) {                // a practice fort's spoils taper off within the day (section 22)
+      const D = dayRow(t), n = D.practice || 0, share = n >= PRACTICE.max ? 0 : n >= PRACTICE.full ? 0.5 : 1;
+      D.practice = n + 1; loot.money = Math.floor((loot.money || 0) * share); loot.medals = Math.floor((loot.medals || 0) * share); loot.practiceShare = share;
     }
-    const streak = res.stars >= 1 ? (b.streak || 0) + 1 : 0, bonus = res.stars >= 1 && loot.practiceShare !== 0 ? streakMedals(streak) : 0;   // attacks won in a row, this one counted
+    const streak = raid ? b.streak || 0 : res.stars >= 1 ? (b.streak || 0) + 1 : 0, bonus = !raid && res.stars >= 1 && loot.practiceShare !== 0 ? streakMedals(streak) : 0;   // attacks won in a row, this one counted
     if (bonus) loot.medals = (loot.medals || 0) + bonus;
     b.streak = streak; b.bestStreak = Math.max(b.bestStreak || 0, streak);
     b.trophies = Math.max(0, b.trophies + d); b.best = Math.max(b.best, b.trophies);
     if (res.stars >= 1) b.wins++; else b.losses++;
     if (loot.money) Meta.addCredits(loot.money, 'battle');
     if (loot.medals) addMedals(loot.medals);
-    const extra = dailyStars(res.stars, t), reached = leagueRewards(b.trophies), after = league();
-    addLog({ kind: 'attack', name: m.opponent.name, trophies: m.opponent.trophies, stars: res.stars, pct: res.pct, delta: d, loot, replay: { base: m.base, army, seed: m.seed, commands } });
-    return S.lastResult = { stars: res.stars, pct: res.pct, delta: d, trophies: b.trophies, loot, name: m.opponent.name, league: after, promoted: after.index > before.index || (after.index === before.index && after.tier < before.tier), reached, starBonus: extra.starBonus || 0, chest: extra.chest || 0, streak, streakMedals: bonus };
+    const extra = dailyStars(res.stars, t), reached = raid ? [] : leagueRewards(b.trophies), after = league();
+    addLog({ kind: 'attack', mode: raid ? 'raid' : 'ranked', name: m.opponent.name, trophies: m.opponent.trophies, stars: res.stars, pct: res.pct, delta: d, loot, replay: { base: m.base, army, seed: m.seed, commands } });
+    return S.lastResult = { stars: res.stars, pct: res.pct, delta: d, trophies: b.trophies, loot, name: m.opponent.name, league: after, promoted: after.index > before.index || (after.index === before.index && after.tier < before.tier), reached, starBonus: extra.starBonus || 0, chest: extra.chest || 0, streak, streakMedals: bonus, mode: raid ? 'raid' : 'ranked' };
   }
   // Results the server has not taken yet. Kept in the save; sent again while there is a chance; and when the server
   // will never take one (the match ran out, or it refuses it), the units that fought come back and the player is told.
@@ -973,11 +1034,12 @@ const Battle = (() => {
           const sk = r.streak || { n: stars >= 1 ? (b.streak || 0) + 1 : 0, best: 0, medals: 0 };   // the server's count; an older Worker has none and the save keeps its own
           b.streak = sk.n; b.bestStreak = Math.max(b.bestStreak || 0, sk.best, sk.n);
           const extra = dailyStars(stars, t, true), after = league();
-          if (q.practice && stars >= 1) b.daily.practice = (b.daily.practice || 0) + 1;
-          addLog({ id: r.id ? String(r.id) : undefined, server: r.id || undefined, kind: 'attack', name: q.opp.name, trophies: q.opp.trophies, stars, pct: r.pct, delta, loot, replay: { base: q.replay.base, army: q.army, seed: q.replay.seed, commands: q.commands } });
+          const raid = r.mode === 'raid' || q.mode === 'raid';
+          if (stars >= 1) { const D = dayRow(t); if (raid) D.raid = (D.raid || 0) + 1; else if (q.practice) D.practice = (D.practice || 0) + 1; }
+          addLog({ id: r.id ? String(r.id) : undefined, server: r.id || undefined, kind: 'attack', mode: raid ? 'raid' : 'ranked', name: q.opp.name, trophies: q.opp.trophies, stars, pct: r.pct, delta, loot, replay: { base: q.replay.base, army: q.army, seed: q.replay.seed, commands: q.commands } });
           Meta._dirty(); Meta.save();
           if (typeof Gifts !== 'undefined' && Gifts && typeof Gifts.checkNow === 'function') Gifts.checkNow({ again: true });   // the loot is a gift waiting at /presence
-          const d = S.lastResult = { stars, pct: r.pct, delta, trophies: b.trophies, loot, name: q.opp.name, league: after, promoted: r.promoted || after.index > before.index, reached: [], starBonus: extra.starBonus || 0, chest: extra.chest || 0, viaGift: true, streak: sk.n, streakMedals: sk.medals };
+          const d = S.lastResult = { stars, pct: r.pct, delta, trophies: b.trophies, loot, name: q.opp.name, league: after, promoted: r.promoted || after.index > before.index, reached: [], starBonus: extra.starBonus || 0, chest: extra.chest || 0, viaGift: true, streak: sk.n, streakMedals: sk.medals, mode: raid ? 'raid' : 'ranked' };
           settle(q.id, d); emit('result', d);
           continue;
         }
@@ -1112,6 +1174,8 @@ const Battle = (() => {
     signedIn, refresh, pushBaseNow, net: Net,
     // practice forts and the player's own fort (BATTLES.md section 22)
     PRACTICE, practiceLeft, isOwn,
+    // raid or ranked (BATTLES.md section 26)
+    MODES, mode, setMode, ranked, raidLeft, fortLevel,
     // a town name another player typed: whether it can be reported, the name as shown, and the report itself
     canReport: what => !!reportable(what), reportName: what => { const x = reportable(what); return x ? x.entry.name : null; }, report,
     // gifts.js: a battle's spoils have been added to the town (money and medals); the HUD says so

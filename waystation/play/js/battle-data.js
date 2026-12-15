@@ -146,7 +146,7 @@ const BATTLE = {
   },
   words: {
     marching: 'Launching at', rivalThe: 'the rival station', tooClose: 'Too close to the station. Send them in outside the red line', place: 'station', ground: 'deck', building: 'module',
-    battle: 'Battle', battles: 'Battles', attack: 'Launch', findRival: 'Scan for a Rival', next: 'Next Station',
+    battle: 'Battle', battles: 'Battles', attack: 'Launch', findRival: 'Scan for a Rival', raidMode: 'Sortie', rankedMode: 'Ranked sortie', next: 'Next Station',
     scout: 'Scan', deploy: 'Deploy', surrender: 'Retreat',
     army: 'Strike Force', units: 'Troops', heroes: 'Officers', train: 'Muster', camp: 'Hangar',
     defences: 'Defences', townCentre: 'Command Hub',

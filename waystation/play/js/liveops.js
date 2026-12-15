@@ -8,7 +8,9 @@
 //     to Monday 00:00 UTC;
 //   - the season track: one free reward road of 30 steps per UTC month, ending with the battle season, and beside it the
 //     season pass's premium lane (PAID_LANE, PASS-1218.md), open to an account that bought this month's pass;
-//   - the medal shop: four items a week for battle medals (PASS-1218.md).
+//   - the medal shop: four items a week for battle medals (PASS-1218.md);
+//   - the sprint race (IDEAS-1215 idea 12, BATTLES.md section 26's companion): two hours to serve N ships against five
+//     computer towns, labelled as such, whose pace is fixed by the race's seed; prizes by place, capped per UTC day.
 //
 // Fair by design: nothing here opens by itself (the Missions panel's Events tab, the rail badge and a Next up row show
 // it); every reward is capped per day, week and month (CAPS) and every source of points per day, so a big town and a
@@ -63,6 +65,19 @@ const LiveOps = (() => {
   // give in that period, so they only ever bind on bonuses and on a clock moved by hand.
   const CAPS = { day: { min: 100, am: 1, medals: 6, goods: 12 }, week: { min: 150, am: 8, medals: 0, goods: 10 }, month: { min: 1200, am: 25, medals: 40, goods: 60 } };
   const CAP_AM_MONTH_ALL = 60;                 // Antimatter from the whole calendar in one UTC month, whatever it came from
+  // The sprint race: two hours, three starts a UTC day, a goal by town level; only ships served while the game runs count
+  // (a gap of more than `gap` between two ticks, as when the game was closed or the clock jumped, is not counted; a clock
+  // set back counts nothing until it passes the last moment seen). Its prizes have their own daily ledger (CAPS.sprint)
+  // and their Antimatter still counts towards CAP_AM_MONTH_ALL.
+  const SPRINT = { ms: 2 * 3600e3, perDay: 3, gap: 60e3, rivals: 5, base: 60, per: 15, minStart: 1 };
+  CAPS.sprint = { min: 60, am: 1, medals: 4, goods: 0 };
+  const SPRINT_PRIZES = [                       // by place, 1st to 6th; a town that served nothing wins nothing
+    { min: 30, am: 1, medals: 2, pts: 10 }, { min: 20, medals: 2, pts: 8 }, { min: 15, medals: 1, pts: 6 },
+    { min: 10, pts: 4 }, { min: 5, pts: 2 }, { min: 5, pts: 2 },
+  ];
+  const SPRINT_PACE = [0.35, 0.55, 0.8, 1.1, 1.5];   // when each computer town would reach the goal, in race lengths (jittered by the seed)
+  const RIVAL_NAMES = IS_PS ? ['Kepler Ring', 'Vega Dock', 'Orion Yard', 'Lyra Point', 'Cygnus Hold', 'Altair Reach', 'Rigel Moor', 'Draco Spire']
+    : ['Northwind', 'Silverbrook', 'Redcliff', 'Ashford', 'Stonemere', 'Brightwater', 'Eastmarch', 'Greyhaven'];
 
   // ---------------------------------------------------------------- colonies and battles: present or not
   const colonies = () => { try { return typeof Colonies !== 'undefined' && Colonies && Colonies.on !== false ? Colonies : null; } catch (e) { return null; } };
@@ -353,7 +368,7 @@ const LiveOps = (() => {
   }
 
   // ---------------------------------------------------------------- the save (profile.liveops), defaults only
-  const fresh = () => ({ v: 1, day: null, week: null, month: null });
+  const fresh = () => ({ v: 1, day: null, week: null, month: null, sprint: null });
   const ledger = () => ({ min: 0, am: 0, medals: 0, goods: 0 });
   const cleanPassLedger = l => { const o = { min: 0, am: 0, drives: 0 }; if (isObj(l)) for (const k in o) o[k] = num(l[k]); return o; };
   const cleanLedger = l => { const o = ledger(); if (isObj(l)) for (const k in o) o[k] = num(l[k]); return o; };
@@ -391,6 +406,19 @@ const LiveOps = (() => {
     const tr = L.trial;
     if (!isObj(tr) || (tr.what !== 'pack' && tr.what !== 'livery') || typeof tr.id !== 'string' || !(num(tr.from) > 0) || !(num(tr.until) > num(tr.from)) || num(tr.until) - num(tr.from) > TRIAL_MS) delete L.trial;
     L.drives = int(L.drives, 0, 99, 0);
+    const s = L.sprint;
+    if (!isObj(s) || !isKey(s.key, /^\d{4}-\d{2}-\d{2}$/)) L.sprint = null;
+    else {
+      s.starts = int(s.starts, 0, SPRINT.perDay, 0); s.paid = cleanLedger(s.paid);
+      const r = s.run;
+      if (!isObj(r) || !(num(r.start) > 0)) s.run = null;
+      else {
+        r.start = num(r.start); r.end = r.start + SPRINT.ms; r.seed = int(r.seed, 0, 4294967295, 1); r.goal = int(r.goal, 1, 1e6, SPRINT.base);
+        r.prog = int(r.prog, 0, r.goal, 0); r.seen = num(r.seen); r.last = Math.min(r.end, Math.max(r.start, num(r.last)));
+        r.done = r.done ? 1 : 0; r.at = r.done ? Math.min(r.end, Math.max(r.start, num(r.at))) : 0; r.place = r.done ? int(r.place, 1, SPRINT.rivals + 1, SPRINT.rivals + 1) : 0;
+        r.claimed = r.claimed ? 1 : 0;
+      }
+    }
     return L;
   }
 
@@ -410,7 +438,7 @@ const LiveOps = (() => {
   // reward: { min (minutes of income), cr (money, counted against the minutes at today's rate), am, goods, medals, pack, pts, double }
   function pay(reward, scope, label) {
     const p = profile(), L = p && p.liveops; if (!p || !L) return null;
-    const per = scope === 'day' ? L.day : scope === 'week' ? L.week : L.month, cap = CAPS[scope], led = per.paid, M = L.month;
+    const per = scope === 'day' ? L.day : scope === 'week' ? L.week : scope === 'sprint' ? L.sprint : L.month, cap = CAPS[scope], led = per.paid, M = L.month;
     const room = k => Math.max(0, (cap[k] || 0) - (led[k] || 0));
     const out = { credits: 0, am: 0, goods: 0, medals: 0, pack: null, capped: false };
     let wantAM = reward.am || 0;
@@ -485,6 +513,7 @@ const LiveOps = (() => {
     if (L.day && dk > L.day.key) { settled += settleDay(); L.day = null; }
     if (L.week && wk > L.week.key) { settled += settleWeek(); L.week = null; }
     if (L.month && mk > L.month.key) { settled += settleMonth(); L.month = null; }
+    if (L.sprint && dk > L.sprint.key) { settled += settleSprint(); L.sprint.key = dk; L.sprint.starts = 0; L.sprint.paid = ledger(); changed = true; }   // a race under way runs on
     if (!L.month) { L.month = newMonth(t); changed = true; }
     if (!L.week) { L.week = newWeek(t); changed = true; }
     if (!L.day) { L.day = newDay(t, c); changed = true; }
@@ -508,6 +537,7 @@ const LiveOps = (() => {
     const p = profile(); if (!p || !p.liveops || typeof Sim === 'undefined' || !Sim.state || !unlocked()) return false;
     const c = counters(p);
     let changed = roll(t, c);
+    if (sprintStep(t, c)) changed = true;
     const L = p.liveops, D = L.day, W = L.week, def = THEMES[D.theme];
     if (dayKey(t) !== D.key) return changed;                         // the clock is behind the stored day: nothing counts until it catches up
     if (applyPlus()) changed = true;                                  // the bundle's steps, once this month
@@ -598,12 +628,101 @@ const LiveOps = (() => {
     const M = L.month;
     if (M) for (let s = 1; s <= STEPS; s++) if (!M.claimed[s - 1] && M.pts >= s * STEP_PTS) add(claimStep(s, true));
     if (M && hasPass(M.key)) for (let s = 1; s <= STEPS; s++) if (!M.prem[s - 1] && M.pts >= s * STEP_PTS) add(claimPass(s, true));
+    if (sprintReady()) add(claimSprint(true));
     if (out.n) done(false);
     return out;
   }
   function done(quiet) {
     if (typeof Meta._dirty === 'function') Meta._dirty();
     if (!quiet) { try { Meta.save(); } catch (e) { /* the autosave will */ } lastClaimable = -1; emit({ claimed: true }); }
+  }
+
+  // ---------------------------------------------------------------- the sprint race
+  // A seeded race: the seed comes from the UTC day and the start's number, never Math.random (the pacing bot's seeds stay put).
+  const hash = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; };
+  const lcg = seed => { let a = seed >>> 0 || 1; return () => { a = (Math.imul(a, 1664525) + 1013904223) >>> 0; return a / 4294967296; }; };
+  const sprintGoal = lvl => SPRINT.base + SPRINT.per * (Math.max(1, Math.min(5, lvl)) - 1);
+  // the five computer towns: a name and the moment each reaches the goal (some never do within the two hours)
+  function rivalsOf(r) {
+    const rnd = lcg(r.seed), names = RIVAL_NAMES.slice();
+    for (let i = names.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); const x = names[i]; names[i] = names[j]; names[j] = x; }
+    return SPRINT_PACE.map((f, i) => { const k = f + (rnd() - 0.5) * 0.16; return { name: names[i], finishAt: r.start + Math.round(k * SPRINT.ms) }; });
+  }
+  const rivalProg = (r, x, t) => Math.max(0, Math.min(r.goal, Math.floor(r.goal * (Math.min(t, r.end) - r.start) / Math.max(1, x.finishAt - r.start))));
+  // where the player stands at the finish (or at the end): every town that finished first, or got further, is ahead
+  function placeOf(r, at) {
+    const reached = r.prog >= r.goal;
+    return 1 + rivalsOf(r).filter(x => (reached ? x.finishAt < at : x.finishAt <= r.end || rivalProg(r, x, r.end) > r.prog)).length;
+  }
+  const sprintRow = t => { const L = profile().liveops; if (!L.sprint) L.sprint = { key: dayKey(t), starts: 0, paid: ledger(), run: null }; return L.sprint; };
+  // Each tick: the ships served since the last tick count only when the two ticks are close together and inside the race.
+  function sprintStep(t, c) {
+    const L = profile().liveops, s = L.sprint, r = s && s.run; if (!r || r.done) return false;
+    const served = c.served, d = Math.max(0, served - r.seen);
+    r.seen = served;
+    if (t < r.last) return d > 0;                                     // the clock went back: nothing counts until it passes the last moment seen
+    const inRace = t <= r.end && t - r.last <= SPRINT.gap;
+    let changed = d > 0;
+    if (inRace && d > 0 && r.prog < r.goal) { r.prog = Math.min(r.goal, r.prog + d); changed = true; }
+    if (r.prog >= r.goal) { r.done = 1; r.at = Math.min(t, r.end); r.place = placeOf(r, r.at); finished(r); return true; }
+    if (t >= r.end) { r.done = 1; r.at = r.end; r.place = placeOf(r, r.end); finished(r); return true; }   // a jump past the end settles with what was counted
+    if (t > r.last) { r.last = t; changed = true; }
+    return changed;
+  }
+  function finished(r) {
+    const W = profile().liveops.week;
+    if (r.prog >= r.goal && W) { W.extra += TASK_EVENT_PTS; W.prog += TASK_EVENT_PTS; }   // a race run to the end moves the week's event too
+    say(r.prog >= r.goal ? `Sprint race: you finished ${ordinal(r.place)}.` : `Sprint race over: ${ordinal(r.place)} with ${fmt(r.prog)} of ${fmt(r.goal)}.`);
+    lastClaimable = -1;
+  }
+  const ordinal = n => n + (n % 10 === 1 && n % 100 !== 11 ? 'st' : n % 10 === 2 && n % 100 !== 12 ? 'nd' : n % 10 === 3 && n % 100 !== 13 ? 'rd' : 'th');
+  const prizeOf = r => (r && r.done && r.prog > 0 ? SPRINT_PRIZES[Math.max(1, Math.min(SPRINT_PRIZES.length, r.place)) - 1] : null);
+  function sprintReady() { const L = profile() && profile().liveops, r = L && L.sprint && L.sprint.run; return !!(r && r.done && !r.claimed && prizeOf(r) && unlocked()); }
+  function claimSprint(quiet) {
+    const L = profile() && profile().liveops, s = L && L.sprint, r = s && s.run; if (!r || !r.done || r.claimed) return null;
+    r.claimed = 1;
+    const pz = prizeOf(r); if (!pz) { done(quiet); return null; }
+    const got = pay(pz, 'sprint', 'the sprint race');
+    done(quiet);
+    return got;
+  }
+  // a prize left unclaimed is paid when the day ends or the next race starts, never lost
+  function settleSprint() { return sprintReady() && claimSprint(true) ? 1 : 0; }
+  function canSprint(t) {
+    t = t || now();
+    const L = profile() && profile().liveops; if (!L || !unlocked()) return { ok: false, why: 'locked' };
+    const s = L.sprint, r = s && s.run;
+    if (r && !r.done) return { ok: false, why: 'running' };
+    if (s && s.key === dayKey(t) && s.starts >= SPRINT.perDay) return { ok: false, why: 'used' };
+    if (s && dayKey(t) < s.key) return { ok: false, why: 'clock' };     // the clock is behind the stored day
+    return { ok: true };
+  }
+  function startSprint() {
+    const t = now(), ok = canSprint(t); if (!ok.ok) return ok;
+    const p = profile(); if (!p.liveops.day) evaluate(t);
+    let s = sprintRow(t);
+    if (s.key !== dayKey(t)) { settleSprint(); s.key = dayKey(t); s.starts = 0; s.paid = ledger(); }
+    else settleSprint();
+    s.starts++;
+    s.run = { start: t, end: t + SPRINT.ms, seed: hash(`${s.key}#${s.starts}#${(p.playerId || '')}`) || 1, goal: sprintGoal(townLevel()), prog: 0, seen: counters(p).served, last: t, done: 0, at: 0, place: 0, claimed: 0 };
+    lastEval = 0; done(false);
+    return { ok: true, goal: s.run.goal, endsAt: s.run.end };
+  }
+  // the Events tab's race card
+  function sprint() {
+    const L = profile() && profile().liveops; if (!L) return null;
+    const t = now(), s = L.sprint, r = s && s.run, key = dayKey(t), used = s && s.key === key ? s.starts : 0;
+    const out = { perDay: SPRINT.perDay, left: Math.max(0, SPRINT.perDay - used), hours: SPRINT.ms / 3600e3, goal: sprintGoal(townLevel()), prizes: SPRINT_PRIZES, caps: CAPS.sprint,
+      paid: s ? Object.assign({}, s.paid) : ledger(), resetsAt: dayStart(t) + DAY, can: canSprint(t), run: null };
+    if (r) {
+      const at = r.done ? r.at : Math.max(r.start, Math.min(t, r.end));
+      const field = rivalsOf(r).map(x => ({ name: x.name, computer: true, prog: rivalProg(r, x, at), done: x.finishAt <= at }));
+      field.push({ name: 'You', you: true, prog: r.prog, done: r.prog >= r.goal });
+      field.sort((a, b) => b.prog - a.prog || (a.you ? -1 : b.you ? 1 : 0));
+      out.run = { start: r.start, endsAt: r.end, goal: r.goal, prog: r.prog, done: !!r.done, place: r.place, placeText: r.place ? ordinal(r.place) : '', claimed: !!r.claimed,
+        prize: prizeOf(r), ready: sprintReady(), field, finishedAt: r.at };
+    }
+    return out;
   }
 
   // ---------------------------------------------------------------- read model (the Events tab, the HUD, tests)
@@ -615,6 +734,7 @@ const LiveOps = (() => {
     n += milestones().filter(m => m.reached && !m.claimed).length;
     if (M) for (let s = 1; s <= STEPS; s++) if (!M.claimed[s - 1] && M.pts >= s * STEP_PTS) n++;
     if (M && hasPass(M.key)) for (let s = 1; s <= STEPS; s++) if (!M.prem[s - 1] && M.pts >= s * STEP_PTS) n++;
+    if (sprintReady()) n++;
     return n;
   }
   const fill = (text, n) => { const t = text.replace('{n}', fmt(n)); return n === 1 ? t.replace(/(^|\s)1 ([A-Za-z]+)s(?=\s|$)/, '$11 $2') : t; };   // '1 ships' reads '1 ship', in any world's word
@@ -653,6 +773,7 @@ const LiveOps = (() => {
     on: true, IS_PS, fixup, tick, evaluate, unlocked, UNLOCK_RANK,
     today, week, season, claimable, claimTask, claimChest, claimMilestone, claimStep, claimAll, money,
     claimPass, useDrive, medalShop, buyShop, trialPack, trialLivery, LIVERIES, hasPass: () => { const M = profile() && profile().liveops && profile().liveops.month; return !!M && hasPass(M.key); },
+    sprint, startSprint, claimSprint, canSprint, SPRINT, SPRINT_PRIZES, rivalsOf,
     packFor: () => { const x = pickPack(); return x ? x.name : null; },   // the pack a pack reward would give now, by name (else its Antimatter)
     // tests and tools
     THEMES, TEMPLATES, WEEK_PLAN, CAPS, CAP_AM_MONTH_ALL, PTS, PTS_DAY, STEPS, STEP_PTS, MILESTONE_REWARDS, PAID_LANE,
