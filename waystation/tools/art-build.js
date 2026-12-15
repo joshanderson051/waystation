@@ -9,8 +9,14 @@
 const fs = require('fs'), path = require('path');
 const puppeteer = require('puppeteer-core');
 
-const SRC = process.argv[2];
-const OUT = path.resolve(process.argv[3] || path.join(__dirname, '..', 'play', 'assets', 'art'));
+// --large <group>:<size> (release 1218, as in buildtheages tools/art-build.js): write only that one larger size of the
+// group, straight from the master PNGs (e.g. sectors:1024 from the 1254 px sector masters), into <out>/<group>/<size>/;
+// nothing else is converted and artpack.js is left alone. The game lists the size in ARTPACK.groups.<group>.large and
+// uses it only where a picture is drawn wider than 512 (Art.picture). Example: node art-build.js <pack> <out> --large sectors:1024
+const LARGE = (() => { const i = process.argv.indexOf('--large'); if (i < 0) return null; const [group, size] = String(process.argv[i + 1] || '').split(':'); return group && +size > 0 ? { group, size: +size, q: 0.82 } : null; })();
+const ARGS = process.argv.slice(2).filter((a, i, all) => a !== '--large' && all[i - 1] !== '--large');
+const SRC = ARGS[0];
+const OUT = path.resolve(ARGS[1] || path.join(__dirname, '..', 'play', 'assets', 'art'));
 if (!SRC || !fs.existsSync(path.join(SRC, 'manifest.json'))) { console.error('usage: node art-build.js <pack folder with manifest.json> [out]'); process.exit(2); }
 const CHROME = ['C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'].find(p => fs.existsSync(p));
 const manifest = JSON.parse(fs.readFileSync(path.join(SRC, 'manifest.json'), 'utf8'));
@@ -59,6 +65,14 @@ const b64 = file => 'data:image/png;base64,' + fs.readFileSync(file).toString('b
     const webp = Buffer.from(await convert(dataUrl, w, h, q, fit), 'base64');
     fs.writeFileSync(outFile, webp); files++; bytes += webp.length;
   };
+
+  if (LARGE) {
+    const ids = manifest[LARGE.group] || {};
+    for (const id of Object.keys(ids)) await write(path.join(OUT, LARGE.group, String(LARGE.size), id + '.webp'), b64(path.join(SRC, ids[id])), LARGE.size, LARGE.size, LARGE.q);
+    console.log(`--large: wrote ${files} ${LARGE.group} pictures at ${LARGE.size} px, ${(bytes / 1048576).toFixed(2)} MB, into ${path.join(OUT, LARGE.group, String(LARGE.size))}`);
+    await browser.close();
+    return;
+  }
 
   for (const group of Object.keys(PLAN)) {
     const ids = manifest[group] || {};

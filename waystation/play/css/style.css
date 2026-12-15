@@ -1504,6 +1504,7 @@ img.art { display: block; object-fit: contain; flex: none; user-select: none; -w
 .galaxy .node.locked .node-img { opacity: .4; filter: grayscale(1); }
 .sector-hero { position: relative; margin: -14px -16px 12px -18px; aspect-ratio: 16 / 10; overflow: hidden; border-bottom: 1px solid var(--edge); }
 .sector-hero .art { width: 100%; height: 100%; object-fit: cover; }
+.sector-hero .art-pic { display: block; width: 100%; height: 100%; }   /* QA-1218: Art.picture wraps the hero in <picture> */
 .sector-hero-cap { position: absolute; left: 0; right: 0; bottom: 0; display: flex; align-items: flex-end; gap: 10px; padding: 34px 14px 10px 16px; background: linear-gradient(180deg, transparent, rgba(8,10,14,.92)); }
 .sector-hero-cap .sector-name { flex: 1; min-width: 0; text-shadow: 0 2px 8px rgba(0,0,0,.85); }
 .sector-card .sector-grid { display: block; margin: 0 0 4px; }
@@ -2442,6 +2443,7 @@ body:not([data-battle]) .rail-btn[data-panel="battle"] { display: none; }
 .btd-glance-top .num { font: 700 16px/1 var(--font-cond); color: var(--amber-hi); }
 .btd-guide-top .linkish { display: inline-flex; align-items: center; min-height: 32px; padding: 0 6px; font: 500 13px/1 var(--font-body); text-transform: none; letter-spacing: .02em; color: var(--ink-2); text-decoration: underline; }
 .btd-guide .bt-steps { margin: 0 0 6px; padding: 0; border: 0; background: none; }
+.bt-panel .btd-guide .bt-steps { padding: 8px 10px; }   /* QA-1218: the framed list (the card rule below) keeps its step badges off its edge */
 .btd-guide .bt-steps b { color: var(--ink); font-weight: 600; }
 .btd-kinds { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
 .btd-kind { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; padding: 6px 2px; border-radius: 6px; border: 1px solid var(--edge); background: rgba(0,0,0,.26); }
@@ -3992,6 +3994,8 @@ body #condition { top: calc(var(--sb-h) + var(--orn-h) * var(--tp-fz) + 3px); }
   #panel .block:has(> .btn) > .block-main { flex: 1 1 0; min-width: 0; }
   #panel .block:has(> .btn) > .btn { flex: 1 1 100%; }
   #panel:not(.bt-panel) .panel-head::before { left: 6px; right: 6px; top: 14px; }
+  /* QA-1218: the close button keeps clear of the ornament band at the plate's foot (it lay 8 px over it at 390 and 768) */
+  #panel.open .panel-close { margin-top: -2px; margin-bottom: var(--orn-h); }
   #panel:not(.bt-panel) .panel-head { padding-top: 22px; }
   #panel:not(.bt-panel) .panel-head-main { padding-left: 46px; }
   #panel:not(.bt-panel) .panel-crest { left: 2px; width: 38px; height: 38px; margin-top: calc(-19px - var(--orn-h) / 2 + 1px); }

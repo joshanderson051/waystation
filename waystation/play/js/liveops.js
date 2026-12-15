@@ -406,12 +406,12 @@ const LiveOps = (() => {
     const tr = L.trial;
     if (!isObj(tr) || (tr.what !== 'pack' && tr.what !== 'livery') || typeof tr.id !== 'string' || !(num(tr.from) > 0) || !(num(tr.until) > num(tr.from)) || num(tr.until) - num(tr.from) > TRIAL_MS) delete L.trial;
     L.drives = int(L.drives, 0, 99, 0);
-    const s = L.sprint;
-    if (!isObj(s) || !isKey(s.key, /^\d{4}-\d{2}-\d{2}$/)) L.sprint = null;
+    const sp = L.sprint;
+    if (!isObj(sp) || !isKey(sp.key, /^\d{4}-\d{2}-\d{2}$/)) L.sprint = null;
     else {
-      s.starts = int(s.starts, 0, SPRINT.perDay, 0); s.paid = cleanLedger(s.paid);
-      const r = s.run;
-      if (!isObj(r) || !(num(r.start) > 0)) s.run = null;
+      sp.starts = int(sp.starts, 0, SPRINT.perDay, 0); sp.paid = cleanLedger(sp.paid);
+      const r = sp.run;
+      if (!isObj(r) || !(num(r.start) > 0)) sp.run = null;
       else {
         r.start = num(r.start); r.end = r.start + SPRINT.ms; r.seed = int(r.seed, 0, 4294967295, 1); r.goal = int(r.goal, 1, 1e6, SPRINT.base);
         r.prog = int(r.prog, 0, r.goal, 0); r.seen = num(r.seen); r.last = Math.min(r.end, Math.max(r.start, num(r.last)));

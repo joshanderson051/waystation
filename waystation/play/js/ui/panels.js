@@ -980,7 +980,7 @@ const Panels = {
       const status = { active: ['Active sector', 'good', 'up'], owned: ['Owned', 'ice', 'sq'], unlockable: ['Ready to unlock', 'amber', 'sq'], locked: ['Locked', 'ink', 'sq'] }[r.status] || ['', 'ink', 'sq'];
       const gridTxt = `${esc(def.grid ? (Array.isArray(def.grid) ? def.grid.join('x') : `${def.grid.cols || def.grid.w || 15}x${def.grid.rows || def.grid.h || 9}`) : '15x9')} plot ${MID} ${esc(def.planet || def.world || (look.kind === 'belt' ? 'asteroid belt' : look.kind === 'nebula' ? 'violet nebula' : 'world'))}`;
       // A6.3: sectors/512 as a 16:10 hero with the name and the status chip over it; the planet head is the fallback
-      const heroArt = Art.img('sectors', def.id, 392, { alt: def.name, w: 392, h: 245, eager: true });
+      const heroArt = Art.picture('sectors', def.id, 392, { alt: def.name, w: 392, h: 245, eager: true, sizes: '(min-width: 1100px) 420px, 100vw' });   // QA-1218: the 1024 cut where it is drawn wider than 512 (not on phones)
       let card = `<div class="sector-card" data-status="${esc(r.status)}" style="--hue:${look.rim}"><i class="spine"></i>` + (heroArt
         ? `<div class="sector-hero">${heroArt}<div class="sector-hero-cap"><span class="sector-name">${esc(def.name)}</span><span class="chip ${status[1]}" data-shape="${status[2]}">${status[0]}</span></div></div><div class="sector-grid micro">${gridTxt}</div>`
         : `<div class="sector-head">${planetSvg(def.id, 72, def)}<div class="sector-title"><span class="sector-name">${esc(def.name)}</span><span class="chip ${status[1]}" data-shape="${status[2]}">${status[0]}</span><span class="sector-grid micro">${gridTxt}</span></div></div>`);

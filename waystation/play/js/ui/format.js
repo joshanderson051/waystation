@@ -98,6 +98,17 @@ const Art = {
     const w = o.w || px, h = o.h || px;
     return `<img class="art${o.cls ? ' ' + o.cls : ''}" src="${url}" width="${w}" height="${h}" alt="${esc(o.alt == null ? '' : o.alt)}"${o.eager ? '' : ' loading="lazy"'} decoding="async" draggable="false"${o.attrs || ''}>`;
   },
+  // img() inside a <picture> whose source, on screens 600 px and wider, offers the group's larger render
+  // (ARTPACK.groups.<group>.large, e.g. the 1024 px sector cut) beside the usual one; the browser takes the large one
+  // only where o.sizes (the drawn CSS width) times the screen's density needs more than the usual 512. Phones keep the
+  // 512 (QA-1218.md: the Map hero drawn 732 px wide on a tablet). Without a large render it is plain img().
+  picture(group, id, px, o = {}) {
+    const img = this.img(group, id, px, o), url = img && this.url(group, id, px), L = url && ARTPACK.groups[group].large;
+    const w = L && +(String(url).match(/\/(\d+)\/[^/]+$/) || [])[1];
+    if (!L || !w || L <= w) return img;
+    const big = ARTPACK.base + group + '/' + L + '/' + id + '.webp';
+    return `<picture class="art-pic"><source media="(min-width: 600px)" srcset="${url} ${w}w, ${big} ${L}w" sizes="${esc(o.sizes || px + 'px')}">${img}</picture>`;
+  },
   keyart(small) { return this.ok() && typeof ARTPACK.keyartUrl === 'function' ? ARTPACK.keyartUrl(!!small) : null; },
   rankId(level) { return 'rank_' + String(Math.max(1, Math.min(10, Number(level) || 1))).padStart(2, '0'); },
   tierId(level) { return 'tier_' + Math.max(1, Math.min(5, Number(level) || 1)); },
