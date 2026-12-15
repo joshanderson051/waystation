@@ -393,11 +393,16 @@ function territoryBlock(s, ctx) {
 // 2. Panel frame: head (Display title + micro subtitle + close), optional
 //    tab strip, scrollable body, optional sticky footer.
 // ------------------------------------------------------------
+const PTAB_ICON = { missions: 'missions', achievements: 'award', ships: 'fleet', species: 'species', artifacts: 'artifact' };
 function frame(host, spec, ctx) {
   const def = PANEL_DEFS.find(p => p.id === spec.id) || {};
   host.dataset.hue = spec.hue || def.hue || 'amber';
-  const tabs = spec.tabs ? `<div class="panel-tabs" role="tablist">${spec.tabs.map(t => `<button type="button" role="tab" class="ptab${t.id === spec.tab ? ' active' : ''}" data-tab="${t.id}" aria-selected="${t.id === spec.tab}">${esc(t.label)}${t.badge ? `<span class="ptab-badge">${t.badge}</span>` : ''}</button>`).join('')}</div>` : '';
-  host.innerHTML = `<i class="spine"></i><header class="panel-head"><div class="panel-head-main"><h2 class="panel-title">${esc(spec.title)}</h2><div class="panel-sub micro">${spec.sub || ''}</div></div>` +
+  // the town look (town polish, 2026-12-10): every panel's title sits on a plate with its own crest and every tab carries an
+  // icon over its word; the Battle panel draws its own (battle-panel.js adds .bt-panel; style.css btq)
+  const own = spec.id !== 'battle', tabIc = t => own ? `<span class="ptab-ic" aria-hidden="true">${icon(t.icon || PTAB_ICON[t.id] || def.icon || 'award', 16)}</span>` : '';
+  const tabs = spec.tabs ? `<div class="panel-tabs" role="tablist">${spec.tabs.map(t => `<button type="button" role="tab" class="ptab${t.id === spec.tab ? ' active' : ''}" data-tab="${t.id}" aria-selected="${t.id === spec.tab}">${tabIc(t)}${esc(t.label)}${t.badge ? `<span class="ptab-badge">${t.badge}</span>` : ''}</button>`).join('')}</div>` : '';
+  host.classList.remove('bt-panel');   // the Battle panel's own look must not stay on the panel opened after it
+  host.innerHTML = `<i class="spine"></i><header class="panel-head"><div class="panel-head-main">${own ? `<span class="panel-crest" aria-hidden="true">${icon(def.icon || spec.icon || 'award', 22)}</span>` : ''}<h2 class="panel-title">${esc(spec.title)}</h2><div class="panel-sub micro">${spec.sub || ''}</div></div>` +
     `<button type="button" class="btn icon ghost panel-close" title="Close (Esc)" aria-label="Close panel">${icon('close', 16)}</button></header>${tabs}<div class="panel-body" tabindex="0"></div>${spec.foot ? '<footer class="panel-foot"></footer>' : ''}`;
   const body = host.querySelector('.panel-body'), foot = host.querySelector('.panel-foot');
   host.querySelector('.panel-close').addEventListener('click', () => ctx.ui.closePanel());
