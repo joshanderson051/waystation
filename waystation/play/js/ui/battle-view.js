@@ -1161,6 +1161,7 @@ const BattleView = (() => {
     }
     async hdAtlas(role, small) {
       const P = glob.pack, B3 = P.battle3d, g = B3.grid, name = role === 'guard' ? 'line' : role, m3 = B3.units[name], k = small ? g.small || 0.5 : 1;
+      if (!m3) return null;                               // a role with no modelled set (a flat unit seen before its sheet came) has no sharper pages
       const maps = this.hdMaps || (this.hdMaps = {});
       if (!maps[name]) maps[name] = fetch(P.base + B3.dir + name + '.json').then(r => r.json()).catch(() => null);
       const urls = (m3.pages || [[0, 0]]).map((p, i) => P.base + B3.dir + name + (small ? '-s' : '-') + i + '.webp');
