@@ -914,13 +914,13 @@ function testLiveOpsWeeks() {
   check('tasks claimed add to the week (5 each)', (() => { p.stats.buildsDone += 2; W.clock.now += 5000; W.tickL(); const before = L.week().points; L.claimTask(0); return L.week().points === before + 5; })());
 }
 function testLiveOpsSeason() {
-  sec('LiveOps 4. The season track: 30 steps, points, the month rollover, the paid-lane slot');
+  sec('LiveOps 4. The season track: 30 steps, points, the month rollover, the paid lane');
   const W = liveWorld({ start: Date.UTC(2026, 11, 30, 12) }), L = W.L, M = W.Meta, p = M.profile;
   const s = L.season();
   check('30 steps of 35 points, ending with the UTC month', s.total === 30 && s.stepPts === 35 && s.steps.length === 30 && s.endsAt === Date.UTC(2027, 0, 1) && s.month === 'December', { endsAt: new Date(s.endsAt).toISOString(), month: s.month });
   check('step 30 is a pack (else Antimatter), every fifth step Antimatter', L.stepReward(30).pack && L.stepReward(30).am === 6 && [5, 10, 15, 20, 25].every(n => L.stepReward(n).am > 0));
   check('the Antimatter on the whole track stays inside the month cap', [...Array(30)].reduce((a, _, i) => a + (L.stepReward(i + 1).am || 0), 0) <= L.CAPS.month.am);
-  check('the paid lane is an empty slot: no price, no product', L.PAID_LANE === null && s.paidLane === null);
+  check('the paid lane is the season pass, closed without this month\'s pass', !!L.PAID_LANE && L.PAID_LANE.skus.join() === 'season_pass,season_pass_plus' && s.pass && s.pass.owned === false && s.pass.item === 'pass_2026_12');
   // points from tasks and builds; the day holds them to 100
   p.stats.buildsDone += 50; p.stats.upgrades += 5;
   W.clock.now += 5000; W.tickL();
@@ -937,6 +937,81 @@ function testLiveOpsSeason() {
   const s2 = L.season();
   check('1 January 00:00 UTC: a new track, no points, nothing claimed', s2.key === '2027-01' && s2.points === 0 && s2.steps.every(x => !x.claimed) && s2.month === 'January', s2 && { key: s2.key, pts: s2.points });
   check('steps reached in December and left were paid at the rollover (8 to 12; step 10 is 3 Antimatter)', M.am - am0 === 3 + 0, { am: M.am - am0 });
+}
+// ------------------------------------------------------------ the season pass's lane and the medal shop (PASS-1218.md)
+// A stand-in Battle (medals, a training queue) so the shop and the drives can be tried without a town at level 3.
+const STUB_BATTLE = { f: 'stub-battle.js', code: "var Battle = { on: true, medals: 0, left: 0, fixup() { }, tick() { }, blocks() { return false; }, pieceAt() { return null; }, pieces() { return []; }, unlocked() { return true; }, word(k, d) { return d; }, addMedals(n) { this.medals = Math.max(0, this.medals + Math.round(n)); return this.medals; }, trainingLeft() { return this.left; }, rush(ms) { const d = Math.min(ms, this.left); this.left -= d; return d; } };" };
+function testSeasonPass() {
+  sec('LiveOps 6. The season pass: the premium lane, bought mid-season, the bundle, fair limits');
+  const W = liveWorld({ start: Date.UTC(2026, 11, 16, 12), extra: [STUB_BATTLE] }), L = W.L, M = W.Meta, p = M.profile;
+  const total = [...Array(30)].reduce((a, _, i) => { const r = L.passReward(i + 1, '2026-12'); return a + (r.am || 0); }, 0);
+  check('the lane\'s Antimatter (pack step counted as Antimatter) is under what $4.99 buys in the Store (140)', total === 120 && total < 140, total);
+  const kinds = new Set(); for (let s = 1; s <= 30; s++) Object.keys(L.passReward(s, '2026-12')).forEach(k => kinds.add(k));
+  check('the lane holds cosmetics and time only (income, Antimatter, Liveries, drives, the pack)', [...kinds].every(k => ['min', 'am', 'livery', 'drives', 'passPack'].includes(k)), [...kinds]);
+  check('two season Liveries change with the month; the pack follows workers/shared/season.js', L.passReward(5, '2026-12').livery !== L.passReward(5, '2027-01').livery && L.seasonPack('2026-12') === 'royal_purple' && L.passItem('2026-12', true) === 'passplus_2026_12');
+  p.liveops.month.pts = 8 * L.STEP_PTS; L.claimAll();
+  check('without the pass nothing of the lane is claimable or paid', L.claimable() === 0 && p.liveops.month.prem.every(x => !x) && L.claimPass(1) === null);
+  // bought mid-season: steps 1 to 8 open at once
+  M.grantEntitlement('pass_2026_12', { mode: 'test' });
+  W.clock.now += 5000; W.tickL();
+  check('bought mid-season: every step already reached opens (8)', L.claimable() === 8 && L.season().pass.owned, L.claimable());
+  const am0 = M.am, cr0 = W.Sim.state.credits;
+  const r = L.claimAll();
+  check('claim all pays the 8 pass steps: a Livery at 5, Antimatter at 6, a drive at 3', r.n === 8 && (r.liveries || []).length === 1 && M.am - am0 === 15 && r.drives === 1 && p.liveops.drives === 1 && W.Sim.state.credits > cr0, { r, am: M.am - am0 });
+  check('the pass Livery is owned and listed', M.ownsLivery(L.passReward(5, '2026-12').livery) && M.liveries().some(x => x.id === L.passReward(5, '2026-12').livery && x.source === 'pass'));
+  check('the pass pays outside the calendar\'s Antimatter cap', p.liveops.month.amAll <= L.CAP_AM_MONTH_ALL && p.liveops.month.ppaid.am === 15);
+  check('a pass step pays once', L.claimPass(6) === null && L.claimable() === 0);
+  // a drive moves the training queue on, never below zero; none without a queue
+  W.G('Battle').left = 0;
+  check('a drive needs something training', !L.useDrive().ok && p.liveops.drives === 1);
+  W.G('Battle').left = 3 * 3600e3;
+  const d = L.useDrive();
+  check('a drive takes 2 hours off the queue and is spent', d.ok && d.saved === L.DRIVE_MS && W.G('Battle').left === 3600e3 && p.liveops.drives === 0, d);
+  // the bundle: ten steps once a month
+  const pts0 = p.liveops.month.pts;
+  M.grantEntitlement('passplus_2026_12', { mode: 'test' });
+  W.clock.now += 5000; W.tickL(); W.clock.now += 5000; W.tickL();
+  check('the bundle adds 10 steps once', p.liveops.month.pts === pts0 + 10 * L.STEP_PTS && p.liveops.month.plus === 1, { before: pts0, after: p.liveops.month.pts });
+  // the month ends: pass steps reached and left are paid with the free ones
+  p.liveops.month.pts = 30 * L.STEP_PTS;
+  const am1 = M.am;
+  W.clock.now = Date.UTC(2027, 0, 1, 0, 0, 30); W.tickL();
+  check('the rollover pays every pass step left (Antimatter 20+25+30, the pack step 30 or the pack)', M.am - am1 >= 75 && L.season().key === '2027-01' && !L.season().pass.owned, M.am - am1);
+  check('January needs January\'s pass', L.claimPass(1) === null && L.season().pass.item === 'pass_2027_01');
+  // the save keeps it and cleans it
+  const json = M.export(), bad = JSON.parse(json);
+  bad.liveops.month.prem = 'all'; bad.liveops.month.plus = 'yes'; bad.liveops.drives = 1e9; bad.liveops.trial = { what: 'pack', id: 'jade', from: 1, until: 1e15 }; bad.liveops.shop = { key: 'later', bought: [1] };
+  const imp = M.import(JSON.stringify(bad)), Lq = M.profile.liveops;
+  check('a broken pass state is cleaned on load', imp.ok && Lq.month.prem.length === 30 && Lq.month.prem.every(x => x === 0) && Lq.month.plus === 1 && Lq.drives === 99 && !Lq.trial && !Lq.shop, { drives: Lq.drives, trial: Lq.trial, shop: Lq.shop });
+}
+function testMedalShop() {
+  sec('LiveOps 7. The medal shop: four items a week, one of each, a clock set back');
+  const W = liveWorld({ extra: [STUB_BATTLE] }), L = W.L, M = W.Meta, p = M.profile, B = W.G('Battle');
+  let m = L.medalShop();
+  check('four items: a trial, a Livery, hours of income and a drive', m.open && m.items.map(x => x.kind).join() === 'trial,livery,income,drive', m.items.map(x => x.kind));
+  check('Port Solace (no packs) tries a Livery for three days', m.items[0].what === 'livery' && !!m.items[0].id, m.items[0]);
+  const next = L.shopItems(W.clock.now + 7 * 86400e3);
+  check('the items turn over with the UTC week', next[1].id !== m.items[1].id && next[2].hours !== m.items[2].hours);
+  check('nothing to buy without the medals', !L.buyShop(1).ok && !p.liveops.shop.bought[1]);
+  B.medals = 500;
+  const cr0 = W.Sim.state.credits, r2 = L.buyShop(2);
+  check('hours of income for medals, once a week', r2.ok && r2.credits > 0 && W.Sim.state.credits - cr0 === r2.credits && !L.buyShop(2).ok && B.medals === 500 - m.items[2].price, { r2, medals: B.medals });
+  const r1 = L.buyShop(1);
+  check('a Livery for good, worn at once', r1.ok && M.ownsLivery(m.items[1].id) && M.livery().id === m.items[1].id);
+  const r3 = L.buyShop(3);
+  check('a drive, kept for later', r3.ok && p.liveops.drives === 1);
+  const r0 = L.buyShop(0), tid = m.items[0].id;
+  check('a three-day trial: worn while it lasts', r0.ok && L.trialLivery() === tid && M.ownsLivery(tid));
+  W.clock.now += 3 * 86400e3 + 1000;
+  check('...and gone after three days', L.trialLivery() === '' && !M.ownsLivery(tid) && M.livery().id !== tid);
+  // a clock set back: the shop stays shut, nothing bought twice
+  const W2 = liveWorld({ extra: [STUB_BATTLE] }); W2.G('Battle').medals = 500; W2.L.buyShop(3);
+  W2.clock.now -= 8 * 86400e3;
+  const m2 = W2.L.medalShop();
+  check('a clock set back a week shuts the shop', !m2.open && m2.shut && !W2.L.buyShop(3).ok && W2.Meta.profile.liveops.shop.bought[3] === 1);
+  W2.clock.now += 16 * 86400e3;
+  check('the next week opens afresh', W2.L.medalShop().open && W2.L.buyShop(3).ok && W2.Meta.profile.liveops.drives === 2);
+  check('a trial clock set before it began ends it', (() => { W2.G('Battle').medals = 500; W2.L.buyShop(0); W2.clock.now -= 86400e3; return W2.L.trialLivery() === ''; })());
 }
 function testLiveOpsCaps() {
   sec('LiveOps 5. Caps, a clock set back, and the save (fix-up, import, other devices)');
@@ -2292,7 +2367,7 @@ function testColonyReview() {
   console.log(`Port Solace v2 sim-test  (${FILES.join(', ')})`);
   const tests = [testNewProfileAndTutorial, testHoppers, testOffline, testExpeditions, testMissions, testDaily, testRanks, testSectors, testExportImportAndReset, testMigration, testV1Sim, testStore, testConvoyAndMisc, testShippedPreset, testPlots, testAchievements, testLiveries, testMigrateScript, testImportPage, testGifts, testTreasuryStore, testRecovery, testFort];
   tests.push(testColonies, testColonyDay, testColonyReview);
-  tests.push(testLiveOpsCalendar, testLiveOpsDays, testLiveOpsWeeks, testLiveOpsSeason, testLiveOpsCaps);   // js/liveops.js
+  tests.push(testLiveOpsCalendar, testLiveOpsDays, testLiveOpsWeeks, testLiveOpsSeason, testLiveOpsCaps, testSeasonPass, testMedalShop);   // js/liveops.js
   for (const t of tests) {
     try { await t(); } catch (e) { results.fail++; results.failures.push(`${t.name}: threw ${e && e.stack}`); console.log(`  THREW ${e && e.stack}`); }
   }
