@@ -1128,7 +1128,7 @@ table.market { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .toast-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .toast-chip { font: 600 12px/15px var(--font-cond); letter-spacing: .10em; text-transform: uppercase; color: var(--spine); }
 .toast.gold .toast-chip { color: var(--amber-hi); }
-.toast-msg { font: 400 var(--fs-body)/18px var(--font-body); color: var(--ink); overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.toast-msg { font: 400 var(--fs-body)/18px var(--font-body); color: var(--ink); overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }   /* QA 1218: three lines, so a colony's tribute with its goods ("+43,200 drachmae, 48 Woven Cloth") is not cut */
 .toast-act { flex: none; min-height: 28px; padding: 0 10px 0 12px; font-size: 12px; }
 .toast-close { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 3px; color: var(--ink-3); opacity: 0; transition: opacity var(--dur-micro) var(--ease-out), color var(--dur-micro) var(--ease-out); }
 .toast:hover .toast-close { opacity: 1; }
@@ -2067,7 +2067,7 @@ body[data-motion="reduced"] #condition::before, body[data-motion="reduced"] #con
 .chip.bad { color: color-mix(in srgb, var(--bad) 80%, #fff); }
 .card .desc { color: color-mix(in srgb, var(--ink-2) 68%, var(--ink)); }
 /* a panel's one-line summary wraps instead of losing its end now that it is a size larger */
-.panel-sub { white-space: normal; overflow: visible; text-overflow: clip; }
+.panel-sub { white-space: normal; overflow: visible; text-overflow: clip; text-wrap: balance; }   /* QA 1218: a wrapped subtitle splits evenly, never one word alone on the second line */
 /* section heads wrap instead of losing text, as they do in the Build the Ages games (their platform/game.css) */
 .shelf { flex-wrap: wrap; height: auto; min-height: 30px; }
 .shelf-label { overflow: visible; text-overflow: clip; white-space: normal; }
@@ -2692,7 +2692,7 @@ body:not([data-kit]) .bt-panel .panel-title { background: linear-gradient(180deg
   .bt-panel .panel-head-main::before { width: 38px; height: 38px; margin-top: calc(-19px - var(--orn-h) / 2 + 1px); left: 2px; }
   .bt-panel .panel-head-main::after { left: 9px; width: 22px; height: 22px; margin-top: calc(-11px - var(--orn-h) / 2 + 1px); }
   .bt-panel .ptab::before { width: 16px; height: 16px; }
-  .bt-panel .ptab { font-size: 11.5px; }
+  .bt-panel .ptab { font-size: 12px; letter-spacing: .05em; }
 }
 /*]btq*/
 /*]bt*/
@@ -3328,6 +3328,15 @@ body:not([data-kit]) .bt-panel .panel-title { background: linear-gradient(180deg
 
 @media (max-width: 560px) {
   .bv-top .bv-clock { min-width: 74px; padding-left: 9px; padding-right: 9px; }
+  /* QA 1218: a long clock word ("Look over the walls") breaks in two instead of widening the middle column, which cut the
+     rival's name to four letters and pushed the score over the clock at 360 px */
+  .bv-clock-label { max-width: 7.5em; white-space: normal; text-align: center; line-height: 1.05; letter-spacing: .08em; }
+  /* QA 1218: a world's long words keep inside their column at 360 px: the rival's name takes two lines rather than "Ad Oliva..."
+     or "Hut-Ne...", and the retreat button ("Call the warriors back") wraps under the score instead of running over the clock */
+  .bv-name { white-space: normal; overflow-wrap: anywhere; text-overflow: clip; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.02; }
+  .bv-name[data-long] { font-size: 14px; }   /* a name with a word of eight letters ("Hrisholm") steps down so the word stays whole */
+  .bv-name[data-long="2"] { font: 700 16px/1.02 var(--font-cond, 'Barlow Condensed', sans-serif); letter-spacing: .02em; }   /* nine or more ("Neonteichos"): the narrow face */
+  .bv-top .bv-btn.bv-end { max-width: 100%; white-space: normal; text-align: center; line-height: 1.05; padding-top: 4px; padding-bottom: 4px; }
   .bv-top .bv-score { padding: 3px 6px 3px 4px; gap: 4px; }
   .bv-stars i { width: 20px; height: 20px; }
   .bv-pct { min-width: 38px; font-size: 20px; }

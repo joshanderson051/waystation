@@ -30,6 +30,8 @@
 
 const BattleView = (() => {
   const TAU = Math.PI * 2;
+  // QA 1218: a rival's name with a long word steps down on a phone so the word stays whole (style.css .bv-name[data-long])
+  const nameFit = s => { const n = Math.max(0, ...String(s).split(/\s+/).map(w => w.length)); return n >= 9 ? ' data-long="2"' : n >= 8 ? ' data-long' : ''; };
   const HW = 33, RATIO = 0.76, HH = HW * RATIO;             // engine/stage.js: ISO_HW, ISO_RATIO (a cell is a diamond 2 HW by 2 HH)
   const TICK = 100, FX = 1000;                               // ms a tick; fixed-point units a cell (BattleCore.rules.CELL)
   const MAX_STEPS = 24;                                      // ticks drawn with their events in one frame; more than that is caught up silently
@@ -506,7 +508,7 @@ const BattleView = (() => {
       const html = `<div class="bv" data-mode="${this.mode}" data-phase="load" data-look="${this.look}" style="--bv-team:${esc(this.team)};--bv-rival:${esc(this.rival)}">` +
         `<div class="bv-stage"><canvas class="bv-canvas" role="img" aria-label="${esc((W.battle || 'Battle') + ': ' + (op.name || W.rival || 'Rival Town'))}"></canvas></div>` +
         `<div class="bv-top">` +
-          `<div class="bv-rival"><span class="bv-kicker">${esc(replay ? (W.replay || 'Replay') : (W.rival || 'Rival Town'))}</span><span class="bv-name">${esc(op.name || W.rival || 'Rival Town')}</span>${sub ? `<span class="bv-sub">${sub}</span>` : ''}</div>` +
+          `<div class="bv-rival"><span class="bv-kicker">${esc(replay ? (W.replay || 'Replay') : (W.rival || 'Rival Town'))}</span><span class="bv-name"${nameFit(op.name || W.rival || '')}>${esc(op.name || W.rival || 'Rival Town')}</span>${sub ? `<span class="bv-sub">${sub}</span>` : ''}</div>` +
           `<div class="bv-clock" role="timer"><span class="bv-clock-label"></span><span class="bv-clock-time num">0:30</span></div>` +
           `<div class="bv-score">${stars}<span class="bv-pct num" aria-live="off">0%</span></div>` +
           (replay ? `<button type="button" class="bv-btn bv-x" data-bv="close" aria-label="Close">${SVG.close}</button>`
