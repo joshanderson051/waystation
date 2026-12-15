@@ -514,7 +514,7 @@ const BattleView = (() => {
         `</div>` +
         `<div class="bv-goals" role="list" aria-label="${esc(W.stars || 'Stars')}">${[['half', '50% destroyed'], ['hub', this.isFort ? this.fortName('keep') : W.townCentre || 'Town centre'], ['all', 'Everything']].map(g => `<span class="bv-goal" role="listitem" data-g="${g[0]}">${SVG.star}<b>${esc(g[1])}</b></span>`).join('')}</div>` +
         (replay ? '' : `<div class="bv-brief" role="status"><b>${esc(op.practice ? 'This is a practice ' + this.place + ', built by the game for your rank.' : op.real || this.isFort ? 'This is another player’s ' + this.place + '.' : 'This is a rival ' + this.word('place', 'town') + ', built like yours.')}</b><span>Destroy ${esc(this.word('building', 'building'))}s to earn ${esc(String(W.stars || 'stars').toLowerCase())}. Tap any ${esc(this.word('building', 'building'))} to see what it is.</span><span class="bv-brief-how">Pick a card, then tap the glowing ${esc(this.word('ground', 'ground'))} to send ${esc(String(W.units || 'units').toLowerCase())} in.</span></div>`) +
-        `<div class="bv-tools">${replay ? '' : `<button type="button" class="bv-btn bv-tool" data-bv="help" aria-label="How to attack">?</button>`}<button type="button" class="bv-btn bv-tool" data-bv="legend" aria-label="What the marks mean" aria-pressed="false">${SVG.key}</button><button type="button" class="bv-btn bv-tool" data-bv="centre" aria-label="Back to the town">${SVG.centre}</button><button type="button" class="bv-btn bv-tool" data-bv="follow" aria-label="Follow the fight" aria-pressed="false">${SVG.eye}</button></div>` +
+        `<div class="bv-tools">${replay ? '' : `<button type="button" class="bv-btn bv-tool" data-bv="help" aria-label="How to attack">?</button>`}<button type="button" class="bv-btn bv-tool" data-bv="legend" aria-label="What the marks mean" aria-pressed="false">${SVG.key}</button><button type="button" class="bv-btn bv-tool" data-bv="centre" aria-label="Back to the town">${SVG.centre}</button><button type="button" class="bv-btn bv-tool" data-bv="follow" aria-label="Follow the fight" aria-pressed="false">${SVG.eye}</button>${replay ? '' : '<button type="button" class="bv-btn bv-tool bv-ff" data-bv="ff" aria-label="Battle speed 1x" aria-pressed="false" hidden>1x</button>'}</div>` +
         `<div class="bv-legend" hidden></div><div class="bv-chip" hidden></div><div class="bv-coach" hidden></div>` +
         `<div class="bv-hint" role="status"></div><div class="bv-banner" aria-hidden="true"></div>` +
         (replay
@@ -541,7 +541,7 @@ const BattleView = (() => {
       if (!this.root) return;
       const $ = s => this.root.querySelector(s);
       this.el = { stage: $('.bv-stage'), canvas: $('.bv-canvas'), clock: $('.bv-clock-time'), clockLabel: $('.bv-clock-label'), pct: $('.bv-pct'), stars: [...this.root.querySelectorAll('.bv-top .bv-stars i')],
-        hint: $('.bv-hint'), banner: $('.bv-banner'), goals: [...this.root.querySelectorAll('.bv-goal')], brief: $('.bv-brief'), tools: $('.bv-tools'), legend: $('.bv-legend'), chipEl: $('.bv-chip'), coach: $('.bv-coach'), bar: $('.bv-bar'), replay: $('.bv-replay'), confirm: $('.bv-confirm'), result: $('.bv-result'), veil: $('.bv-veil'), top: $('.bv-top'), track: $('.bv-track i') };
+        hint: $('.bv-hint'), banner: $('.bv-banner'), goals: [...this.root.querySelectorAll('.bv-goal')], brief: $('.bv-brief'), tools: $('.bv-tools'), legend: $('.bv-legend'), chipEl: $('.bv-chip'), coach: $('.bv-coach'), bar: $('.bv-bar'), replay: $('.bv-replay'), ff: $('.bv-ff'), confirm: $('.bv-confirm'), result: $('.bv-result'), veil: $('.bv-veil'), top: $('.bv-top'), track: $('.bv-track i') };
       this.on(this.root, 'click', e => this.onClick(e));
       this.on(document, 'keydown', e => this.onKey(e), true);
       this.on(document, 'visibilitychange', () => this.onVisibility());
@@ -1701,7 +1701,11 @@ const BattleView = (() => {
       this.advance(dt, false);
       this.draw(Math.min(dt, 100));
     }
-    speedNow() { return this.mode === 'replay' ? this.speed : (BattleViewDebug.speed || 1); }
+    speedNow() { return this.mode === 'replay' ? this.speed : BattleViewDebug.speed > 1 ? BattleViewDebug.speed : this.speed; }
+    // Fast forward in a fight (FEEL-1215): 1x, 2x, 4x. Only the view's clock runs faster: the core still steps one
+    // 100 ms tick at a time and every command keeps the tick it was given at, so the server's replay is unchanged.
+    showFf() { const f = this.el && this.el.ff; if (f && f.hidden && this.mode === 'fight') f.hidden = false; }
+    setFf(n) { this.speed = n === 2 || n === 4 ? n : 1; const f = this.el && this.el.ff; if (f) { f.textContent = this.speed + 'x'; f.setAttribute('aria-pressed', String(this.speed > 1)); f.setAttribute('aria-label', 'Battle speed ' + this.speed + 'x'); } }
     advance(dt, undrawn) {
       const b = this.battle;
       if (!this.ready || this.paused || this.dead || this.mode === 'edit') return;
@@ -2023,7 +2027,7 @@ const BattleView = (() => {
       const u = b.U[b.U.length - 1]; if (u && !this.U[u.i]) this.unitView(u);
       this.ripple(p.x, p.y, true); this.deployFx(p.x, p.y); cue('drop', this.order.indexOf(role)); this.dropAt = this.vt;
       if (this.coachStep === 1 || this.coachStep === 2) this.coach(3);
-      if (!this.firstDrop) { this.firstDrop = true; this.hint('', 0); this.banner(esc(this.word('battle', 'Battle')) + '!', 'go', 900); }
+      if (!this.firstDrop) { this.firstDrop = true; this.hint('', 0); this.banner(esc(this.word('battle', 'Battle')) + '!', 'go', 900); this.showFf(); }
       this.refreshBar();
       return true;
     }
@@ -2102,7 +2106,7 @@ const BattleView = (() => {
         if (low && ticks <= 100 && ticks > 0 && this.mode === 'fight') cue('tick');
       }
       if (label !== this.clockLabel) { this.clockLabel = label; el.clockLabel.textContent = label; }
-      if (this.phase !== b.phase) { if (this.phase === 'scout' && b.phase === 'fight' && !this.firstDrop && this.mode === 'fight') { this.banner(esc(this.word('battle', 'Battle')) + '!', 'go', 900); this.hint('', 0); } this.phase = b.phase; this.root.dataset.phase = b.phase; }
+      if (this.phase !== b.phase) { if (this.phase === 'scout' && b.phase === 'fight' && !this.firstDrop && this.mode === 'fight') { this.banner(esc(this.word('battle', 'Battle')) + '!', 'go', 900); this.hint('', 0); } this.phase = b.phase; this.root.dataset.phase = b.phase; if (b.phase === 'fight') this.showFf(); }
       // the percent follows what has been seen to fall, not what the core already knows
       let down = 0; for (const v of this.S) if (!v.alive && v.fall < 0 && b.S[v.i].counts) down++; else if (v.fall >= 0 && b.S[v.i].counts) down++;
       const pct = b.over && this.resultShown ? Math.floor(b.down * 100 / b.total) : Math.floor(down * 100 / b.total);
@@ -2128,6 +2132,7 @@ const BattleView = (() => {
         case 'legend': { cue('ui'); this.hideChip(); const on = this.el.legend.hidden; this.el.legend.hidden = !on; btn.setAttribute('aria-pressed', String(on)); break; }
         case 'centre': cue('ui'); this.recentre(); break;
         case 'follow': cue('ui'); this.setFollow(!this.follow); break;
+        case 'ff': if (this.mode !== 'fight' || b.over) break; cue('ui'); this.setFf(this.speed === 1 ? 2 : this.speed === 2 ? 4 : 1); break;
         case 'train': { cue('ui'); this.close(); setTimeout(() => { try { if (typeof BattlePanel !== 'undefined') BattlePanel.open('army'); } catch (x) { /* the panel is the game's own */ } }, 80); break; }
         case 'replay': { cue('ui'); const o = this.o, cmds = this.commands.slice(); this.close(); setTimeout(() => open(Object.assign({}, o, { mode: 'replay', commands: cmds, onEnd: null, onClose: null, speed: 2 })), 120); break; }
         case 'attack': { cue('ui'); this.close(); setTimeout(() => { try { if (typeof BattlePanel !== 'undefined') { BattlePanel.open('attack'); setTimeout(() => { const q = document.querySelector('#panel [data-act="find"], #panel [data-act="next"]'); if (q && typeof Battle !== 'undefined' && !Battle.match) q.click(); }, 260); } } catch (x) { /* the panel is the game's own */ } }, 80); break; }

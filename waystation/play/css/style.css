@@ -1231,6 +1231,9 @@ body[data-placing] .hint { color: var(--ivory); }
 .away-ic .ic { width: 18px; height: 18px; vertical-align: 0; }
 .away-lbl { flex: 1; min-width: 0; color: var(--ink-2); font-size: var(--fs-body-lg); }
 .away-val { font: 600 18px/1 var(--font-mono); color: var(--ink); }
+/* FEEL-1215 welcome back: the gift row */
+.away-gift { display: flex; align-items: center; gap: 12px; min-height: 52px; margin-top: 6px; padding: 8px 12px; border: 1px solid var(--amber); border-radius: 3px; background: linear-gradient(90deg, rgba(255, 184, 77, .18), rgba(255, 184, 77, .04)); color: var(--amber); }
+.away-gift .ic { width: 20px; height: 20px; flex: none; } .away-gift .away-lbl { color: var(--ink); }
 .away-events { margin-top: 10px; display: flex; flex-direction: column; gap: 4px; }
 .away-ev { font: 400 13px/1.4 var(--font-body); color: var(--ink-2); padding-left: 12px; position: relative; }
 .away-ev::before { content: ''; position: absolute; left: 0; top: 8px; width: 5px; height: 5px; background: var(--ice); }
@@ -1382,6 +1385,12 @@ body[data-boot] #statusbar > .spine, body[data-boot] #contextbar > .spine { anim
 .tour-spacer { flex: 1; }
 a.btn { text-decoration: none; }
 body[data-motion="reduced"] .tour-dim, body[data-motion="reduced"] .tour-ring, body[data-motion="reduced"] .tour-callout { transition: none; }
+/* FEEL-1215: a later tip (ui/tutorial.js tips): no dim, and only its button takes a tap, so it never stands in the way */
+#tour-tip { position: fixed; inset: 0; z-index: 44; pointer-events: none; }
+#tour-tip.out { opacity: 0; transition: opacity 240ms var(--ease-exit); }
+#tour-tip .tour-callout { width: 340px; pointer-events: none; }
+#tour-tip .tour-callout .btn { pointer-events: auto; min-height: 44px; }
+#tour-tip .tour-ring { transition: none; }
 
 /* A2.1 accounts: cloud glyph, title band lozenge, portal, recovery phrase, chooser, settings shelf */
 .sb-btn.cloud[data-state="signed-out"] { color: var(--ink-3); }
