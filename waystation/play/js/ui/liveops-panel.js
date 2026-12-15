@@ -159,13 +159,14 @@ const LiveOpsPanel = (() => {
   // the Season Pass shelf: what the lane holds, the buy buttons (only for sale products), a holder's drives
   function passShelf(s, offer, forSale) {
     const P = s.pass;
-    let h = shelf('Season Pass', P.owned ? 'yours this season' : '', { hue: 'var(--gold)', attrs: ' data-lo-pass' });
+    const owned = P.owned || !!(offer && offer.owned);   // account-wide: bought in any game on this account
+    let h = shelf('Season Pass', owned ? 'Owned' : '', { hue: 'var(--gold)', attrs: ' data-lo-pass' });
     const pack = P.packName ? ` the ${esc(P.packName)} theme pack,` : '';
     const holds = `A second reward on every step of this month's track: two Liveries (${P.liveries.map(esc).join(' and ')}),${pack} hours of income${s.battles ? `, ${esc(P.driveName)}s` : ''} and Antimatter. Cosmetics and time only: nothing for battles.`;
     if (P.owned) {
       h += `<div class="lo-head" style="--hue:var(--gold)"><span class="lo-ic">${icon('award', 24)}</span><div><div class="lo-t">Season Pass ${MIDDOT} ${esc(s.month)}</div><div class="lo-s">${holds}${P.plus ? ' Your 10 extra steps are on the track.' : ''}</div></div></div>`;
     } else if (offer && offer.owned) {
-      h += `<p class="lo-fine">Your Season Pass for ${esc(s.month)} is on its way to this game. It arrives within a minute or two.</p>`;
+      h += `<div class="lo-row lo-shop"><span class="lo-n">Season Pass ${MIDDOT} ${esc(s.month)}<small>Bought in another game on your account. The lane opens here within a minute or two.</small></span><span class="chip good" data-shape="up">Owned</span></div>`;
     } else {
       h += `<div class="lo-head" style="--hue:var(--gold)"><span class="lo-ic">${icon('award', 24)}</span><div><div class="lo-t">Season Pass ${MIDDOT} ${esc(s.month)}</div><div class="lo-s">${holds} Steps you have already reached open at once.</div></div></div>`;
       h += `<div class="lo-buy">` + forSale.map(x => `<button type="button" class="btn ${x.steps ? '' : 'primary'}" data-lo-buy="${esc(x.sku)}">${icon('am', 16)}<span>${x.steps ? `Pass + ${x.steps} steps` : 'Season Pass'} ${MIDDOT} ${esc(x.priceLabel)}</span></button>`).join('') + `</div>`;

@@ -570,13 +570,17 @@ const Store = (() => {
   function boot() { configure({ ...DEFAULTS, ...readTagConfig() }); }
 
   // ---------------------------------------------------------- backend calls (7.4 contract)
-  async function callApi(path, { method = 'GET', body } = {}) {
+  // o.auth: send the signed-in account (the season pass routes only: the store checks the pass account-wide)
+  async function callApi(path, { method = 'GET', body, auth = false } = {}) {
     if (!config.apiBase) throw new StoreError('no-backend', 'No store backend is configured.');
+    const headers = {};
+    if (body) headers['content-type'] = 'application/json';
+    if (auth) { try { const a = account(), h = a && typeof a.storeAuth === 'function' ? a.storeAuth() : null; if (h) headers.authorization = h; } catch (e) { /* signed out */ } }
     let res;
     try {
       res = await fetch(config.apiBase + path, {
         method, mode: 'cors', credentials: 'omit',
-        headers: body ? { 'content-type': 'application/json' } : undefined,
+        headers: Object.keys(headers).length ? headers : undefined,
         body: body ? JSON.stringify(body) : undefined,
       });
     } catch (err) { throw new StoreError('network', 'Could not reach the store backend.'); }
@@ -665,11 +669,11 @@ const Store = (() => {
   async function pass(o = {}) {
     await readyPromise;
     if (config.mode === 'off') return { ok: false, why: 'store-off', products: [] };
-    const pid = playerId(), key = `${gameId()}|${pid}|${config.mode}`;
+    const pid = playerId(), key = `${gameId()}|${pid}|${config.mode}|${signedIn() ? 1 : 0}`;   // a sign-in asks again: the pass is account-wide
     if (!o.force && passMemo.data && passMemo.key === key && Date.now() - passMemo.at < OFFERS_FRESH_MS) return { ...passMemo.data, cached: true };
     let data;
     if (offersOn()) {
-      try { data = await callApi(`/pass?game=${enc(gameId())}&playerId=${enc(pid)}`); }
+      try { data = await callApi(`/pass?game=${enc(gameId())}&playerId=${enc(pid)}`, { auth: true }); }
       catch (err) { return { ok: false, why: err.code || 'network', products: [] }; }
       if (!data || typeof data.season !== 'string' || !Array.isArray(data.products)) return { ok: false, why: 'bad-answer', products: [] };
     } else {
@@ -683,7 +687,8 @@ const Store = (() => {
       const forSale = config.mode === 'native' ? !!nativePrices[id] : config.mode === 'sandbox' ? true : !!p.forSale;
       return { sku: x.sku, productId: id, title: x.title, steps: x.steps, priceLabel: (config.mode === 'native' && nativePrices[id]) || (typeof p.priceLabel === 'string' ? p.priceLabel.slice(0, 16) : x.priceLabel), forSale };
     });
-    const out = { ok: true, season: data.season, endsAt: Number(data.endsAt) || null, saleEndsAt: Number(data.saleEndsAt) || null, owned: !!data.owned, reason: typeof data.reason === 'string' ? data.reason : null, products };
+    const m = meta(), here = !!(m && m.hasEntitlement(`pass_${String(data.season).replace('-', '_')}`));
+    const out = { ok: true, season: data.season, endsAt: Number(data.endsAt) || null, saleEndsAt: Number(data.saleEndsAt) || null, owned: !!data.owned || here, accountOwned: !!data.accountOwned, reason: typeof data.reason === 'string' ? data.reason : null, products };
     passMemo = { at: Date.now(), key, data: out };
     return out;
   }
@@ -816,7 +821,7 @@ const Store = (() => {
       const body = { sku: entry.sku, playerId: playerId(), returnUrl: returnUrl() };
       const ad = adIds(); if (ad) body.ad = ad;              // an ad visitor's Meta ids, for the server's Purchase event (adtrack.js)
       if (offer) Object.assign(body, { offer: offer.id }, standing());   // the store checks the offer's rules against level, region and rank
-      const session = await callApi('/checkout', { method: 'POST', body });
+      const session = await callApi('/checkout', { method: 'POST', body, auth: isPassEntry(entry) });
       if (!session || typeof session.url !== 'string' || !/^https:\/\//.test(session.url)) throw new StoreError('bad-session', 'The store backend did not return a checkout link.');
       writeJson(KEYS.inflight, { sku: entry.sku, sessionId: session.id || null, at: Date.now(), unclaimed: false, ...(offer ? { offer: { id: offer.id, title: offer.title, content: offer.content } } : {}) });
       emit('redirect', { sku: entry.sku, url: session.url, sessionId: session.id || null });
@@ -845,10 +850,10 @@ const Store = (() => {
     }
     // a season pass: the same before the sheet (bought already this season, or the season ends within the hour)
     if (isPassEntry(entry)) {
-      try { await callApi('/pass/check', { method: 'POST', body: { game: gameId(), playerId: playerId(), sku: entry.sku } }); }
+      try { await callApi('/pass/check', { method: 'POST', auth: true, body: { game: gameId(), playerId: playerId(), sku: entry.sku } }); }
       catch (err) {
         passMemo = { at: 0, key: '', data: null };
-        if (err.code === 'pass-unavailable') return fail(entry.sku, 'native', err.code, err.message || 'The season pass is not available now.');
+        if (err.code === 'pass-unavailable' || err.code === 'already-owned') return fail(entry.sku, 'native', err.code, err.message || 'The season pass is not available now.');
         return fail(entry.sku, 'native', err.code || 'network', 'The store could not be reached. Nothing was charged; try again in a moment.');
       }
     }
