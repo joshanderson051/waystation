@@ -1797,10 +1797,154 @@ function testRecovery() {
   check('residents never exceed homes after all this', s.residents <= S.totals().homes);
 }
 
+// ============================================================ colonies (COLONIES.md; js/colonies.js)
+// Runs where the data holds a COLONIES block. colonies.js loads as an extra file, so every section above and the
+// pacing bots run exactly as before.
+const COLONY_SRC = (() => { const f = path.join(ROOT, 'colonies.js'); return fs.existsSync(f) ? [{ f: 'colonies.js', code: fs.readFileSync(f, 'utf8') }] : null; })();
+function testColonies() {
+  sec('Colonies: the save, opening, founding, settling, tribute, supply, decisions, slots, timers');
+  if (!COLONY_SRC) { console.log('  (no colonies.js here: skipped)'); return; }
+  const strip = p => { const o = JSON.parse(JSON.stringify(p)); delete o.colonies; delete o.savedAt; delete o.lastSeenAt; for (const id in o.sectors) for (const k in o.sectors[id].cells) delete o.sectors[id].cells[k].at; return JSON.stringify(o); };
+
+  // an old save, from a game without colonies, loads in one with them: defaults added, nothing else changed
+  const storage = makeStorage(), clock = { now: START };
+  const A = makeWorld({ storage, clock }); A.Meta.init(); A.placeNear('dock'); A.placeNear('solar'); A.advance(10 * MIN); A.Meta.save();
+  const before = JSON.parse(storage.getItem(A.G('SAVE_KEY') || 'portsolace.v2') || 'null') || JSON.parse(JSON.stringify(A.Meta.profile));
+  const B = makeWorld({ storage, clock, extra: COLONY_SRC }); B.Meta.init();
+  const C = B.G('Colonies'), P = () => B.Meta.profile;
+  check('colonies.js is on where the data has COLONIES', C.on === true && C.sites.length >= 3, { on: C.on, sites: C.sites.length });
+  check('an old save gets profile.colonies with the defaults', P().colonies && P().colonies.v === 1 && Array.isArray(P().colonies.list) && P().colonies.list.length === 0 && P().colonies.told === 0, P().colonies);
+  check('nothing else in the old save changes', strip(P()) === strip(A.Meta.profile));
+  // a broken colonies block is cleaned, a duplicate dropped, an unknown site dropped, no colony lost for want of a slot
+  const s0 = C.sites[0].id, s1 = C.sites[1].id;
+  P().colonies = { v: 7, list: [{ site: s0, status: 'weird', lvl: 9, bank: -5, goods: 'x' }, { site: s0, lvl: 1 }, { site: 'atlantis' }, { site: s1, status: 'voyage', arriveAt: clock.now + 3600e3 }], stats: null, told: 'no' };
+  B.Meta._fixup(P(), clock.now);
+  const L = P().colonies.list;
+  check('fixup: duplicates and unknown sites go, values are clamped', L.length === 2 && L[0].lvl === 3 && L[0].status === 'settled' && L[0].bank === 0 && L[0].goods === 0 && P().colonies.v === 1 && P().colonies.stats.founded === 0, L);
+  check('fixup: a colony beyond the slots is kept (never lost)', L.length === 2 && C.slots() === 0);
+  P().colonies = { v: 1, list: [], told: 0, stats: { founded: 0, collected: 0, goods: 0, supplied: 0, decisions: 0, levels: 0 } };
+
+  // locked until town level 3 and two regions
+  const s = B.Sim.state; s.credits = 5e6; s.residents = Math.max(s.residents || 0, 60);
+  B.Meta.tick(clock.now);
+  check('locked at level 1 with one region: no tab content, no slot, no notice', !C.view().open && C.slots() === 0 && P().colonies.told === 0 && !C.canFound(s0).ok);
+  check('rateBonus is 1 with no colonies', C.rateBonus() === 1 && C.busySlots() === 0 && C.timers().length === 0 && C.badge() === 0);
+  const home = P().activeSector;
+  const other = Object.keys(B.SECTORS).find(id => id !== home && !P().unlocked.includes(id));
+  P().sectors[home].level = 3; P().unlocked.push(other);
+  B.record('colony');
+  B.Meta.tick(clock.now += 2000);
+  check('opens at level 3 with two regions, once: told set, one "open" notice', C.view().open && C.slots() === 1 && P().colonies.told > 0 && B.events.filter(e => e.evt === 'colony' && e.data.kind === 'open').length === 1);
+  B.Meta.tick(clock.now += 2000);
+  check('the notice does not repeat', B.events.filter(e => e.evt === 'colony' && e.data.kind === 'open').length === 1);
+  P().sectors[home].level = 4; check('a second slot at level 4', C.slots() === 2);
+  P().sectors[home].level = 5; check('a third slot at level 5, never more', C.slots() === 3);
+  P().sectors[home].level = 3;
+
+  // founding: needs a voyage slot (shared with expeditions), residents and money
+  const slotsExp = B.Meta.expeditionSlots();
+  check('a town with a dock has a voyage slot', slotsExp >= 1, slotsExp);
+  const v0 = C.view(), site = v0.sites.find(x => x.open);
+  const cr0 = s.credits, res0 = s.residents, chk = C.canFound(site.id);
+  check('canFound: ok with money, residents and a free slot', chk.ok, chk);
+  const f = C.found(site.id);
+  check('found(): pays the cost and the settlers leave', f.ok && s.credits === cr0 - chk.cost && s.residents === res0 - C.rules.settlers, { f, paid: cr0 - s.credits, cost: chk.cost, left: res0 - s.residents });
+  const x = P().colonies.list[0];
+  check('the colony is on its founding voyage for 2 hours', x && x.status === 'voyage' && x.arriveAt === clock.now + C.rules.foundMinutes * MIN && C.busySlots() === 1);
+  if (slotsExp === 1) { const ex = B.Meta.launchExpedition(home); check('expedition refused while the colony voyage holds the only slot', !ex || ex.ok === false, ex); }
+  check('the same site cannot be founded twice', !C.canFound(site.id).ok);
+  check('no second colony while only one slot is open', !C.canFound((C.view().sites.find(y => y.open) || {}).id).ok);
+  check('timers: one push for the landing', C.timers().some(t => t.kind === 'expedition' && t.dueAt === x.arriveAt), C.timers());
+
+  // landing, settling (4 h to level 1), then tribute
+  B.advance(C.rules.foundMinutes * MIN + 1000);
+  check('lands after 2 hours: settling to level 1, supplied for 48 h', x.status === 'settled' && x.lvl === 0 && x.up === 1 && x.suppliedUntil === x.arriveAt + 48 * HOUR && B.events.some(e => e.evt === 'colony' && e.data.kind === 'arrived'));
+  check('no tribute while settling', x.bank === 0 && C.busySlots() === 0);
+  B.advance(4 * HOUR);
+  check('level 1 after 4 hours of settling', x.lvl === 1 && x.up == null);
+  const v1 = C.view().colonies[0];
+  check('tribute: voyage cost / 20 per minute at level 1', near(v1.rate, B.Meta.expeditionCost(B.SECTORS[x.region]) / C.rules.tributeDiv, 0.01), v1.rate);
+  check('rateBonus: +2% per colony level', near(C.rateBonus(), 1.02, 1e-9));
+  B.advance(HOUR);
+  check('one hour pays 60 minutes of tribute', near(x.bank, v1.rate * 60, 1) && x.goods > 0, { bank: x.bank, want: v1.rate * 60 });
+  B.advance(20 * HOUR);
+  const cap = C.view().colonies[0].cap;
+  check('the bank stops at 8 hours of tribute', near(x.bank, cap.money, 0.5) && C.view().colonies[0].full, { bank: x.bank, cap });
+  check('timers: a push when the bank fills, and none once full', !C.timers().some(t => t.dueAt <= clock.now));
+  const cr1 = s.credits, col = C.collect(x.site);
+  check('collect(): the bank becomes money and goods in stock', col.ok && s.credits === cr1 + col.money && col.money === Math.floor(cap.money) && x.bank < 1 && x.goods < 1, col);
+  check('collect on an empty bank is refused', !C.collect(x.site).ok);
+
+  // supply: offered in the last day, half pay when it runs out
+  B.advance(Math.max(0, x.suppliedUntil - clock.now) + HOUR);   // an hour past the supplies
+  const vq = C.view().colonies[0];
+  check('without supplies it is quiet and pays half', !vq.thriving && near(vq.rate, v1.rate * C.rules.quietMul, 0.01), vq.rate);
+  C.collect(x.site); const bq = x.bank; B.advance(HOUR);
+  check('quiet: one hour pays 30 minutes', near(x.bank - bq, v1.rate * 30, 1), x.bank - bq);
+  check('supply is offered', vq.canSupply === true);
+  const sp = C.supply(x.site);
+  check('supply(): pays and the supplies leave (30 min, no voyage slot)', sp.ok && x.supplyAt === clock.now + 30 * MIN && C.busySlots() === 0, sp);
+  check('no second supply while one is on the way', !C.supply(x.site).ok);
+  B.advance(31 * MIN);
+  check('supplies arrive: thriving 48 h more', C.view().colonies[0].thriving && x.supplyAt === 0 && x.suppliedUntil >= clock.now + 47 * HOUR);
+  check('supply is not offered while more than a day is left', !C.supply(x.site).ok);
+
+  // decisions: one comes every day or two; each answer does what it says
+  for (let i = 0; i < 6 && !x.event; i++) B.advance(12 * HOUR);
+  check('a decision arrives within two days of level 1', !!x.event && ['storm', 'envoys', 'harvest', 'windfall'].includes(x.event.kind), x.event);
+  check('the badge counts it', C.badge() >= 1);
+  const kind = x.event.kind, crd = s.credits, d = C.decide(x.site, false);
+  check(`decide(no) on "${kind}" settles it`, d.ok && !x.event && P().colonies.stats.decisions === 1, d);
+  // a no to a storm or a harvest: half pay for a day, then full pay again (supplies permitting)
+  x.event = { kind: 'storm', n: 98, at: clock.now }; C.decide(x.site, false);
+  check('no to a storm: half pay for a day, shown as quiet', !C.view().colonies[0].thriving && C.view().colonies[0].hitUntil === clock.now + 24 * HOUR);
+  C.collect(x.site); const bh = x.bank; B.advance(HOUR);
+  check('the half-pay day pays half', near(x.bank - bh, v1.rate * 30, 1), x.bank - bh);
+  x.suppliedUntil = clock.now + 48 * HOUR; B.advance(24 * HOUR);
+  check('after the day it thrives again', C.view().colonies[0].thriving);
+  // force each kind once and say yes
+  for (const k of ['storm', 'envoys', 'harvest', 'windfall']) {
+    x.event = { kind: k, n: 99, at: clock.now }; s.credits = 5e6; const c0 = s.credits, b0 = x.bank, u0 = x.suppliedUntil;
+    const r = C.decide(x.site, true);
+    const okk = k === 'storm' ? r.ok && s.credits < c0 : k === 'envoys' ? r.ok && x.bank > b0 - 1 : k === 'harvest' ? r.ok && x.suppliedUntil >= Math.max(u0, clock.now) : r.ok && s.credits > c0;
+    check(`decide(yes) on "${k}" does what it says`, okk && !x.event, { r, k });
+  }
+
+  // growing: level 2 then 3, with skip
+  s.credits = 5e6;
+  const g = C.upgrade(x.site);
+  check('upgrade(): level 2 takes 12 hours and costs twice the founding', g.ok && x.up === 2 && g.ms === 12 * HOUR, g);
+  const am0 = B.Meta.profile.am; B.Meta.addAM(500, 'test');
+  const sk = C.skip(x.site);
+  check('skip(): finishes now for Antimatter', sk.ok && x.lvl === 2 && B.Meta.profile.am < am0 + 500, sk);
+  check('rateBonus rises with the level', near(C.rateBonus(), 1.04, 1e-9));
+
+  // the clock going back: no timer runs longer than its length, the bank does not move
+  C.upgrade(x.site); const ready = x.readyAt, bk = x.bank;
+  clock.now -= 3 * DAY; B.Meta.tick(clock.now);
+  check('clock back 3 days: the level timer is no longer than 24 h', x.readyAt - clock.now <= 24 * HOUR + 1000 && x.bank === bk, { left: x.readyAt - clock.now });
+  clock.now += 3 * DAY + 25 * HOUR; B.Meta.tick(clock.now);
+  check('and finishes after it', x.lvl === 3 && x.up == null);
+  check('level 3 is the top', !C.upgrade(x.site).ok);
+
+  // the save round trip
+  B.Meta.save();
+  const B2 = makeWorld({ storage, clock, extra: COLONY_SRC }); B2.Meta.init();
+  const y = B2.Meta.profile.colonies.list[0];
+  check('saved and loaded: the colony is the same', y && y.site === x.site && y.lvl === 3 && B2.G('Colonies').rateBonus() === C.rateBonus());
+  // and a game without colonies.js keeps the block as it is
+  B.Meta.save();
+  const B3 = makeWorld({ storage, clock }); B3.Meta.init(); B3.Meta.save();
+  const B4 = makeWorld({ storage, clock, extra: COLONY_SRC }); B4.Meta.init();
+  check('a game without colonies leaves the block alone', B4.Meta.profile.colonies && B4.Meta.profile.colonies.list.length === 1 && B4.Meta.profile.colonies.list[0].lvl === 3);
+  void before;
+}
+
 // ============================================================ run
 (async function main() {
   console.log(`Port Solace v2 sim-test  (${FILES.join(', ')})`);
   const tests = [testNewProfileAndTutorial, testHoppers, testOffline, testExpeditions, testMissions, testDaily, testRanks, testSectors, testExportImportAndReset, testMigration, testV1Sim, testStore, testConvoyAndMisc, testShippedPreset, testPlots, testAchievements, testLiveries, testMigrateScript, testImportPage, testGifts, testTreasuryStore, testRecovery, testFort];
+  tests.push(testColonies);
   for (const t of tests) {
     try { await t(); } catch (e) { results.fail++; results.failures.push(`${t.name}: threw ${e && e.stack}`); console.log(`  THREW ${e && e.stack}`); }
   }

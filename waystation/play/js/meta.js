@@ -86,6 +86,7 @@ const Meta = {
     if (typeof p.credits !== 'number' || !isFinite(p.credits)) p.credits = p.sectors[p.activeSector].credits || 0;
     if (typeof p.am !== 'number' || !isFinite(p.am)) p.am = 0;
     if (typeof Battle !== 'undefined' && Battle.on) Battle.fixup(p, now);   /*bt:fixup*/ // battles (battle.js): profile.battle, defaults only
+    if (typeof Colonies !== 'undefined' && Colonies.on) Colonies.fixup(p, now);   /*col:fixup*/ // colonies (colonies.js): profile.colonies, defaults only
     return p;
   },
 
@@ -499,7 +500,7 @@ const Meta = {
 
   // ---------------------------------------------------------- 4.2 hoppers (banks)
   // rank 3 (in place of Collect all, now open to all): a little of the rank 5 bonus; rank 5: all of it
-  _rateBonus() { const L = this.rank.level, region = 1 + 0.08 * (Sim.regionIndex ? Sim.regionIndex() : 0); return region * (L >= 5 ? 1 + ECON.rankRateBonus : L >= 3 ? 1 + ECON.rankRateBonus * 0.4 : 1); },
+  _rateBonus() { const L = this.rank.level, region = 1 + 0.08 * (Sim.regionIndex ? Sim.regionIndex() : 0); return region * (L >= 5 ? 1 + ECON.rankRateBonus : L >= 3 ? 1 + ECON.rankRateBonus * 0.4 : 1) * (typeof Colonies !== 'undefined' && Colonies.on ? Colonies.rateBonus() : 1); },   /*col:bonus*/ // each colony level: +2% (colonies.js)
   _rate(def, lvl) { return (def.rate || 0) * TIMERS.RATE_MUL[clamp(lvl, 1, 3) - 1] * this._rateBonus(); },
   _cap(def, lvl) { return Math.round(this._rate(def, lvl) * TIMERS.CAP_MINUTES[clamp(lvl, 1, 3) - 1]); },
   totalRate() {                              // active station, credits per real minute
@@ -903,7 +904,8 @@ const Meta = {
     const T = Sim.totals();
     if (!T.counts[EXPEDITIONS.requires]) return { ok: false, id: null, why: 'Needs a Docking Bay' };
     const slots = this.expeditionSlots(T), open = this._openExpeditions();
-    if (open.length >= slots) return { ok: false, id: null, why: slots === 1 ? 'The expedition slot is busy' : `All ${slots} expedition slots are busy` };
+    /*col:slots*/ const busy = typeof Colonies !== 'undefined' && Colonies.on ? Colonies.busySlots() : 0;   // a founding voyage holds a slot (colonies.js)
+    if (open.length + busy >= slots) return { ok: false, id: null, why: slots === 1 ? 'The expedition slot is busy' : `All ${slots} expedition slots are busy` };
     const cost = this.expeditionCost(def);
     if (s.credits < cost) return { ok: false, id: null, why: `Needs ${fmt(cost)} credits`, cost };
     s.credits -= cost; Sim.earn(-cost, 'expeditions'); this._syncWallet();
@@ -1436,6 +1438,7 @@ const Meta = {
     if (ca !== this._convoyWas) { this._convoyWas = ca; Sim.emit('convoy', { active: ca, endsAt: this.convoy().endsAt }); }
     this.evalMissions(now);
     this._syncWallet();
+    if (typeof Colonies !== 'undefined' && Colonies.on) Colonies.tick(now);   /*col:tick*/ // founding voyages, levels, tribute, decisions (colonies.js)
     if (typeof Battle !== 'undefined' && Battle.on) Battle.tick(now);   /*bt:tick*/ // training, the season, results still to send
     if (now - a.lastSave >= TIMERS.AUTOSAVE_MS) this.save(now);
   },

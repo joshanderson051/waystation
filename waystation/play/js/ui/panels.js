@@ -878,9 +878,13 @@ const Panels = {
 
   // ---------------------------------------------------------- Expeditions (4.6, 5.2)
   expeditions(host, ctx) {
-    const F = frame(host, { id: 'expeditions', title: 'Expeditions', sub: '' }, ctx), sig = {};
+    /*col:tabs*/ const col = typeof Colonies !== 'undefined' && Colonies.on && typeof ColonyPanel !== 'undefined';   // a Colonies tab (ui/colonies.js)
+    let tab = 'voyages';
+    const F = frame(host, { id: 'expeditions', title: 'Expeditions', sub: '', tabs: col ? ColonyPanel.tabs() : null, tab }, ctx), sig = {};
     const render = () => {
       const s = ctx.state(); if (!s) return;
+      if (col && tab === 'colonies') { ColonyPanel.render(F, ctx, sig); return; }   /*col:render*/
+      if (col) ColonyPanel.badge(F);
       const T = Sim.totals(), slots = ctx.meta.slots(), list = ctx.meta.expeditions().filter(x => x.status !== 'claimed');
       const hasDock = (T.counts.dock || 0) > 0;
       F.setSub(`${slots.used} of ${slots.max} slot${slots.max === 1 ? '' : 's'} in use ${MID} ${hasDock ? 'docking bay ready' : `<span class="c-warn">${GLYPH.sq} needs a Docking Bay</span>`}`);
@@ -921,14 +925,17 @@ const Panels = {
       paint(F.body, h, sig, 'e', ctx.meta);
     };
     F.body.addEventListener('click', e => {
+      if (col && tab === 'colonies') { ColonyPanel.click(e, ctx, render); return; }   /*col:click*/
       const b = e.target.closest('button[data-act]'); if (!b || b.disabled) return;
       const act = b.dataset.act;
       if (act === 'launch') ctx.ui.launch(b.dataset.sector);
       else if (act === 'debrief') ctx.ui.debrief(b.dataset.exp, b);
       else if (act === 'instant') ctx.ui.instantReturn(b.dataset.exp);
     });
+    /*col:tab*/ const setTab = id => { tab = col && id === 'colonies' ? 'colonies' : 'voyages'; F.setTab(tab); render(); };
+    if (F.tabs) F.tabs.addEventListener('click', e => { const b = e.target.closest('.ptab'); if (b) { setTab(b.dataset.tab); ctx.sound.click(); } });
     render();
-    return { update() { tickTimers(F.body, ctx.meta); render(); }, destroy() { } };
+    return { update() { tickTimers(F.body, ctx.meta); render(); }, destroy() { }, setTab };
   },
 
   // ---------------------------------------------------------- Map (4.5, 5.2): SVG constellation + sector card

@@ -570,3 +570,135 @@ const ACHIEVEMENTS = [
   achDef('convoy_master', 'Convoy Master', 'Serve ships during Convoy windows.', 'ship', 'trade', 'convoyServed', [15, 100, 500]),
   achDef('impatient', 'Impatient', 'Finish timers with Antimatter.', 'am', 'profile', 'skips', [5, 50, 300]),
 ];
+
+// COLONIES.md: Colonies v1 - the words, the sites (real, era-correct names; the region gives the picture and the goods)
+// and the decisions' text. Read by colonies.js and ui/colonies.js; a world without this block has no colonies.
+const COLONIES = {
+  "words": {
+    "title": "Colonies",
+    "one": "colony",
+    "many": "colonies",
+    "found": "Found",
+    "settlers": "colonists",
+    "tribute": "Tribute",
+    "voyage": "Colony ship in transit",
+    "supply": "Send supplies",
+    "supplyVoyage": "Supply tender in transit",
+    "thriving": "Thriving",
+    "quiet": "Quiet",
+    "settling": "Building the domes",
+    "vesselFrom": "Supply tender from",
+    "site": "Planet",
+    "sites": "Planets under our sectors",
+    "lockedText": "Reach station level 3 and open a second sector. Then the planet under each open sector can take a colony.",
+    "openTitle": "Colonies are open",
+    "openText": "The planets under our sectors can take colonies now. Found one from the Expeditions panel: it pays tribute and lifts the income of Port Solace.",
+    "arrived": "The colonists have landed",
+    "quietText": "No supplies for two days: it pays half until a tender arrives.",
+    "hitText": "Half pay for a day after your answer.",
+    "bankFull": "{name}: the tribute bank is full",
+    "supplyDue": "{name} needs supplies",
+    "levelDone": "{name} reaches level {n}",
+    "landed": "Colonists landed at {name}"
+  },
+  "sites": [
+    {
+      "id": "varro_landing",
+      "name": "Varro Landing",
+      "region": "home",
+      "kind": "Terraced colony",
+      "good": "grain",
+      "opens": "region",
+      "history": "A temperate world below the home sector. The first domes went up on its river terraces."
+    },
+    {
+      "id": "sable_works",
+      "name": "Cinder Flats Works",
+      "region": "sable",
+      "kind": "Crater works",
+      "good": "ore",
+      "opens": "region",
+      "history": "A dark dust world under the Sable Drift. Its crater floors are rich in ore."
+    },
+    {
+      "id": "shardrock",
+      "name": "Shardrock Outpost",
+      "region": "kessler",
+      "kind": "Mining outpost",
+      "good": "crystals",
+      "opens": "region",
+      "history": "The Kessler Belt has no planet, so the colony is a mining outpost dug into its largest rock."
+    },
+    {
+      "id": "pelagia",
+      "name": "Pelagia Platform",
+      "region": "thessaly",
+      "kind": "Sea platform",
+      "good": "water",
+      "opens": "region",
+      "history": "An ocean world under Thessaly Deep. The colony floats on anchored platforms."
+    },
+    {
+      "id": "ember_rim",
+      "name": "Ember Rim",
+      "region": "marrow",
+      "kind": "Caldera colony",
+      "good": "alloy",
+      "opens": "region",
+      "history": "A volcanic world under the Marrow Verge. Forges run on the heat of its calderas."
+    },
+    {
+      "id": "halo_skyrig",
+      "name": "Halo Skyrig",
+      "region": "oros",
+      "kind": "Cloud rig",
+      "good": "tech",
+      "opens": "region",
+      "history": "A gas giant under the Oros Halo. The colony hangs in its upper clouds and skims gas."
+    },
+    {
+      "id": "keth_orchard",
+      "name": "Keth Orchard",
+      "region": "keth",
+      "kind": "Garden colony",
+      "good": "fruit",
+      "opens": "region",
+      "history": "A garden world under the Keth Meridian. Its colonists grow fruit for half the sector."
+    },
+    {
+      "id": "violet_hollow",
+      "name": "Violet Hollow",
+      "region": "aurelia",
+      "kind": "Twilight colony",
+      "good": "medicine",
+      "opens": "region",
+      "history": "A world circling the white dwarf of the Aurelia Gate. Its labs work in a long violet dusk."
+    }
+  ],
+  "events": {
+    "storm": {
+      "title": "Dust storm at {colony}",
+      "text": "A storm is burying the solar fields at {colony}. Pay for crews to clear them, or let the colony ride it out at half pay for a day.",
+      "yes": "Pay the crews",
+      "no": "Ride it out"
+    },
+    "envoys": {
+      "title": "Traders call at {colony}",
+      "text": "Free traders want to set up at {colony}. Send them grain as a welcome and they fill the tribute bank.",
+      "yes": "Send grain",
+      "no": "Turn them away"
+    },
+    "harvest": {
+      "title": "Bumper season at {colony}",
+      "text": "The colonists at {colony} want grain to plant a bigger crop. It keeps the colony thriving for another day.",
+      "yes": "Send grain",
+      "no": "Not this time"
+    },
+    "windfall": {
+      "title": "A find at {colony}",
+      "text": "Surveyors at {colony} found a rich seam. Sell the claim for credits, or keep what they dug up.",
+      "yes": "Sell the claim",
+      "no": "Keep the haul"
+    }
+  }
+};

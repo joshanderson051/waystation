@@ -1,0 +1,421 @@
+// ============================================================
+// BUILD THE AGES — colonies.js: Colonies v1 (bta-trees/IDEAS-1215.md section 3, "Version 1"). The same file runs in the
+// seven worlds and, copied by hand, in Port Solace.
+//
+// A colony is a few numbers in the save (profile.colonies), not a ninth region and not a second map. The home town founds
+// one at a site (COLONIES.sites in the world's data2.js): it pays money and goods, sends settlers from its residents on a
+// founding voyage that takes a voyage slot, and the colony then grows through three levels on timers (4, 12 and 24 hours,
+// skippable like builds). A colony pays a steady tribute of money and one good of its region into a bank capped at
+// 8 hours, collected by a tap; every colony level adds 2% to the home town's income (Meta._rateBonus) and the colony
+// sends a named ship into the home harbour now and then. A supply voyage every 48 hours keeps it thriving; unsupplied
+// it is quiet and pays half. It is never raided, never destroyed and never lost. Now and then it asks for a decision
+// (a storm, envoys, a bad harvest, a windfall): every answer is a cost or a gain, none takes the colony away.
+//
+// The world's wording lives in COLONIES.words, the sites and their history in COLONIES.sites, the decisions' text in
+// COLONIES.events. A world without COLONIES runs exactly as before: Colonies.on is false and every hook is a no-op.
+//
+// Time: Meta.now() (the wall clock), as build timers use, so everything goes on while the game is closed. No Math.random
+// here: a seeded test run (sim-test's pacing bot) must not change course because this file exists. The only draw from
+// it is Sim.spawnShip, and only for a player who has a thriving colony.
+//
+// Exports (global): Colonies
+// ============================================================
+'use strict';
+
+const Colonies = (() => {
+  const D = typeof COLONIES !== 'undefined' && COLONIES && Array.isArray(COLONIES.sites) && COLONIES.sites.length ? COLONIES : null;
+  const off = { on: false, fixup() { }, tick() { }, rateBonus() { return 1; }, busySlots() { return 0; }, timers() { return []; }, badge() { return 0; } };
+  if (!D) return off;
+
+  const MIN = 60e3, HOUR = 3600e3;
+  // The rules, the same in every game unless a world's COLONIES.rules says otherwise.
+  const R = Object.assign({
+    unlockLevel: 3,          // the best town level the realm has reached ...
+    unlockRegions: 2,        // ... and how many regions are open (home included)
+    slotLevels: [3, 4, 5],   // one colony at town level 3, a second at 4, a third at the top level (5)
+    foundMinutes: 120,       // the founding voyage
+    levelHours: [4, 12, 24], // settling (to level 1), then to level 2 and to level 3
+    bankHours: 8,            // the tribute bank holds this many hours
+    supplyHours: 48,         // a supply voyage keeps a colony thriving this long
+    supplyMinutes: 30,       // the supply voyage itself (it takes no voyage slot)
+    quietMul: 0.5,           // an unsupplied colony pays this share
+    bonusPerLevel: 0.02,     // each colony level adds this to the home town's income
+    settlers: 20,            // residents who leave on the founding voyage
+    foundCost: 50,           // money to found: this many times the region's voyage cost
+    levelCostMul: [2, 5],    // to level 2 and to level 3: this many times the founding cost (like buildings)
+    tributeDiv: 20,          // money per minute at level 1: the region's voyage cost divided by this
+    goodsPerHour: 6,         // the colony's good per hour at level 1
+    foundGoods: { grain: 30, alloy: 15 },   // shipped with the settlers; what the town lacks is bought at market price
+    supplyGoods: { grain: 10 },
+    supplyCost: 2,           // and money: this many times the region's voyage cost
+    shipEveryMinutes: 120,   // a thriving colony's ship calls at the home harbour this often while the game is open
+    eventHours: [24, 48],    // a decision comes every day or two
+  }, D.rules || {});
+  const RATE_MUL = (typeof TIMERS !== 'undefined' && TIMERS.RATE_MUL) || [1, 1.6, 2.4];
+  const W = Object.assign({
+    title: 'Colonies', one: 'colony', many: 'colonies', found: 'Found', settlers: 'settlers', tribute: 'Tribute',
+    voyage: 'Founding voyage', supply: 'Send supplies', supplyVoyage: 'Supplies on the way', thriving: 'Thriving', quiet: 'Quiet',
+    settling: 'Settling', vesselFrom: 'Supply tender from', site: 'Site', sites: 'Sites',
+    lockedText: 'Grow the home station and open a second sector to found colonies.',
+    openTitle: 'Colonies are open', openText: 'Found a colony from the Expeditions panel. It pays tribute and raises the income of the home station.',
+    arrived: 'The settlers have landed', quietText: 'No supplies for two days: it pays half until supplies arrive.', hitText: 'Half pay for a day after your answer.',
+    bankFull: '{name}: the tribute bank is full', supplyDue: '{name} needs supplies', levelDone: '{name} reaches level {n}', landed: 'Settlers landed at {name}',
+  }, D.words || {});
+  const SITES = D.sites.filter(s => s && typeof s.id === 'string' && typeof s.name === 'string' && typeof SECTORS !== 'undefined' && SECTORS[s.region]);
+  const SITE = {}; for (const s of SITES) SITE[s.id] = s;
+  const KINDS = ['storm', 'envoys', 'harvest', 'windfall'];
+  // what each answer does; the words are the world's (COLONIES.events). Minutes are minutes of the colony's full tribute.
+  const EFFECT = {
+    storm: { yes: { pay: 60 }, no: { quiet: 24 } },
+    envoys: { yes: { goods: 10, bank: 120 }, no: {} },
+    harvest: { yes: { goods: 15, thrive: 24 }, no: { quiet: 24 } },
+    windfall: { yes: { money: 90 }, no: { good: 30 } },
+  };
+
+  const now = () => Meta.now();
+  const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
+  const num = (v, d = 0) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
+  const fill = (t, o) => String(t || '').replace(/\{(\w+)\}/g, (m, k) => (o[k] != null ? o[k] : m));
+  const hash = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; };
+  const emit = (kind, data) => Sim.emit('colony', Object.assign({ kind }, data || {}));
+  const P = () => (Meta.profile && Meta.profile.colonies) || null;
+
+  // ---------------------------------------------------------------- the save (profile.colonies), defaults only
+  const fresh = () => ({ v: 1, list: [], told: 0, stats: { founded: 0, collected: 0, goods: 0, supplied: 0, decisions: 0, levels: 0 } });
+  // Called from Meta._fixup on every load, import and cloud pull. A save from before colonies gets the defaults; what is
+  // there is cleaned so nothing below doubts it. profile.v stays 2. A colony is never dropped for want of a slot.
+  function fixup(p, t) {
+    t = t || Date.now();
+    const F = fresh(), c = isObj(p.colonies) ? p.colonies : (p.colonies = F);
+    if (c.v !== 1) c.v = 1;
+    if (!Array.isArray(c.list)) c.list = [];
+    if (!isObj(c.stats)) c.stats = F.stats;
+    for (const k in F.stats) c.stats[k] = Math.max(0, Math.floor(num(c.stats[k])));
+    c.told = Math.max(0, num(c.told));
+    const seen = new Set();
+    c.list = c.list.filter(x => isObj(x) && SITE[x.site] && !seen.has(x.site) && seen.add(x.site)).slice(0, 8);
+    for (const x of c.list) {
+      x.region = SITE[x.site].region;
+      if (!['voyage', 'settled'].includes(x.status)) x.status = 'settled';
+      x.lvl = Math.max(0, Math.min(3, Math.floor(num(x.lvl))));
+      x.up = x.up == null ? null : Math.max(1, Math.min(3, Math.floor(num(x.up, x.lvl + 1))));
+      if (x.up != null && x.up <= x.lvl) x.up = null;
+      for (const k of ['foundedAt', 'arriveAt', 'at', 'suppliedUntil', 'shipAt', 'eventAt']) x[k] = num(x[k], t);
+      x.quietUntil = Math.max(0, num(x.quietUntil));     // half pay after a no to a storm or a harvest
+      for (const k of ['bank', 'goods']) x[k] = Math.max(0, num(x[k]));
+      x.readyAt = x.readyAt == null ? null : num(x.readyAt, t);
+      x.totalMs = Math.max(0, num(x.totalMs));
+      x.supplyAt = Math.max(0, num(x.supplyAt));
+      x.events = Math.max(0, Math.floor(num(x.events)));
+      if (x.event != null && !(isObj(x.event) && KINDS.includes(x.event.kind))) x.event = null;
+      if (x.status === 'settled' && x.lvl === 0 && x.up == null) { x.up = 1; x.readyAt = t; x.totalMs = 0; }   // a colony that lost its timer finishes settling
+      if (x.shipAt < t + 10 * MIN) x.shipAt = t + 10 * MIN;   // no burst of ships straight after a load
+    }
+  }
+
+  // ---------------------------------------------------------------- reading the rules
+  const regionDef = x => SECTORS[(SITE[x.site || x.id] || x).region];
+  const voyageCost = def => (typeof Meta.expeditionCost === 'function' ? Meta.expeditionCost(def) : 400 * (1 + 0.5 * (def.index || 0)));
+  const foundCost = site => Math.round(voyageCost(SECTORS[site.region]) * R.foundCost / 50) * 50;
+  const levelCost = (site, toLvl) => Math.round(foundCost(site) * R.levelCostMul[Math.max(0, Math.min(1, toLvl - 2))] / 50) * 50;
+  const fullRate = x => voyageCost(regionDef(x)) / R.tributeDiv * RATE_MUL[Math.max(1, Math.min(3, x.lvl)) - 1];        // money per minute
+  const goodsRate = x => R.goodsPerHour / 60 * RATE_MUL[Math.max(1, Math.min(3, x.lvl)) - 1];                            // units per minute
+  const goodOf = site => { const def = SECTORS[site.region], gs = (def && def.lootGoods) || ['grain']; return site.good && typeof GOODS !== 'undefined' && GOODS[site.good] ? site.good : gs[Math.abs(site.goodIndex | 0) % gs.length]; };
+  const capOf = x => ({ money: Math.round(fullRate(x) * R.bankHours * 60), goods: Math.round(goodsRate(x) * R.bankHours * 60) });
+  const thriving = (x, t = now()) => t < x.suppliedUntil && t >= (x.quietUntil || 0);
+  const levelMs = toLvl => Math.round(R.levelHours[Math.max(1, Math.min(3, toLvl)) - 1] * HOUR);
+
+  function realm() {
+    const p = Meta.profile; if (!p) return { level: 1, regions: 1 };
+    return { level: Meta.bestLevel(), regions: (p.unlocked || []).length };
+  }
+  function open() { const r = realm(); return r.level >= R.unlockLevel && r.regions >= R.unlockRegions; }
+  function slots() { if (!open()) return 0; const L = realm().level; return R.slotLevels.filter(l => L >= l).length; }
+  function siteOpen(site, i) {
+    const p = Meta.profile; if (!p) return { ok: false, why: '' };
+    if (site.own || site.opens === 'region') return p.unlocked.includes(site.region) ? { ok: true } : { ok: false, why: `Open ${SECTORS[site.region].name} first` };
+    const need = Math.max(R.unlockRegions, i);          // the first three sites come with colonies; each later one wants one more open region
+    return p.unlocked.length >= need ? { ok: true } : { ok: false, why: `Needs ${need} sectors open` };
+  }
+
+  // ---------------------------------------------------------------- the clock: accrue, settle timers
+  // Tribute from x.at to t: full while thriving, quietMul after; capped at the bank's size.
+  function accrue(x, t) {
+    if (x.status !== 'settled' || x.lvl < 1) { x.at = t; return; }
+    const from = Math.min(x.at, t), cap = capOf(x);
+    // full pay only while supplied and past any half-pay day from a decision
+    const fullFrom = Math.max(from, x.quietUntil || 0), fullTo = Math.min(t, x.suppliedUntil);
+    const minFull = Math.max(0, fullTo - fullFrom) / MIN, minQuiet = (t - from) / MIN - minFull;
+    const k = minFull + minQuiet * R.quietMul;
+    if (x.bank < cap.money) x.bank = Math.min(cap.money, x.bank + fullRate(x) * k);
+    if (x.goods < cap.goods) x.goods = Math.min(cap.goods, x.goods + goodsRate(x) * k);
+    x.at = t;
+  }
+  function settle(t) {
+    const c = P(); if (!c) return;
+    for (const x of c.list) {
+      // the clock went back: no timer runs longer than its whole length
+      if (x.status === 'voyage' && x.arriveAt - t > R.foundMinutes * MIN + 1000) x.arriveAt = t + R.foundMinutes * MIN;
+      if (x.readyAt != null && x.totalMs > 0 && x.readyAt - t > x.totalMs + 1000) x.readyAt = t + x.totalMs;
+      if (x.supplyAt && x.supplyAt - t > R.supplyMinutes * MIN + 1000) x.supplyAt = t + R.supplyMinutes * MIN;
+      if (x.at > t) x.at = t;
+      if (x.status === 'voyage' && x.arriveAt <= t) {
+        x.status = 'settled'; x.lvl = 0; x.up = 1; x.at = x.arriveAt;
+        x.totalMs = levelMs(1); x.readyAt = x.arriveAt + x.totalMs; x.suppliedUntil = x.arriveAt + R.supplyHours * HOUR;
+        x.eventAt = x.arriveAt + R.eventHours[0] * HOUR + (hash(x.site) % Math.max(1, (R.eventHours[1] - R.eventHours[0]))) * HOUR;
+        Meta._dirty();
+        emit('arrived', { site: x.site, at: x.arriveAt });
+      }
+      if (x.status !== 'settled') continue;
+      if (x.readyAt != null && x.readyAt <= t) {
+        accrue(x, x.readyAt);                              // the old level up to the moment the new one starts
+        const was = x.lvl; x.lvl = x.up || x.lvl + 1; x.up = null; x.readyAt = null; x.totalMs = 0;
+        if (x.lvl > was) c.stats.levels++;
+        Meta._dirty();
+        emit('level', { site: x.site, lvl: x.lvl });
+      }
+      if (x.supplyAt && x.supplyAt <= t) {
+        accrue(x, x.supplyAt);
+        x.suppliedUntil = Math.max(x.suppliedUntil, x.supplyAt) + R.supplyHours * HOUR; x.supplyAt = 0;
+        Meta._dirty();
+        emit('supplied', { site: x.site });
+      }
+      accrue(x, t);
+      if (!x.event && x.lvl >= 1 && t >= x.eventAt) {
+        const n = x.events + 1;
+        x.event = { kind: KINDS[(hash(`${x.site}:${n}`) + n) % KINDS.length], n, at: t };
+        Meta._dirty();
+        emit('event', { site: x.site, event: x.event.kind });
+      }
+    }
+  }
+  // the named ships: while the game is open, a thriving colony's ship calls at the active town now and then
+  function ships(t) {
+    const c = P(); if (!c || !Sim.state || typeof Sim.spawnShip !== 'function') return;
+    for (const x of c.list) {
+      if (x.status !== 'settled' || x.lvl < 1 || !thriving(x, t) || t < x.shipAt) continue;
+      x.shipAt = t + R.shipEveryMinutes * MIN;
+      try {
+        const ship = Sim.spawnShip();
+        if (ship) { ship.captain = `${W.vesselFrom} ${SITE[x.site].name}`; ship.colony = x.site; }
+      } catch (e) { /* a town that cannot take a ship now: the next call comes on time */ }
+    }
+  }
+
+  let lastTick = 0;
+  function tick(t) {
+    const c = P(); if (!c) return;
+    if (t - lastTick < 1000 && t >= lastTick) return;
+    lastTick = t;
+    if (!c.told && open()) {                                // once, the moment colonies open: the game says so (ui/colonies.js)
+      c.told = t; Meta._dirty();
+      if (Sim.state) Sim.log(W.openText, 'good');
+      emit('open', {});
+    }
+    settle(t);
+    ships(t);
+  }
+
+  // ---------------------------------------------------------------- what the town pays with
+  // Goods come from the active town's stock; what it lacks is bought at market price. -> { goods: [{good, qty, have}], money }
+  function goodsBill(want) {
+    const s = Sim.state, out = { goods: [], money: 0 };
+    for (const g in want) {
+      if (typeof GOODS !== 'undefined' && !GOODS[g]) continue;
+      const qty = want[g], have = Math.max(0, Math.min(qty, Math.floor((s && s.stock && s.stock[g]) || 0)));
+      out.goods.push({ good: g, qty, have });
+      if (qty > have) out.money += Math.round((qty - have) * (typeof Sim.effPrice === 'function' ? Sim.effPrice(g) : 10));
+    }
+    return out;
+  }
+  function payBill(bill) { const s = Sim.state; for (const g of bill.goods) s.stock[g.good] -= g.have; }
+  function spend(n, why) {
+    const s = Sim.state; if (!s) return false;
+    n = Math.round(n); if (n <= 0) return true;
+    if (s.credits < n) return false;
+    s.credits -= n; Sim.earn(-n, why); Meta._syncWallet(); return true;
+  }
+
+  // ---------------------------------------------------------------- the read model (ui/colonies.js reads only this)
+  function view() {
+    const c = P(), t = now(), r = realm(), n = slots();
+    const list = c ? c.list : [];
+    const out = { open: open(), realm: r, need: { level: R.unlockLevel, regions: R.unlockRegions }, slots: n, used: list.length, bonus: rateBonus() - 1, words: W, rules: R, colonies: [], sites: [] };
+    for (const x of list) {
+      const site = SITE[x.site], cap = capOf(x), up = x.lvl >= 1 && x.lvl < 3 && x.up == null ? x.lvl + 1 : null;
+      out.colonies.push({
+        id: x.site, site, def: SECTORS[site.region], status: x.status, lvl: x.lvl, up: x.up, good: goodOf(site),
+        arriveAt: x.arriveAt, readyAt: x.readyAt, totalMs: x.status === 'voyage' ? R.foundMinutes * MIN : x.totalMs,
+        bank: Math.floor(x.bank), goods: Math.floor(x.goods), cap, full: x.lvl >= 1 && x.bank >= cap.money - 0.5,
+        rate: x.lvl >= 1 ? fullRate(x) * (thriving(x, t) ? 1 : R.quietMul) : 0, thriving: thriving(x, t), suppliedUntil: x.suppliedUntil, hitUntil: t < (x.quietUntil || 0) && t < x.suppliedUntil ? x.quietUntil : 0,
+        supplyAt: x.supplyAt, canSupply: canSupply(x, t), supplyBill: supplyBill(x),
+        next: up ? { lvl: up, cost: levelCost(site, up), ms: levelMs(up) } : null,
+        skipAM: skipAM(x, t), event: x.event ? Object.assign({ kind: x.event.kind }, (D.events || {})[x.event.kind] || {}) : null,
+      });
+    }
+    const have = new Set(list.map(x => x.site));
+    SITES.forEach((site, i) => {
+      if (have.has(site.id)) return;
+      const chk = siteOpen(site, i);
+      out.sites.push({ id: site.id, site, def: SECTORS[site.region], good: goodOf(site), open: chk.ok, why: chk.why, cost: foundCost(site), bill: goodsBill(R.foundGoods), settlers: R.settlers, ms: R.foundMinutes * MIN, can: canFound(site.id) });
+    });
+    return out;
+  }
+  const skipAM = (x, t) => {
+    const end = x.status === 'voyage' ? x.arriveAt : x.readyAt != null ? x.readyAt : null;
+    return end == null ? 0 : Meta.skipCost(end - t);
+  };
+  const canSupply = (x, t) => x.status === 'settled' && !x.supplyAt && x.suppliedUntil - t < R.supplyHours * HOUR / 2;
+  const supplyBill = x => { const b = goodsBill(R.supplyGoods); b.money += Math.round(voyageCost(regionDef(x)) * R.supplyCost); return b; };
+
+  // ---------------------------------------------------------------- actions (each returns { ok, why })
+  function canFound(id) {
+    const site = SITE[id], c = P(), s = Sim.state;
+    if (!site || !c || !s) return { ok: false, why: 'Unknown site' };
+    if (!open()) return { ok: false, why: W.lockedText };
+    if (c.list.some(x => x.site === id)) return { ok: false, why: 'Already founded' };
+    const i = SITES.indexOf(site), chk = siteOpen(site, i); if (!chk.ok) return chk;
+    if (c.list.length >= slots()) return { ok: false, why: c.list.length >= R.slotLevels.length ? `All ${R.slotLevels.length} ${W.many} founded` : `Reach station level ${R.slotLevels[c.list.length]} for another` };
+    const T = Sim.totals(), free = (typeof Meta.expeditionSlots === 'function' ? Meta.expeditionSlots(T) : 1) - Meta._openExpeditions().length - busySlots();
+    if (free <= 0) return { ok: false, why: 'No free expedition slot' };
+    if ((s.residents || 0) < R.settlers) return { ok: false, why: `Needs ${R.settlers} residents here` };
+    const bill = goodsBill(R.foundGoods), total = foundCost(site) + bill.money;
+    if (s.credits < total) return { ok: false, why: `Needs ${Fmt0(total)} credits` };
+    return { ok: true, cost: total, bill };
+  }
+  const Fmt0 = n => (typeof Fmt !== 'undefined' && Fmt.n ? Fmt.n(n) : String(Math.round(n)));
+
+  function found(id) {
+    const chk = canFound(id); if (!chk.ok) return chk;
+    const c = P(), s = Sim.state, t = now(), site = SITE[id];
+    if (!spend(chk.cost, 'colonies')) return { ok: false, why: 'Not enough credits' };
+    payBill(chk.bill);
+    s.residents = Math.max(0, (s.residents || 0) - R.settlers);
+    c.list.push({ site: id, region: site.region, status: 'voyage', foundedAt: t, arriveAt: t + R.foundMinutes * MIN, lvl: 0, up: null, readyAt: null, totalMs: 0,
+      bank: 0, goods: 0, at: t, suppliedUntil: t, supplyAt: 0, shipAt: t + R.shipEveryMinutes * MIN, eventAt: t + 48 * HOUR, event: null, events: 0 });
+    c.stats.founded++;
+    Sim.log(`${W.voyage}: ${R.settlers} ${W.settlers} leave for ${site.name}.`, '');
+    Meta._dirty(); emit('founded', { site: id }); Sim.emit('change'); Meta.save();
+    return { ok: true, cost: chk.cost };
+  }
+
+  function collect(id) {
+    const c = P(), x = c && c.list.find(y => y.site === id); if (!x || !Sim.state) return { ok: false, why: 'Nothing to collect' };
+    accrue(x, now());
+    const money = Math.floor(x.bank), qty = Math.floor(x.goods), good = goodOf(SITE[id]);
+    if (money < 1 && qty < 1) return { ok: false, why: 'The bank is empty' };
+    x.bank -= money; x.goods -= qty;
+    let brokered = 0;
+    if (qty > 0) brokered = Meta._stow([{ good, qty }]);
+    if (money > 0) { Sim.state.credits += money; Sim.earn(money, 'colonies'); }
+    Meta._syncWallet();
+    c.stats.collected += money; c.stats.goods += qty;
+    Meta._dirty(); emit('collected', { site: id, money, qty, good }); Sim.emit('change');
+    return { ok: true, money, qty, good, brokered };
+  }
+  function collectAll() {
+    const c = P(); if (!c) return { ok: false, money: 0, qty: 0 };
+    let money = 0, qty = 0;
+    for (const x of c.list) { const r = collect(x.site); if (r.ok) { money += r.money; qty += r.qty; } }
+    return { ok: money > 0 || qty > 0, money, qty };
+  }
+
+  function upgrade(id) {
+    const c = P(), x = c && c.list.find(y => y.site === id), s = Sim.state;
+    if (!x || !s) return { ok: false, why: 'Unknown colony' };
+    if (x.status !== 'settled' || x.lvl < 1) return { ok: false, why: 'Still settling' };
+    if (x.up != null) return { ok: false, why: 'Already growing' };
+    if (x.lvl >= 3) return { ok: false, why: 'Already at level 3' };
+    const to = x.lvl + 1, cost = levelCost(SITE[id], to);
+    if (s.credits < cost) return { ok: false, why: `Needs ${Fmt0(cost)} credits` };
+    accrue(x, now());
+    spend(cost, 'colonies');
+    const t = now(); x.up = to; x.totalMs = levelMs(to); x.readyAt = t + x.totalMs;
+    Meta._dirty(); emit('growing', { site: id, lvl: to }); Sim.emit('change'); Meta.save();
+    return { ok: true, cost, ms: x.totalMs };
+  }
+
+  function skip(id) {
+    const c = P(), x = c && c.list.find(y => y.site === id); if (!x) return { ok: false, why: 'Unknown colony' };
+    const t = now(), cost = skipAM(x, t);
+    if (!cost) return { ok: false, why: 'Nothing to skip' };
+    if (!Meta.spendAM(cost, 'skip colony')) return { ok: false, cost, why: 'Not enough Antimatter' };
+    Meta.profile.stats.skips++;
+    if (x.status === 'voyage') x.arriveAt = t; else x.readyAt = t;
+    lastTick = 0; settle(t);
+    Sim.emit('change'); Meta.save();
+    return { ok: true, cost };
+  }
+
+  function supply(id) {
+    const c = P(), x = c && c.list.find(y => y.site === id), s = Sim.state, t = now();
+    if (!x || !s) return { ok: false, why: 'Unknown colony' };
+    if (x.supplyAt) return { ok: false, why: W.supplyVoyage };
+    if (!canSupply(x, t)) return { ok: false, why: `${W.thriving} for now` };
+    const bill = supplyBill(x);
+    if (s.credits < bill.money) return { ok: false, why: `Needs ${Fmt0(bill.money)} credits` };
+    spend(bill.money, 'colonies'); payBill(bill);
+    accrue(x, t);
+    x.supplyAt = t + R.supplyMinutes * MIN;
+    c.stats.supplied++;
+    Meta._dirty(); emit('supply', { site: id }); Sim.emit('change'); Meta.save();
+    return { ok: true, cost: bill.money, at: x.supplyAt };
+  }
+
+  // a decision: yes or no. Nothing here takes the colony away.
+  function decide(id, yes) {
+    const c = P(), x = c && c.list.find(y => y.site === id), s = Sim.state, t = now();
+    if (!x || !x.event || !s) return { ok: false, why: 'Nothing to decide' };
+    const E = EFFECT[x.event.kind][yes ? 'yes' : 'no'], full = fullRate(x), out = { ok: true, kind: x.event.kind, yes: !!yes, money: 0, qty: 0, paid: 0 };
+    accrue(x, t);
+    if (E.pay) { const cost = Math.round(full * E.pay); if (s.credits < cost) return { ok: false, why: `Needs ${Fmt0(cost)} credits` }; spend(cost, 'colonies'); out.paid = cost; }
+    if (E.goods) { const bill = goodsBill({ grain: E.goods }); if (s.credits < bill.money) return { ok: false, why: `Needs ${Fmt0(bill.money)} credits` }; spend(bill.money, 'colonies'); payBill(bill); out.paid += bill.money; }
+    if (E.bank) x.bank += Math.round(full * E.bank);
+    if (E.thrive) x.suppliedUntil = Math.max(x.suppliedUntil, t) + E.thrive * HOUR;
+    if (E.quiet) x.quietUntil = Math.max(x.quietUntil || 0, t + E.quiet * HOUR);
+    if (E.money) { out.money = Math.round(full * E.money); s.credits += out.money; Sim.earn(out.money, 'colonies'); }
+    if (E.good) { out.qty = E.good; Meta._stow([{ good: goodOf(SITE[id]), qty: E.good }]); }
+    Meta._syncWallet();
+    x.events++; x.event = null;
+    x.eventAt = t + (R.eventHours[0] + (hash(`${x.site}#${x.events}`) % Math.max(1, R.eventHours[1] - R.eventHours[0]))) * HOUR;
+    c.stats.decisions++;
+    Meta._dirty(); emit('decided', { site: id, yes: !!yes }); Sim.emit('change'); Meta.save();
+    return out;
+  }
+
+  // ---------------------------------------------------------------- hooks the rest of the game calls
+  function rateBonus() {
+    const c = P(); if (!c) return 1;
+    let lv = 0; for (const x of c.list) if (x.status === 'settled') lv += x.lvl;
+    return 1 + R.bonusPerLevel * lv;
+  }
+  function busySlots() { const c = P(); return c ? c.list.filter(x => x.status === 'voyage').length : 0; }
+  // notify.js: the colonies' timers in the push list, under kinds the push Worker already knows (no Worker change)
+  function timers() {
+    const c = P(); if (!c) return [];
+    const out = [], t = now();
+    for (const x of c.list) {
+      const name = SITE[x.site].name;
+      if (x.status === 'voyage') { out.push({ id: `colony:${x.site}:voyage`, kind: 'expedition', title: fill(W.landed, { name }), dueAt: x.arriveAt }); continue; }
+      if (x.readyAt != null) out.push({ id: `colony:${x.site}:level`, kind: 'upgrade', title: fill(W.levelDone, { name, n: x.up || x.lvl + 1 }), dueAt: x.readyAt });
+      if (x.supplyAt) out.push({ id: `colony:${x.site}:supply`, kind: 'expedition', title: fill(W.supplyDue, { name }), dueAt: Math.max(x.suppliedUntil, x.supplyAt) + R.supplyHours * HOUR });
+      else if (x.suppliedUntil > t) out.push({ id: `colony:${x.site}:supply`, kind: 'expedition', title: fill(W.supplyDue, { name }), dueAt: x.suppliedUntil });
+      if (x.lvl >= 1) {
+        const cap = capOf(x), left = cap.money - x.bank, rate = fullRate(x) * (thriving(x, t) ? 1 : R.quietMul);
+        if (left > 0 && rate > 0) out.push({ id: `colony:${x.site}:bank`, kind: 'expedition', title: fill(W.bankFull, { name }), dueAt: t + Math.ceil(left / rate) * MIN });
+      }
+    }
+    return out;
+  }
+  // how many colonies want a tap: a full bank, a decision, supplies due, a level ready to start
+  function badge() {
+    const c = P(); if (!c) return 0;
+    const t = now(); let n = 0;
+    for (const x of c.list) { if (x.status !== 'settled') continue; const cap = capOf(x); if (x.event || (x.lvl >= 1 && x.bank >= cap.money * 0.5) || canSupply(x, t) && !thriving(x, t)) n++; }
+    return n;
+  }
+  function site(id) { return SITE[id] || null; }
+
+  Sim.on('colony', () => Meta._dirty());
+  return { on: true, rules: R, words: W, sites: SITES, fixup, tick, settle, view, open, slots, canFound, found, collect, collectAll, upgrade, skip, supply, decide, rateBonus, busySlots, timers, badge, site, goodOf };
+})();
