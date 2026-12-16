@@ -430,6 +430,19 @@ const Gifts = (() => {
     if (hidden()) hiddenAt = Date.now();
     restartTimer();
     checkNow();
+    // Release 1220: a city moves to an account only once that account's own cloud save carries it, so the first sync of each
+    // account here (its first push, or a conflict settled) checks in again at once instead of in up to ten minutes.
+    try {
+      if (typeof Account !== 'undefined' && Account && typeof Account.on === 'function') {
+        let syncedFor = null;
+        Account.on('synced', () => {
+          const u = Account.state && Account.state.user, id = u && u.id;
+          if (!id || id === syncedFor) return;
+          syncedFor = id;
+          checkNow({ again: true });
+        });
+      }
+    } catch (e) { /* no account module: nothing to wait for */ }
     return api;
   }
 

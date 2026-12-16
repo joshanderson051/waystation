@@ -147,10 +147,13 @@ const Notify = (() => {
   }
 
   // ---------------------------------------------------------- backend
+  // Release 1220: the push Worker takes a new subscription for a city linked to an account only from that account, so the
+  // account's sign-in goes along when there is one (the same header the store gets).
+  function bearer() { try { const h = typeof Account !== 'undefined' && Account && typeof Account.storeAuth === 'function' ? Account.storeAuth() : null; return h ? { authorization: h } : {}; } catch (e) { return {}; } }
   async function api(path, body, { keepalive } = {}) {
     const res = await fetch(config.apiBase + path, {
       method: body ? 'POST' : 'GET',
-      headers: body ? { 'content-type': 'application/json' } : {},
+      headers: body ? { 'content-type': 'application/json', ...(path === '/subscribe' ? bearer() : {}) } : {},
       body: body ? JSON.stringify(body) : undefined,
       mode: 'cors', credentials: 'omit', cache: 'no-store', keepalive: !!keepalive,
     });

@@ -657,7 +657,8 @@ const Store = (() => {
     if (!offersOn()) return { ok: false, why: 'no-backend' };
     const { level, region, rank } = standing();
     try {
-      const data = await callApi('/offers/start', { method: 'POST', body: { game: gameId(), playerId: playerId(), offer: String(id || ''), level, region, rank } });
+      // release 1220: a linked city's offer clock starts only for its own account (the store checks the sign-in)
+      const data = await callApi('/offers/start', { method: 'POST', body: { game: gameId(), playerId: playerId(), offer: String(id || ''), level, region, rank }, auth: true });
       offersMemo = { at: 0, key: '', list: null };   // the Store lists it from now on
       const offer = normaliseOffer(data && data.offer);
       return offer && offer.endsAt ? { ok: true, offer, started: !!data.started } : { ok: false, why: 'bad-offer' };
