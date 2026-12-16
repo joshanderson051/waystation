@@ -1570,7 +1570,7 @@ const Panels = {
       h += liveryRows();
       h += fold('motion', 'Motion and performance');
       if (folds.has('motion')) h += seg('motion', st.motion || 'auto', [['auto', 'System'], ['reduced', 'Reduced'], ['full', 'Full']], 'Motion');
-      h += seg('perf', st.perf == null ? 'auto' : st.perf, [['auto', 'Auto'], ['2', 'High'], ['1', 'Medium'], ['0', 'Low']], 'Effects tier').replace('Effects tier</span>', 'Effects tier<span data-fps></span></span>');   /*qa:H3fps*/ // the frame rate has its own element (fps() below): printed in the HTML it rebuilt the whole panel whenever it changed
+      if (folds.has('motion')) h += seg('perf', st.perf == null ? 'auto' : st.perf, [['auto', 'Auto'], ['2', 'High'], ['1', 'Medium'], ['0', 'Low']], 'Effects tier').replace('Effects tier</span>', 'Effects tier<span data-fps></span></span>');   /*qa:H3fps*/ // the frame rate has its own element (fps() below): printed in the HTML it rebuilt the whole panel whenever it changed
       if (folds.has('motion')) h += sw('perfTag', !!st.perfTag, 'Show performance readout', 'fps and tier in the context bar');
       h += fold('danger', 'Danger zone', 'Scrap or reset');
       if (folds.has('danger')) h += `<div class="actions"><button type="button" class="btn danger" data-act="scrap-station">${icon('scrap', 14)}<span>Scrap this station</span></button><button type="button" class="btn danger" data-act="reset-profile">${icon('bad', 14)}<span>Reset profile</span></button></div>` +
