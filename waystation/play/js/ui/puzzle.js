@@ -8,13 +8,13 @@
 // two pictures the game already ships.
 //
 // Strings are plain English in Port Solace's words and go through a world's lexicon at build time, like panels.js.
-// Exports (global): PuzzlePanel { html(), click(e, ctx, again), badge(), nextUp(items, now) }
+// Exports (global): PuzzlePanel { html(), click(e, ctx, again), badge(), nextUp(items, now), summary() }
 // ============================================================
 'use strict';
 
 const PuzzlePanel = (() => {
   const on = () => typeof Puzzle !== 'undefined' && !!Puzzle && Puzzle.on === true;
-  if (!on()) return { html() { return ''; }, click() { return false; }, badge() { return 0; }, nextUp() { } };
+  if (!on()) return { html() { return ''; }, click() { return false; }, badge() { return 0; }, nextUp() { }, summary() { return null; } };
   const MIDDOT = typeof GLYPH !== 'undefined' ? GLYPH.mid : '·';
   const bw = (k, d) => (typeof Battle !== 'undefined' && Battle && Battle.on && typeof Battle.word === 'function' ? Battle.word(k, d) : d);
   const LABEL = {
@@ -58,7 +58,7 @@ const PuzzlePanel = (() => {
     const fresh = new Set(seen >= 0 && v.got > seen ? v.opened.slice(seen) : []);   // opened since the last drawing: they play their uncover
     const fg = url('modules', v.pic.lvl === 3 ? `${v.pic.mod}@3` : v.pic.mod, 512), bg = url('sectors', v.pic.region, 512);
     const title = `${esc(v.pic.name)}${v.pic.place ? ` ${MIDDOT} ${esc(v.pic.place)}` : ''}`;
-    let h = shelf('Picture of the week', `ends in ${countdown(v.endsAt)}`, { hue: 'var(--amber)', attrs: ' data-pz' });
+    let h = shelf('Picture of the week', `ends in ${countdown(v.endsAt)}`, { first: true, hue: 'var(--amber)', attrs: ' data-pz' });
     h += `<div class="lo-head" style="--hue:var(--amber)"><span class="lo-ic">${icon('award', 24)}</span><div><div class="lo-t">${v.got} of ${v.total} pieces</div>` +
       `<div class="lo-s">Pieces come from ordinary play: up to ${v.today.cap} a day, one for each kind below. Finish the picture for <b>${Fmt.n(v.prize.credits)} credits</b> and <b>${v.prize.am} AM</b>.</div></div></div>`;
     const done = v.got >= v.total;
@@ -91,6 +91,13 @@ const PuzzlePanel = (() => {
   }
 
   const badge = () => { try { return Puzzle.claimable(); } catch (e) { return 0; } };
+  // the Events summary's card (UX 1219): one line of status, and whether the prize waits
+  function summary() {
+    if (!on() || !Puzzle.unlocked()) return null;
+    const v = Puzzle.view(); if (!v) return null;
+    const pr = v.prize;
+    return { line: pr.ready ? 'Every piece found: the prize waits' : pr.claimed ? 'Finished this week' : `${v.got} of ${v.total} pieces ${MIDDOT} ${v.today.n} of ${v.today.cap} today`, ready: !!pr.ready };
+  }
   function nextUp(items, now) {
     if (!Puzzle.unlocked()) return;
     if (badge()) items.push({ at: now, icon: 'award', label: `Picture of the week ${MIDDOT} claim`, go: 'events', hue: 'amber', ready: true });
@@ -100,8 +107,8 @@ const PuzzlePanel = (() => {
   const ready = () => typeof UI !== 'undefined' && UI.started && !(typeof Tutorial !== 'undefined' && Tutorial && Tutorial.active);
   if (typeof Sim !== 'undefined') Sim.on('puzzle', d => {
     if (!d || !ready()) return;
-    if (d.kind === 'piece') UI.toast(d.n >= d.of ? 'Picture of the week: all pieces found. Claim the prize in Events.' : `Picture of the week: piece ${d.n} of ${d.of}`, 'gold', { icon: 'award', chip: 'Events', ms: 4200, action: { label: 'Show', fn: () => { try { UI.nextUpGo('events'); } catch (e) { /* the panel is the game's own */ } } } });
+    if (d.kind === 'piece') UI.toast(d.n >= d.of ? 'Picture of the week: all pieces found. Claim the prize in Events.' : `Picture of the week: piece ${d.n} of ${d.of}`, 'gold', { icon: 'award', chip: 'Events', ms: 4200, action: { label: 'Show', fn: () => { try { UI.nextUpGo('events'); if (typeof LiveOpsPanel !== 'undefined' && LiveOpsPanel.show) LiveOpsPanel.show('puzzle'); } catch (e) { /* the panel is the game's own */ } } } });
   });
 
-  return { html, click, badge, nextUp };
+  return { html, click, badge, nextUp, summary };
 })();
