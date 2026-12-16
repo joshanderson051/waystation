@@ -390,7 +390,8 @@ const Gifts = (() => {
       const done = [];
       for (let i = 0; i < ids.length; i += ACK_BATCH) {          // the worker reads at most 50 ids per ack
         const batch = ids.slice(i, i + ACK_BATCH);
-        const a = await post(base, '/gifts/ack', { playerId: pid, ids: batch });
+        // release 1220: a city linked to an account is acked only with that account's sign-in (the Worker checks it)
+        const a = await post(base, '/gifts/ack', { playerId: pid, ids: batch }, bearer());
         if (a.ok) done.push(...batch);
       }
       acked = done.length === ids.length;

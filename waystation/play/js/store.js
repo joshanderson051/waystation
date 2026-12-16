@@ -1078,7 +1078,8 @@ const Store = (() => {
     try {
       const pid = enc(playerId());
       const clean = email ? String(email).trim().toLowerCase() : '';
-      const data = await callApi(clean ? `/restore?email=${enc(clean)}&playerId=${pid}` : `/entitlements?playerId=${pid}`);
+      // release 1220: signed in, the request carries the account (a city linked to an account lists its purchases to it alone)
+      const data = await callApi(clean ? `/restore?email=${enc(clean)}&playerId=${pid}` : `/entitlements?playerId=${pid}`, { auth: true });
       // Signed in, a grant this profile has not recorded goes to the Treasury, never to this world: /entitlements and /restore
       // also list grants already deposited (from another device, or before this browser's record), and the deposit is
       // idempotent by session, so a duplicate answer says "already there" and nothing is applied here. A deposit that fails
