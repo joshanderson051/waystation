@@ -238,6 +238,9 @@ const Notify = (() => {
     bound = true;
     const s = sim();
     if (s && typeof s.on === 'function') for (const ev of EVENTS) s.on(ev, queue);
+    // release 1220: the service worker keeps the account's sign-in header for a renewed subscription; a sign-out clears it
+    // there (an empty header) and a sign-in hands over the new one
+    try { if (typeof Account !== 'undefined' && Account && typeof Account.on === 'function') for (const ev of ['signed-out', 'signed-in']) Account.on(ev, () => { if (local) tellWorker(); }); } catch (e) { /* no account module */ }
     if (hasDoc()) document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); else queue(); });
     if (hasWin()) window.addEventListener('pagehide', flush);
   }
