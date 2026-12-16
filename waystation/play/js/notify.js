@@ -148,15 +148,20 @@ const Notify = (() => {
 
   // ---------------------------------------------------------- backend
   // Release 1220: the push Worker takes a new subscription for a city linked to an account only from that account, so the
-  // account's sign-in goes along when there is one (the same header the store gets).
-  function bearer() { try { const h = typeof Account !== 'undefined' && Account && typeof Account.storeAuth === 'function' ? Account.storeAuth() : null; return h ? { authorization: h } : {}; } catch (e) { return {}; } }
+  // account's sign-in goes along when there is one (the same header the store gets). A push Worker from before 1220 does not
+  // allow that header across origins: when the call cannot even be made with it, it is made once more without it.
+  function authValue() { try { return typeof Account !== 'undefined' && Account && typeof Account.storeAuth === 'function' ? Account.storeAuth() || '' : ''; } catch (e) { return ''; } }
+  function bearer() { const h = authValue(); return h ? { authorization: h } : {}; }
   async function api(path, body, { keepalive } = {}) {
-    const res = await fetch(config.apiBase + path, {
+    const send = withAuth => fetch(config.apiBase + path, {
       method: body ? 'POST' : 'GET',
-      headers: body ? { 'content-type': 'application/json', ...(path === '/subscribe' ? bearer() : {}) } : {},
+      headers: body ? { 'content-type': 'application/json', ...(withAuth ? bearer() : {}) } : {},
       body: body ? JSON.stringify(body) : undefined,
       mode: 'cors', credentials: 'omit', cache: 'no-store', keepalive: !!keepalive,
     });
+    const auth = path === '/subscribe' && !!authValue();
+    let res;
+    try { res = await send(auth); } catch (e) { if (!auth) throw e; res = await send(false); }
     let data = null;
     try { data = await res.json(); } catch (e) { data = null; }
     if (!res.ok) {
@@ -208,7 +213,7 @@ const Notify = (() => {
   async function register(sub) {
     const pid = playerId();
     if (!pid) throw Object.assign(new Error('No player id yet.'), { code: 'no-player' });
-    if (local && local.token && local.apiBase === config.apiBase && local.playerId === pid && local.endpoint === sub.endpoint) return local;
+    if (local && local.token && local.apiBase === config.apiBase && local.playerId === pid && local.endpoint === sub.endpoint) { tellWorker(); return local; }
     const data = await api('/subscribe', { playerId: pid, subscription: sub.toJSON() });
     local = { apiBase: config.apiBase, playerId: pid, endpoint: sub.endpoint, token: String(data.token || '') };
     writeJson(KEYS.local, local);
@@ -218,7 +223,7 @@ const Notify = (() => {
   function tellWorker(clear) {
     const w = registration && (registration.active || registration.waiting || registration.installing);
     if (!w || typeof w.postMessage !== 'function') return;
-    try { w.postMessage(clear ? { type: 'portsolace-push-config' } : { type: 'portsolace-push-config', apiBase: config.apiBase, playerId: local ? local.playerId : playerId(), publicKey: config.publicKey }); } catch (e) { /* no-op */ }
+    try { w.postMessage(clear ? { type: 'portsolace-push-config' } : { type: 'portsolace-push-config', apiBase: config.apiBase, playerId: local ? local.playerId : playerId(), publicKey: config.publicKey, auth: authValue() }); } catch (e) { /* no-op */ }
   }
   function fail(e, where) {
     const perm = typeof Notification !== 'undefined' ? Notification.permission : 'default';

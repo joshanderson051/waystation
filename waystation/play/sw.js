@@ -20,11 +20,13 @@ self.addEventListener('activate', e => {
 });
 
 // The page tells us where the backend is (and who the player is) so a subscription the push service
-// renews behind our back (pushsubscriptionchange) can register itself again. An empty message clears it.
+// renews behind our back (pushsubscriptionchange) can register itself again. An empty message clears it. auth (release 1220):
+// the account's sign-in header, which the push Worker asks for when the city is linked to an account; the page sends the
+// current one at every load.
 self.addEventListener('message', e => {
   const d = e.data;
   if (!d || d.type !== 'portsolace-push-config') return;
-  e.waitUntil(saveConfig(d.apiBase ? { apiBase: d.apiBase, playerId: d.playerId, publicKey: d.publicKey || '' } : null));
+  e.waitUntil(saveConfig(d.apiBase ? { apiBase: d.apiBase, playerId: d.playerId, publicKey: d.publicKey || '', auth: typeof d.auth === 'string' ? d.auth.slice(0, 200) : '' } : null));
 });
 
 self.addEventListener('push', e => {
@@ -73,7 +75,8 @@ self.addEventListener('notificationclick', e => {
 });
 
 // The push service rotated the subscription: subscribe again with the same key and tell the backend.
-// The page will fetch its token again on its next schedule post (the backend answers 403 until it does).
+// The page will fetch its token again on its next schedule post (the backend answers 403 until it does). A push Worker from
+// before 1220 does not allow the sign-in header across origins, so a call that cannot be made with it is made without it.
 self.addEventListener('pushsubscriptionchange', e => {
   e.waitUntil((async () => {
     const cfg = await loadConfig();
@@ -85,10 +88,11 @@ self.addEventListener('pushsubscriptionchange', e => {
       if (!key) return;
       sub = await self.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
     }
-    await fetch(`${cfg.apiBase}/subscribe`, {
-      method: 'POST', headers: { 'content-type': 'application/json' }, mode: 'cors', credentials: 'omit',
+    const send = withAuth => fetch(`${cfg.apiBase}/subscribe`, {
+      method: 'POST', headers: { 'content-type': 'application/json', ...(withAuth ? { authorization: cfg.auth } : {}) }, mode: 'cors', credentials: 'omit',
       body: JSON.stringify({ playerId: cfg.playerId, subscription: sub.toJSON() }),
     });
+    try { await send(!!cfg.auth); } catch (err) { if (!cfg.auth) throw err; await send(false); }
   })().catch(() => { /* the page re-subscribes on its next load */ }));
 });
 
