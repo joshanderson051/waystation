@@ -19,9 +19,12 @@
 //   in-page form otherwise). A guest's station is untouched: the first sign-in uploads it and pays the usual bonus.
 //   The gate comes back if the player signs out or the account is deleted.
 //
-// The question (after a sign-in, once per account and browser)
-//   Our own card first: "Get this week's special offers. You can turn this off in Settings." (it promises only what
-//   is sent: the weekly specials notice). Inside the App Store app there is no card and no Settings switch until the
+// The question (once per account and browser; never on the first visit, UX plan 1219 item 2)
+//   Not before play: the card waits for a later visit (a new session at least 30 minutes after the last one, once the
+//   town has been on screen for a while) or the player's first rank-up, whichever comes first, and never over the title,
+//   the tour or another pop-up. Our own card leads with the player's own benefit: "Know when your builds are ready"
+//   (Notify's finished-timer notices) plus the weekly specials notice. The App Store app's bridge carries only the
+//   specials (no timers there), so its card still says only that. Inside the App Store app there is no card and no Settings switch until the
 //   app's bridge says it can notify (BTANative.push, from 1.2.0): nothing dead is shown to an older build.
 //   Only "Allow" reaches the system prompt (Notify.enable in a browser, BTANative.requestPush in the App Store app);
 //   "Not now" closes it and play goes on either way. Allow stores the opt-in with its time and the player's time zone
@@ -30,7 +33,7 @@
 'use strict';
 
 const Gate = (() => {
-  const KEYS = { flags: 'bta.flags', asked: 'bta.push.asked', offers: 'bta.push.offers' };
+  const KEYS = { flags: 'bta.flags', asked: 'bta.push.asked', offers: 'bta.push.offers', visits: 'bta.push.visits', session: 'bta.push.visit' };
   const INK = '#1C1914', GOLD = '#EFC96F';
   const TEMPLE = '<svg viewBox="0 0 32 32" width="56" height="56" aria-hidden="true"><path d="M4 26h24M7 26V13m6 13V13m6 13V13m6 13V13M4 13h24L16 5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></svg>';
   const BELL = '<svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path d="M6 17V11a6 6 0 1 1 12 0v6l1.6 1.6H4.4zM10 20.5a2 2 0 0 0 4 0" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"/></svg>';
@@ -198,8 +201,8 @@ const Gate = (() => {
     askEl = el(`<div class="bta-ask" id="bta-ask" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="bta-ask-title">
       <div class="bta-box">
         <div class="bta-mark">${BELL}</div>
-        <h2 class="bta-title" id="bta-ask-title">${esc(o.title || "Don't miss this week's specials")}</h2>
-        <p class="bta-lede" data-ask-body>${esc(o.body || "Get this week's special offers. You can turn this off in Settings.")}</p>
+        <h2 class="bta-title" id="bta-ask-title">${esc(o.title || askWords().title)}</h2>
+        <p class="bta-lede" data-ask-body>${esc(o.body || askWords().body)}</p>
         <button type="button" class="bta-btn gold" data-ask="allow">Allow</button>
         <button type="button" class="bta-btn quiet" data-ask="later">Not now</button>
       </div></div>`);
@@ -295,9 +298,51 @@ const Gate = (() => {
     return { enabled: pushOn() && !appWithoutPush(), signedIn, supported: canPush(), on: signedIn && offersOn(), blocked: perm === 'denied', permission: perm };
   }
 
+  // The card's words: the player's own benefit first. A browser gets Notify's finished-timer notices with the yes; the App
+  // Store app's bridge carries only the weekly specials, so its card says only that.
+  function askWords() {
+    if (nativePush()) return { title: "Don't miss this week's specials", body: "Get this week's special offers. You can turn this off in Settings." };
+    const ps = !game();
+    return {
+      title: 'Know when your builds are ready',
+      body: ps ? 'A note when a module is finished or an expedition is back, and this week\'s specials. Turn either off in Settings.'
+        : 'A note when a building is finished or an expedition is back, and this week\'s specials. Turn either off in Settings.',
+    };
+  }
+
+  // Visits, counted per account in this browser: a new session (this tab's sessionStorage has no mark) at least VISIT_GAP
+  // after the last one counted. The first visit is for playing; the card may come from the second.
+  const VISIT_GAP = 30 * 60e3, SETTLE_MS = 45e3, RANK_MS = 4000;
+  function visitCount(uid) {
+    const all = readJson(KEYS.visits, {}) || {}, v = all[uid] && typeof all[uid] === 'object' ? all[uid] : { n: 0, at: 0 };
+    let mark = null;
+    try { mark = typeof sessionStorage !== 'undefined' ? sessionStorage.getItem(KEYS.session) : null; } catch (e) { mark = null; }
+    if (mark === String(uid)) return v.n || 0;
+    const now = Date.now();
+    if (!v.n || now - (v.at || 0) >= VISIT_GAP) v.n = (v.n || 0) + 1;
+    v.at = now;
+    writeJson(KEYS.visits, { ...all, [uid]: v });
+    try { if (typeof sessionStorage !== 'undefined') sessionStorage.setItem(KEYS.session, String(uid)); } catch (e) { /* counted by time alone */ }
+    return v.n;
+  }
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  // The town is on screen and nothing else holds the player: the title is gone (UI.started), no tour, no pop-up, no gate.
+  function playing() {
+    const u = ui();
+    if (!u || !u.started || above() || gateEl || askEl) return false;
+    try { if (typeof Tutorial !== 'undefined' && Tutorial && Tutorial.active) return false; } catch (e) { /* no tour here */ }
+    try { if (typeof document !== 'undefined' && document.hidden) return false; } catch (e) { /* no document */ }
+    return true;
+  }
+  async function untilPlaying(limitMs) {
+    for (let t = 0; t < limitMs; t += 1000) { if (playing()) return true; await wait(1000); }
+    return playing();
+  }
+
   // The card, once per account in this browser, when the device can be asked and has not refused already.
+  // reason: 'visit' (a signed-in start; only from the second visit) or 'rank' (the first rank-up, any visit).
   let asking = false;
-  async function maybeAsk() {
+  async function maybeAsk(reason = 'visit') {
     const a = acct();
     if (asking || !pushOn() || !a || !a.state.signedIn || !a.state.user) return;
     asking = true;
@@ -305,8 +350,12 @@ const Gate = (() => {
       await syncOffers();
       const uid = a.state.user.id, asked = readJson(KEYS.asked, {}) || {};
       if (asked[uid] || offersOn() || !canPush() || permission() === 'denied') return;
-      for (let i = 0; i < 240 && (above() || gateEl); i++) await new Promise(r => setTimeout(r, 500));   // the sign-in form (and a new account's recovery phrase) first
-      if (above() || gateEl || !a.state.signedIn) return;
+      if (reason !== 'rank' && visitCount(uid) < 2) return;               // the first visit is for playing
+      // into the town first: after the title, the tour and any pop-up; then a while of play (or the rank-up banner's moment)
+      if (!(await untilPlaying(15 * 60e3))) return;
+      await wait(reason === 'rank' ? RANK_MS : SETTLE_MS);
+      if (!(await untilPlaying(5 * 60e3)) || !a.state.signedIn) return;
+      if ((readJson(KEYS.asked, {}) || {})[uid] || offersOn()) return;
       const got = await ask({ onAllow: () => { allowOffers().then(r => { const u = ui(); if (u && typeof u.toast === 'function') u.toast(r && r.ok ? 'Notifications are on. Settings switches them off.' : r && r.blocked ? 'Notifications are blocked for this site. Settings has the switch when you change your mind.' : 'Notifications could not be switched on just now. Settings has the switch.', r && r.ok ? 'good' : 'warn'); }); } });
       writeJson(KEYS.asked, { ...(readJson(KEYS.asked, {}) || {}), [uid]: Date.now() });
       // a no is kept on the account too, so the other games do not ask again; Settings has the switch
@@ -349,6 +398,9 @@ const Gate = (() => {
       brand: game() ? game().title || 'Port Solace' : 'Port Solace',
       solid: !!gateArt(), art: gateArt(),
       mark: !!game(),
+      // what the game is, in one plain line before "Create a free account" (UX plan 1219, quick win)
+      lede: game() ? 'A free city builder set in real history. Sign in to play: your account keeps your city on every device.'
+        : 'A free space-station builder. Sign in to play: your account keeps your station on every device.',
       hasSave: !!(m && !isFresh(m)),
       kept: `Your station is kept. Sign in and it is attached to your account${bonus ? `, with ${bonus} Antimatter as a thank-you` : ''}.`,
       apple: !!(a && a.appleAvailable),
@@ -362,7 +414,7 @@ const Gate = (() => {
     const a = acct(); if (!a) return;
     if (required() && a.available && !signedIn()) { showGameGate(); return; }
     hide();
-    if (a.state.signedIn) maybeAsk();
+    if (a.state.signedIn) maybeAsk('visit');
   }
   // The first sign-in's thank-you (UI.payAccountBonus) is paid when the HUD hears the sign-in. One made on the accounts page
   // happens before the HUD exists, so with the gate on it is paid as the game starts (the HUD pays it once per save).
@@ -385,6 +437,8 @@ const Gate = (() => {
     a.on('signed-in', () => setTimeout(check, 0));
     a.on('signed-out', () => { synced = ''; setTimeout(check, 0); });
     a.on('state', () => { if (gateEl && signedIn()) check(); });
+    // the first rank-up may bring the card on any visit (meta.js emits 'rank' through Sim)
+    if (pushOn() && typeof Sim !== 'undefined' && Sim && typeof Sim.on === 'function') Sim.on('rank', () => { const b = acct(); if (b && b.state.signedIn) maybeAsk('rank'); });
     // the App Store app hands over (or renews) its device token after the page has loaded
     if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('bta-native-push-token', () => { if (pushOn() && offersOn()) registerDevice().catch(() => {}); });
     check();
