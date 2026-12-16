@@ -657,7 +657,8 @@ const Store = (() => {
     if (!offersOn()) return { ok: false, why: 'no-backend' };
     const { level, region, rank } = standing();
     try {
-      const data = await callApi('/offers/start', { method: 'POST', body: { game: gameId(), playerId: playerId(), offer: String(id || ''), level, region, rank } });
+      // release 1220: a linked city's offer clock starts only for its own account (the store checks the sign-in)
+      const data = await callApi('/offers/start', { method: 'POST', body: { game: gameId(), playerId: playerId(), offer: String(id || ''), level, region, rank }, auth: true });
       offersMemo = { at: 0, key: '', list: null };   // the Store lists it from now on
       const offer = normaliseOffer(data && data.offer);
       return offer && offer.endsAt ? { ok: true, offer, started: !!data.started } : { ok: false, why: 'bad-offer' };
@@ -1078,7 +1079,8 @@ const Store = (() => {
     try {
       const pid = enc(playerId());
       const clean = email ? String(email).trim().toLowerCase() : '';
-      const data = await callApi(clean ? `/restore?email=${enc(clean)}&playerId=${pid}` : `/entitlements?playerId=${pid}`);
+      // release 1220: signed in, the request carries the account (a city linked to an account lists its purchases to it alone)
+      const data = await callApi(clean ? `/restore?email=${enc(clean)}&playerId=${pid}` : `/entitlements?playerId=${pid}`, { auth: true });
       // Signed in, a grant this profile has not recorded goes to the Treasury, never to this world: /entitlements and /restore
       // also list grants already deposited (from another device, or before this browser's record), and the deposit is
       // idempotent by session, so a duplicate answer says "already there" and nothing is applied here. A deposit that fails

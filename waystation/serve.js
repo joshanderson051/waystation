@@ -16,9 +16,23 @@ const types = {
   '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.ico': 'image/x-icon',
   '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.txt': 'text/plain; charset=utf-8', '.md': 'text/markdown; charset=utf-8',
 };
+// The Bridge admin's passphrase hash is not in the published page (security release 1220). Served locally, the game page gets
+// the tag from the Build the Ages checkout beside this repository (its platform/play/index.html), when there is one.
+const ADMIN_TAG = (() => {
+  try {
+    const src = fs.readFileSync(path.join(root, '..', '..', 'buildtheages', 'platform', 'play', 'index.html'), 'utf8');
+    const m = src.match(/<meta name="portsolace-admin" content="sha256:[0-9a-f]{64}">/);
+    return m ? m[0] : '';
+  } catch (e) { return ''; }
+})();
+const PLAY_PAGE = path.join(root, 'play', 'index.html');
 function send(res, status, file) {
   fs.readFile(file, (err, data) => {
     if (err) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('not found'); }
+    if (ADMIN_TAG && file === PLAY_PAGE && !/name="portsolace-admin"/.test(String(data))) data = Buffer.from(String(data).replace('</head>', `${ADMIN_TAG}\n</head>`));
+    // The pages' Content-Security-Policy names only the real Workers; served here, a Worker on this machine is allowed too, so
+    // 'portsolace.account.config' can point the game at a local account Worker. The published pages are unchanged.
+    if (file.endsWith('.html')) data = Buffer.from(String(data).replace(/(<meta http-equiv="Content-Security-Policy" content="[^"]*?connect-src )/i, '$1http://localhost:* http://127.0.0.1:* '));
     res.writeHead(status, { 'Content-Type': types[path.extname(file).toLowerCase()] || 'application/octet-stream', 'Cache-Control': 'no-store' });
     res.end(data);
   });

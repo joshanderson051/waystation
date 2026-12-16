@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-9bNHpkEf7tZP35ujVZA+2UJTaLUgpVqSHp368lE8JNM=' 'sha256-Y0ud+7PFvyYLOsj0HO7pQZKcD6xsWvbvKqVDB7Jaes4=' 'sha256-dYwSGPWfCttT9aBQZ5Ti5pFRFWpjE2j/GPGjB6f50Ec=' 'sha256-lN2Q3IYBaLS1fimW5X9JuWs1ykJ+u/S+yr7xDx47sns=' 'sha256-mgc8RlXBkTxu+aZ/+xbhVsnJCZmVyJTFm1a+5vUSJdM=' 'sha256-ogf0/zIXitQteFveAc0L49oUgoSM6Ie0rcB4ntp3dIQ=' 'unsafe-eval' 'wasm-unsafe-eval' https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://connect.facebook.net https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://www.facebook.com; media-src 'self' data: blob:; connect-src 'self' data: blob: https://account.portsolace.com https://store.portsolace.com https://push.portsolace.com https://accounts.buildtheages.com https://store.buildtheages.com https://push.buildtheages.com https://connect.facebook.net https://www.facebook.com https://cloudflareinsights.com https://play.google.com https://store.microsoft.com; worker-src 'self' blob:; manifest-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Port Solace</title>
 <meta name="description" content="Play Port Solace now: commission a way station on the edge of interstellar space and grow one docking collar into a galactic gate. Free to play with one free account.">
@@ -39,7 +40,6 @@
 <meta name="portsolace-account" content='{"apiBase":"https://account.portsolace.com","authBase":"https://accounts.buildtheages.com"}'>
 <!-- Sign-in required and the notification question (js/gate.js): both on since release-1208, on the owner's word (players sign in to play; the offers question at sign-in). Set here, as deploy/live.json sets them for the seven worlds: requireSignIn.app = the store apps, .web = browsers; push = the question after sign-in and the "Special offers and news" switch -->
 <meta name="bta-flags" content='{"requireSignIn":{"app":true,"web":true},"push":true}'>
-<meta name="portsolace-admin" content="sha256:d9b5f58f0b38198293971865a14074f59eba3e82595becbe86ae51f1d9f1f65e">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet">
@@ -57,7 +57,7 @@
 
 <!-- the opening screen (js/boot.js): the key art, the name and one bar, from the first paint until the title is whole -->
 <div id="boot" role="status" aria-live="polite">
-  <picture><source media="(min-width: 1100px)" srcset="assets/art/keyart/hero-1536.webp"><img id="boot-art" src="assets/art/keyart/hero-1024.webp" alt="" decoding="async" onload="this.classList.add('in')" onerror="this.remove()"></picture>
+  <picture><source media="(min-width: 1100px)" srcset="assets/art/keyart/hero-1536.webp"><img id="boot-art" src="assets/art/keyart/hero-1024.webp" alt="" decoding="async"></picture>
   <div class="boot-box">
     <div class="wordmark hero boot-name">Port Solace</div>
     <div class="boot-bar" aria-hidden="true"><i id="boot-fill"></i></div>

@@ -390,7 +390,8 @@ const Gifts = (() => {
       const done = [];
       for (let i = 0; i < ids.length; i += ACK_BATCH) {          // the worker reads at most 50 ids per ack
         const batch = ids.slice(i, i + ACK_BATCH);
-        const a = await post(base, '/gifts/ack', { playerId: pid, ids: batch });
+        // release 1220: a city linked to an account is acked only with that account's sign-in (the Worker checks it)
+        const a = await post(base, '/gifts/ack', { playerId: pid, ids: batch }, bearer());
         if (a.ok) done.push(...batch);
       }
       acked = done.length === ids.length;
@@ -429,6 +430,19 @@ const Gifts = (() => {
     if (hidden()) hiddenAt = Date.now();
     restartTimer();
     checkNow();
+    // Release 1220: the first sync of each account here (its first push, or a conflict settled: the city this device now
+    // plays may have changed) checks in again at once, signed in, instead of in up to ten minutes.
+    try {
+      if (typeof Account !== 'undefined' && Account && typeof Account.on === 'function') {
+        let syncedFor = null;
+        Account.on('synced', () => {
+          const u = Account.state && Account.state.user, id = u && u.id;
+          if (!id || id === syncedFor) return;
+          syncedFor = id;
+          checkNow({ again: true });
+        });
+      }
+    } catch (e) { /* no account module: nothing to wait for */ }
     return api;
   }
 

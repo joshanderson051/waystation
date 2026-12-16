@@ -27,9 +27,20 @@ const Meta = {
   now() { return Date.now(); },
 
   // ---------------------------------------------------------- 4.12 profile: create, load, migrate, save, export, import
+  // Release 1220: a new city's id is a random UUID (crypto.randomUUID), no longer the clock and one Math.random draw. Old ids
+  // keep working everywhere. The old draw is still made, so a seeded run (the sim's bots) sees the same random numbers.
+  _newPlayerId(now) {
+    const legacy = `p${now.toString(36)}${irnd(0, 2 ** 30).toString(36)}`;
+    try {
+      const c = typeof crypto !== 'undefined' ? crypto : null;
+      if (c && typeof c.randomUUID === 'function') return c.randomUUID();
+      if (c && typeof c.getRandomValues === 'function') return 'p' + Array.from(c.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+    } catch (e) { /* an old browser: the legacy id */ }
+    return legacy;
+  },
   _newProfile(now) {
     return {
-      v: 2, playerId: `p${now.toString(36)}${irnd(0, 2 ** 30).toString(36)}`, createdAt: now, lastSeenAt: now, savedAt: 0, welcomeAt: 0,
+      v: 2, playerId: this._newPlayerId(now), createdAt: now, lastSeenAt: now, savedAt: 0, welcomeAt: 0,
       credits: TIMERS.START_CREDITS, am: TIMERS.START_AM,
       rank: { xp: 0, level: 1 },
       activeSector: 'home', unlocked: ['home'], sectors: {},

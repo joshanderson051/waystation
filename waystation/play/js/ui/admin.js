@@ -26,9 +26,14 @@ const Admin = (() => {
   const $ = s => document.querySelector(s);
   const fmtN = n => (typeof fmt === 'function' ? fmt(n) : String(n));
 
+  // The hash comes from <meta name="portsolace-admin"> (local and staging builds). A live page carries none (security release
+  // 1220: the hash was public); there the owner sets it once in his own browser: localStorage 'portsolace.adminHash' = 'sha256:<hex>'.
   function metaHash() {
     const m = $('meta[name="portsolace-admin"]');
-    return m ? String(m.getAttribute('content') || '').replace(/^sha256:/i, '').trim().toLowerCase() : '';
+    let v = m ? String(m.getAttribute('content') || '') : '';
+    if (!v) { try { v = String(localStorage.getItem('portsolace.adminHash') || ''); } catch (e) { v = ''; } }
+    v = v.replace(/^sha256:/i, '').trim().toLowerCase();
+    return /^[0-9a-f]{64}$/.test(v) ? v : '';
   }
   async function sha256(s) {
     const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
