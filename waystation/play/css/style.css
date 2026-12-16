@@ -4029,7 +4029,7 @@ body[data-motion="reduced"] #panel .panel-head::after { animation: none !importa
 #goal .goal-ic { display: grid; flex: none; color: var(--amber-hi); }
 #goal .goal-main { display: flex; flex-direction: column; gap: 3px; flex: 1 1 auto; min-width: 0; }
 #goal .goal-k { font: 600 12px/1 var(--font-cond); letter-spacing: .12em; text-transform: uppercase; color: var(--amber-hi); }
-#goal .goal-t { font-size: 14px; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#goal .goal-t { font-size: 14px; line-height: 1.25; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }   /* release 1219: a goal reads whole on two lines (one line cut "Build a Docking Bay so ships..." short) */
 #goal .goal-p { margin-left: 4px; color: var(--ink-2); }
 #goal .goal-go { flex: none; min-width: 60px; min-height: 40px; }
 body[data-tour] #goal { display: none !important; }
