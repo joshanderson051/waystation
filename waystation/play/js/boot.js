@@ -23,6 +23,16 @@ const Boot = (() => {
   const doc = typeof document !== 'undefined' ? document : null;
   const el = () => (doc ? doc.getElementById('boot') : null);
   let pct = 0, shown = 0, gone = false, timer = 0, t0 = Date.now(), leaving = false;
+  // The key art fades in once it is loaded and goes if it fails. Release 1220: here, not in onload/onerror on the tag,
+  // which the Content-Security-Policy refuses. The picture may have finished before this script runs.
+  (function art() {
+    const img = doc && doc.getElementById('boot-art');
+    if (!img) return;
+    const loaded = () => img.classList.add('in'), failed = () => img.remove();
+    if (img.complete) { if (img.naturalWidth) loaded(); else failed(); return; }
+    img.addEventListener('load', loaded, { once: true });
+    img.addEventListener('error', failed, { once: true });
+  })();
 
   function paint() {
     const fill = doc && doc.getElementById('boot-fill');
