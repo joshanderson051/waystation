@@ -1655,7 +1655,7 @@ img.art { display: block; object-fit: contain; flex: none; user-select: none; -w
   body[data-notices] #notices { display: flex; }
   .sb-btn.narrow-only { display: grid; }
   .ctx-actions .btn span { display: none; }
-  .ctx-actions .btn { padding: 0 8px; }
+  .ctx-actions .btn { padding: 0 8px; min-width: 44px; }   /* release 1219: an icon-only button is still a full tap wide */
   .ctx-actions .btn::before { display: none; }
   .ro-top { display: none; }
   .ro { height: 36px; }
@@ -1777,7 +1777,7 @@ img.art { display: block; object-fit: contain; flex: none; user-select: none; -w
   body[data-peek] #contextbar { bottom: calc(var(--dock-h) + var(--peek-h) + 8px); }
   .hint { white-space: normal; font-size: 13px; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
   .ctx-right { display: none; }
-  .ctx-actions .btn { padding: 0 12px 0 14px; }
+  .ctx-actions .btn { padding: 0 12px 0 14px; min-height: 44px; }   /* release 1219: the Collect beside a selected building was under 44 px at 360x560 */
   .ctx-actions .btn span { display: inline; }
   .ctx-actions .btn::before { display: block; }
 
@@ -2381,7 +2381,9 @@ body:not([data-battle]) .rail-btn[data-panel="battle"] { display: none; }
 .bt-learn a { font-size: 13px; }
 
 @media (max-width: 760px), ((pointer: coarse) and (max-width: 1023px)) {
-  body .rail-btn[data-panel="battle"] { display: none; }               /* on a phone the Battle panel is the first row under More */
+  /* UX-1219: on a phone Battle is a dock button from its unlock (Build, Station, Map, Missions, Battle, More in all eight games);
+     Collection is a row under More */
+  body:not([data-battle]) .rail-btn[data-panel="battle"], .rail-btn[data-panel="collection"] { display: none; }
   /* five tabs share the width, whatever a world calls them: no tab is ever off the side */
   .bt-panel .panel-tabs { overflow: visible; padding-left: 10px; padding-right: 6px; gap: 0; }
   /* each tab as wide as its word (a long one such as Dispatches never breaks in the middle), the spare width shared out */
@@ -4017,3 +4019,38 @@ body #condition { top: calc(var(--sb-h) + var(--orn-h) * var(--tp-fz) + 3px); }
 @media (prefers-reduced-motion: reduce) { body:not([data-kit]) #panel.open:not(.bt-panel) .panel-head::after { animation: none; display: none; } }
 body[data-motion="reduced"] #panel .panel-head::after { animation: none !important; }
 /*]tp*/
+
+/* --------------------------------------------------------------------------
+   UX-1219, calm and clear: the Next goal chip, the rank strip, the fort button beside Collect all
+   -------------------------------------------------------------------------- */
+/* the Next goal chip (hud.js refreshGoal): first in the notices column, one line and a Go */
+#goal { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 5px 5px 5px 14px; --c: var(--cut-sm); --spine: var(--amber); --spine-glow: var(--glow-amber); color: var(--ink); pointer-events: auto; animation: toast-in 240ms var(--ease-out) backwards; }
+#goal[hidden] { display: none !important; }
+#goal .goal-ic { display: grid; flex: none; color: var(--amber-hi); }
+#goal .goal-main { display: flex; flex-direction: column; gap: 3px; flex: 1 1 auto; min-width: 0; }
+#goal .goal-k { font: 600 12px/1 var(--font-cond); letter-spacing: .12em; text-transform: uppercase; color: var(--amber-hi); }
+#goal .goal-t { font-size: 14px; line-height: 1.25; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }   /* release 1219: a goal reads whole on two lines (one line cut "Build a Docking Bay so ships..." short) */
+#goal .goal-p { margin-left: 4px; color: var(--ink-2); }
+#goal .goal-go { flex: none; min-width: 60px; min-height: 40px; }
+body[data-tour] #goal { display: none !important; }
+@media (max-width: 1024px) {
+  body[data-goal] #notices { display: flex; }
+  body[data-goal]:not([data-notices]):not([data-phone]) #notices > :not(#crisis):not(#goal) { display: none; }
+}
+@media (max-width: 760px), ((pointer: coarse) and (max-width: 1023px)) {
+  #goal { padding: 4px 4px 4px 12px; gap: 8px; }
+  #goal .goal-go { min-height: 44px; }
+  body[data-panel]:not([data-peek]) #goal, body[data-placing] #goal { display: none !important; }
+  /* the rank card is a strip the height of a notice, picture beside the words, not a card over a third of the town */
+  .cele-band[data-kind="rank"] { padding: 8px 14px 9px; }
+  .cele-band[data-kind="rank"] .cele-inner { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 12px; row-gap: 2px; align-items: center; justify-items: start; text-align: left; }
+  .cele-band[data-kind="rank"] .cele-img { grid-row: 1 / span 4; width: 40px; height: 40px; }
+  .cele-band[data-kind="rank"] .cele-title { font-size: 18px; }
+  .cele-band[data-kind="rank"] .cele-sub { display: none; }
+  .cele-band[data-kind="rank"] .cele-rewards { justify-content: flex-start; }
+  /* release 1219: one thing at a time at the top of a phone: the notices wait out the band (they come back as it goes) */
+  body[data-cele] #notices { opacity: 0; pointer-events: none; transition: opacity 160ms var(--ease-out); }
+  /* the fort button keeps to its shield while Collect all stands beside it (they met on a 390 px screen) */
+  body[data-collect] #fort-fab .fort-fab-lbl { display: none; }
+  body[data-collect] #fort-fab { padding: 0 10px; }
+}

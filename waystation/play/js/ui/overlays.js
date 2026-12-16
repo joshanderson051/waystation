@@ -421,6 +421,7 @@ const Overlays = {
       `<div class="cele-rewards">${chips}</div></div></div></div>`;
     void host.offsetWidth;
     host.classList.add('show');
+    document.body.setAttribute('data-cele', kind);   // release 1219: on a phone the notices step aside while the band shows (style.css)
     // once the sweep has landed, drop the finished animation so the band is committed as a static layer
     const wrap = host.firstElementChild;
     wrap.addEventListener('animationend', () => { wrap.style.animation = 'none'; }, { once: true });
@@ -429,7 +430,7 @@ const Overlays = {
     if (typeof data.fx === 'function') { try { data.fx(); } catch (e) { /* fx is decoration */ } }
     const ms = reduced ? Math.min(1200, this.celeMs) : this.celeMs;
     setTimeout(() => { wrap.style.animation = ''; host.classList.remove('show'); host.classList.add('out'); }, ms);
-    setTimeout(() => { host.classList.remove('out'); host.innerHTML = ''; this._nextCele(); }, ms + 320);
+    setTimeout(() => { host.classList.remove('out'); host.innerHTML = ''; document.body.removeAttribute('data-cele'); this._nextCele(); }, ms + 320);
   },
 
   // ---------------------------------------------------------- 6. flights: glyphs arcing from a DOM point to an anchor

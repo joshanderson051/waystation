@@ -73,15 +73,17 @@ function step(name, ok, detail) { steps.push({ name, ok: !!ok, detail }); consol
   }
   await ev(() => UI.closePanel()); await settle(300);
 
-  // 4. the standard livery: engine default, Settings shelf shows eight cards with only Standard owned
+  // 4. the standard livery: engine default; Settings shows only what is owned (UX 1219), the rest is in the Store
   await ev(() => UI.openPanel('settings')); await settle(400);
   const shelf0 = await ev(() => ({ cards: document.querySelectorAll('.livery-card').length, owned: document.querySelectorAll('.livery-card.owned').length, active: (document.querySelector('.livery-card.active') || {}).dataset?.livery, engine: Engine.livery.id, tag: (document.querySelector('#livery-shelf .shelf-tag') || {}).textContent }));
-  step('Settings > Livery: 8 cards, Standard owned and active, engine on default', shelf0.cards === 8 && shelf0.owned === 1 && shelf0.active === 'default' && shelf0.engine === 'default' && shelf0.tag === 'Standard', shelf0);
+  step('Settings > Livery: Standard alone, owned and active, engine on default', shelf0.cards === 1 && shelf0.owned === 1 && shelf0.active === 'default' && shelf0.engine === 'default' && shelf0.tag === 'Standard', shelf0);
   await shot('livery-settings-locked');
-  // a locked card points at the store (toast), nothing changes
-  await page.$eval('.livery-card[data-livery="thessaly"]', b => b.click()); await settle(400);
-  const lk = await ev(() => ({ engine: Engine.livery.id, toast: (document.querySelector('#toasts .toast .toast-msg') || {}).textContent || '' }));
-  step('a locked card leaves the livery alone and shows the store hint', lk.engine === 'default' && /Store/.test(lk.toast), lk);
+  // the liveries for sale sit in the Store: the shelf's Store button opens it, nothing changes
+  const sb = await page.$('#panel .ux-livery-row [data-act="store"]');
+  if (sb) { await sb.click(); await settle(500); }
+  const lk = await ev(() => ({ engine: Engine.livery.id, panel: UI.panel }));
+  step('the Store button beside the owned liveries opens the Store and leaves the livery alone', !!sb && lk.engine === 'default' && lk.panel === 'store', lk);
+  await ev(() => UI.openPanel('settings')); await settle(400);
 
   // 5. a day-7 daily reward grants a livery token; spend it on Keth Meridian through the confirm
   await ev(() => { Meta.profile.daily = { streak: 6, lastClaimAt: Date.now() - 86400e3, lastClaimKey: null }; });

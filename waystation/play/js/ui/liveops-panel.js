@@ -9,15 +9,15 @@
 // Strings are plain English in Port Solace's words and go through a world's lexicon at build time, like panels.js.
 // Loads after hud.js; panels.js and hud.js call it only when it is there (`typeof LiveOpsPanel`).
 //
-// Exports (global): LiveOpsPanel { tabs(), render(F, ctx, sig), click(e, ctx, again), badge(), nextUp(items, now), menuRow(row) }
+// Exports (global): LiveOpsPanel { tabs(), render(F, ctx, sig), click(e, ctx, again), badge(), nextUp(items, now), menuRow(row), show(view) }
 // ============================================================
 'use strict';
 
 const LiveOpsPanel = (() => {
   const on = () => typeof LiveOps !== 'undefined' && !!LiveOps && LiveOps.on === true;
-  if (!on()) return { tabs() { return []; }, render() { }, click() { return false; }, badge() { return 0; }, nextUp() { }, menuRow() { return ''; } };
+  if (!on()) return { tabs() { return []; }, render() { }, click() { return false; }, badge() { return 0; }, nextUp() { }, menuRow() { return ''; }, show() { } };
   const MIDDOT = GLYPH.mid;
-  const S = { allSteps: false, pass: null, passAt: 0, passBusy: false, again: null };
+  const S = { allSteps: false, pass: null, passAt: 0, passBusy: false, again: null, F: null, view: null, want: null, at: null, how: {}, inside: false };
 
   // ---------------------------------------------------------------- the look: a few rules of its own, added once (style.css untouched)
   function style() {
@@ -63,6 +63,22 @@ const LiveOpsPanel = (() => {
       '.lo-race .lo-bar>i{display:block;height:100%;width:var(--p);background:var(--hue,var(--amber))}',
       '.lo-go{display:flex;justify-content:center;margin:6px 0}',
       '.lo-go .btn{min-height:44px}',
+      // UX 1219: the summary's cards, the way back, "How it works"
+      '.lo-cards{display:flex;flex-direction:column;gap:8px;margin:4px 0 10px}',
+      '.lo-card{border-radius:10px;background:color-mix(in srgb,var(--hue,var(--amber)) 8%,rgba(0,0,0,.26));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--hue,var(--amber)) 30%,transparent)}',
+      '.lo-card.ready{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--amber) 75%,transparent),0 0 12px color-mix(in srgb,var(--amber) 22%,transparent)}',
+      '.lo-card-main{display:grid;grid-template-columns:44px minmax(0,1fr) auto;align-items:center;gap:12px;width:100%;min-height:68px;padding:10px 12px;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}',
+      '.lo-card-main .lo-ic{width:44px;height:44px;display:grid;place-items:center;border-radius:50%;color:var(--hue,var(--amber));background:rgba(0,0,0,.32);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--hue,var(--amber)) 50%,transparent)}',
+      '.lo-card-txt{display:flex;flex-direction:column;gap:3px;min-width:0}',
+      '.lo-card-txt .lo-t{font-weight:700;font-size:15px;line-height:1.25}',
+      '.lo-card-txt .lo-s{font-size:13px;line-height:1.35;opacity:.86}',
+      '.lo-card-go{display:flex;align-items:center;gap:6px;color:var(--ink-3,#999)}',
+      '.lo-card-more{display:flex;flex-wrap:wrap;gap:8px;padding:0 12px 10px}',
+      '.lo-card-more .btn{flex:1 1 auto;min-height:44px;justify-content:center}',
+      '.lo-back{min-height:44px;margin:0 0 4px}',
+      '.lo-back .lo-flip{transform:rotate(180deg)}',
+      '.lo-how-btn{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 4px;margin:2px 0;border:0;background:none;color:var(--ice,#8FD3E8);font:inherit;font-size:13px;cursor:pointer}',
+      '.lo-how-btn:hover span{text-decoration:underline}',
     ].join('\n');
     document.head.appendChild(el);
   }
@@ -105,22 +121,82 @@ const LiveOpsPanel = (() => {
   const claimBtn = (attr, label) => `<button type="button" class="btn big primary" ${attr}>${icon('collect', 16)}<span>${label || 'Claim'}</span></button>`;
 
   // ---------------------------------------------------------------- the tab
+  // UX plan 1219 #8: the tab opens on a summary of five cards (today, this week, the season track, the race, the picture of
+  // the week), each one line of status and a tap into its own page; the medal shop and the Season Pass are reached from the
+  // season card, the pass below the free track. Rules sit behind "How it works". A page stays chosen while the panel is
+  // open; a fresh opening starts on the summary (or on the page show() asked for).
+  const VIEWS = ['today', 'week', 'season', 'race', 'puzzle', 'shop'];
+  const howBtn = key => `<button type="button" class="lo-how-btn" data-lo-how="${key}" aria-expanded="${!!S.how[key]}">${icon('info', 14)}<span>${S.how[key] ? 'Hide how it works' : 'How it works'}</span></button>`;
+  const how = (key, text) => howBtn(key) + (S.how[key] ? `<p class="lo-fine">${text}</p>` : '');
   function render(F, ctx, sig) {
     style();
+    if (S.F !== F) { S.F = F; S.view = null; S.allSteps = false; S.how = {}; S.inside = false; }
+    if (S.want) { S.view = VIEWS.includes(S.want) ? S.want : null; S.want = null; }
+    S.again = () => { try { render(F, ctx, sig); } catch (e) { /* the panel closed */ } };
     if (!LiveOps.unlocked()) {
-      F.setSub('Opens at rank ' + LiveOps.UNLOCK_RANK);
-      const h = shelf('Events', null, { first: true }) + `<p class="idle">At rank ${LiveOps.UNLOCK_RANK} Events open: a themed day with three small tasks, a weekly event with five milestones, and a season track of thirty steps. All of it pays in what you already earn, and nothing is for sale.</p>`;
+      F.setSub('Events open at rank ' + LiveOps.UNLOCK_RANK);
+      const h = shelf('Events', null, { first: true }) + `<p class="idle">Events open at rank ${LiveOps.UNLOCK_RANK}: a daily theme with three small tasks, a weekly event and a monthly season track. They pay in what you already earn.</p>`;
       paint(F.body, h, sig, 'lo'); return;
     }
     const d = LiveOps.today(), w = LiveOps.week(), s = LiveOps.season();
     if (!d || !w || !s) { paint(F.body, `<p class="idle">Events are starting.</p>`, sig, 'lo'); return; }
+    loadPass();
     const waiting = LiveOps.claimable();
     F.setSub(`${esc(d.name)} ${MIDDOT} ${esc(w.name)}${waiting ? ` ${MIDDOT} <span class="c-amber">${waiting} to claim</span>` : ''}`);
     let h = '';
+    if (!S.view) h = summary(d, w, s, waiting);
+    else {
+      h = `<button type="button" class="btn ghost lo-back" data-lo-back>${icon('chevron-right', 14, 'lo-flip')}<span>All events</span></button>`;
+      if (S.view === 'today') h += todayView(d);
+      else if (S.view === 'week') h += weekView(w);
+      else if (S.view === 'season') h += seasonView(s);
+      else if (S.view === 'race') h += race();
+      else if (S.view === 'puzzle') h += typeof PuzzlePanel !== 'undefined' ? PuzzlePanel.html() : '';   /*pz:events*/ // the picture of the week (ui/puzzle.js)
+      else if (S.view === 'shop') h += shopShelf();
+    }
+    paint(F.body, h, sig, 'lo');
+    tickTimers(F.body);
+    if (S.at) { const at = S.at; S.at = null; requestAnimationFrame(() => { const el = F.body.querySelector(`[data-lo-${at}]`); if (el && el.scrollIntoView) el.scrollIntoView({ block: 'start' }); }); }
+  }
+  // one card: a tap target over its icon, title and one line of status; a chip when something waits
+  function card(view, ic, hue, title, line, ready, more) {
+    return `<div class="lo-card${ready ? ' ready' : ''}" style="--hue:var(--${hue})"><button type="button" class="lo-card-main" data-lo-open="${view}"><span class="lo-ic">${icon(ic, 22)}</span>` +
+      `<span class="lo-card-txt"><span class="lo-t">${title}</span><span class="lo-s">${line}</span></span>` +
+      `<span class="lo-card-go">${ready ? `<span class="chip amber" data-shape="up">${ready}</span>` : ''}${icon('chevron-right', 14)}</span></button>${more || ''}</div>`;
+  }
+  function summary(d, w, s, waiting) {
+    let h = '';
     if (waiting > 1) h += `<div class="lo-all"><button type="button" class="btn primary" data-lo-all>${icon('collect', 16)}<span>Claim all (${waiting})</span></button></div>`;
+    h += `<div class="lo-cards">`;
     // today
+    const tasksDone = d.tasks.filter(t => t.done).length, dReady = d.tasks.filter(t => t.done && !t.claimed).length + (d.chest.ready ? 1 : 0);
+    h += card('today', d.icon, d.hue, `Today ${MIDDOT} ${esc(d.name)}`, `${tasksDone} of 3 tasks ${MIDDOT} ends in ${countdown(d.endsAt)}`, dReady);
+    // this week
+    const next = w.milestones.find(m => !m.reached), wReady = w.milestones.filter(m => m.reached && !m.claimed).length;
+    h += card('week', w.icon, w.hue, `This week ${MIDDOT} ${esc(w.name)}`, `${Fmt.n(w.points)} points ${MIDDOT} ${next ? `next prize at ${Fmt.n(next.at)}` : 'every prize reached'}`, wReady);
+    // the season track (free first), with the Season Pass and the medal shop reached from it
+    const P = s.pass, offer = S.pass && S.pass.season === s.key ? S.pass : null, forSale = offer && !P.owned && !offer.owned && !offer.reason ? offer.products.filter(x => x.forSale) : [];
+    const owned = P.owned || !!(offer && offer.owned), into = s.points - s.step * s.stepPts;
+    const sReady = s.steps.filter(x => (x.reached && !x.claimed) || (P.owned && x.reached && !x.passClaimed)).length;
+    let m; try { m = LiveOps.medalShop(); } catch (e) { m = null; }
+    const more = (owned || forSale.length ? `<button type="button" class="btn ghost" data-lo-open="season" data-lo-to="pass">${icon('award', 14)}<span>Season Pass${owned ? ` ${MIDDOT} owned` : ''}</span></button>` : '') +
+      (m && (m.open || m.shut) ? `<button type="button" class="btn ghost" data-lo-open="shop">${icon('award', 14)}<span>${esc(m.word)} shop</span></button>` : '');
+    h += card('season', 'missions', 'ice', `Season track ${MIDDOT} ${esc(s.month)}`, `Step ${s.step} of ${s.total}${s.step < s.total ? ` ${MIDDOT} ${Fmt.n(s.stepPts - into)} points to the next` : ''}`, sReady, more ? `<div class="lo-card-more">${more}</div>` : '');
+    // the sprint race
+    const sp = LiveOps.sprint && LiveOps.sprint();
+    if (sp) {
+      const r = sp.run, live = r && !r.done, you = r ? r.field.findIndex(x => x.you) + 1 : 0;
+      const line = live ? `Place ${you} of ${r.field.length} ${MIDDOT} ends in ${countdown(r.endsAt)}` : r && r.ready ? `You came ${esc(r.placeText)}: the prize waits` : `${sp.left} of ${sp.perDay} races left today`;
+      h += card('race', 'award', 'rose', 'Sprint race', line, r && r.ready ? 1 : 0);
+    }
+    // the picture of the week
+    const pz = typeof PuzzlePanel !== 'undefined' && PuzzlePanel.summary ? PuzzlePanel.summary() : null;
+    if (pz) h += card('puzzle', 'award', 'amber', 'Picture of the week', esc(pz.line), pz.ready ? 1 : 0);
+    return h + `</div>`;
+  }
+  function todayView(d) {
     const tipLine = d.tip ? `<div class="lo-s">${d.tip.pct ? `Paid so far: <b>${Fmt.n(d.tips)}</b> credits` : `Paid so far: <b>${Fmt.n(d.tips)} of ${Fmt.n(d.tip.max)}</b>`}</div>` : '';
-    h += shelf('Today', `ends in ${countdown(d.endsAt)}`, { first: !(waiting > 1), hue: `var(--${d.hue})` });
+    let h = shelf('Today', `ends in ${countdown(d.endsAt)}`, { first: true, hue: `var(--${d.hue})` });
     h += `<div class="lo-head" style="--hue:var(--${d.hue})"><span class="lo-ic">${icon(d.icon, 24)}</span><div><div class="lo-t">${esc(d.name)}</div><div class="lo-s">${esc(d.bonus)}</div>${tipLine}</div></div>`;
     for (const t of d.tasks) {
       const state = t.claimed ? 'done' : t.done ? 'claimable' : '';
@@ -131,27 +207,27 @@ const LiveOpsPanel = (() => {
     const ch = d.chest;
     h += `<div class="lo-row${ch.ready ? ' ready' : ch.claimed ? ' done' : ''}"><span class="lo-n">All three</span><span class="lo-r">${chips(ch.reward)}</span>` +
       (ch.ready ? claimBtn('data-lo-chest') : ch.claimed ? `<span class="chip good" data-shape="up">Claimed</span>` : `<span class="lo-lock">${d.tasks.filter(t => t.claimed).length} of 3</span>`) + `</div>`;
-    h += race();
-    if (typeof PuzzlePanel !== 'undefined') h += PuzzlePanel.html();   /*pz:events*/ // the picture of the week (ui/puzzle.js)
-    // this week
-    h += shelf(w.name, `ends in ${countdown(w.endsAt)}`, { hue: `var(--${w.hue})`, attrs: ' data-lo-week' });
-    h += `<div class="lo-head" style="--hue:var(--${w.hue})"><span class="lo-ic">${icon(w.icon, 24)}</span><div><div class="lo-t">${Fmt.n(w.points)} points</div><div class="lo-s">${esc(w.blurb)} Each task done today adds ${w.perTask}.</div></div></div>`;
+    return h + how('today', `A new theme every day at midnight UTC, with three tasks from ordinary play. Each task pays on its own, all three open the chest, and each task adds ${d.perTask} points to this week's event. Anything earned and not claimed is paid when the day ends.`);
+  }
+  function weekView(w) {
+    let h = shelf(w.name, `ends in ${countdown(w.endsAt)}`, { first: true, hue: `var(--${w.hue})`, attrs: ' data-lo-week' });
+    h += `<div class="lo-head" style="--hue:var(--${w.hue})"><span class="lo-ic">${icon(w.icon, 24)}</span><div><div class="lo-t">${Fmt.n(w.points)} points</div><div class="lo-s">${esc(w.blurb)}</div></div></div>`;
     h += `<div class="lo-track" style="--hue:var(--${w.hue})"><i style="--p:${(Math.min(1, w.points / Math.max(1, w.goal)) * 100).toFixed(1)}%"></i>` +
       w.milestones.map(m => `<b class="${m.reached ? 'on' : ''}" style="left:${(m.at / w.goal * 100).toFixed(1)}%"><span class="num">${Fmt.n(m.at)}</span></b>`).join('') + `</div>`;
     for (const m of w.milestones) {
       h += `<div class="lo-row${m.reached && !m.claimed ? ' ready' : m.claimed ? ' done' : ''}"><span class="lo-n num">${Fmt.n(m.at)}</span><span class="lo-r">${chips(m.reward)}</span>` +
         (m.claimed ? icon('check', 16) : m.reached ? claimBtn(`data-lo-ms="${m.i}"`) : `<span class="lo-lock">${icon('lock', 14)}</span>`) + `</div>`;
     }
-    // the season track
-    h += shelf(`${s.name} ${MIDDOT} ${s.month}`, `ends in ${countdown(s.endsAt)}`, { hue: 'var(--ice)', attrs: ' data-lo-season' });
+    return h + how('week', `Each task done today adds ${w.perTask} points, and so does each race finished. The week starts on Monday (UTC); a prize reached and not claimed is paid when it ends.`);
+  }
+  function seasonView(s) {
+    let h = shelf(`${s.name} ${MIDDOT} ${s.month}`, `ends in ${countdown(s.endsAt)}`, { first: true, hue: 'var(--ice)', attrs: ' data-lo-season' });
     const into = s.points - s.step * s.stepPts;
-    h += `<div class="lo-head" style="--hue:var(--ice)"><span class="lo-ic">${icon('missions', 24)}</span><div><div class="lo-t">Step ${s.step} of ${s.total}</div><div class="lo-s">${Fmt.n(s.points)} points${s.step < s.total ? ` ${MIDDOT} ${Fmt.n(s.stepPts - into)} to the next step` : ` ${MIDDOT} every step reached`}. The track ends with the ${esc(typeof Battle !== 'undefined' && Battle && Battle.on && typeof Battle.word === 'function' ? Battle.word('season', 'Season').toLowerCase() : 'season')}.</div></div></div>`;
+    h += `<div class="lo-head" style="--hue:var(--ice)"><span class="lo-ic">${icon('missions', 24)}</span><div><div class="lo-t">Step ${s.step} of ${s.total}</div><div class="lo-s">${Fmt.n(s.points)} points${s.step < s.total ? ` ${MIDDOT} ${Fmt.n(s.stepPts - into)} to the next step` : ` ${MIDDOT} every step reached`}</div></div></div>`;
     h += meter(s.step < s.total ? into : s.stepPts, s.stepPts, 'ice');
-    // the season pass: the premium lane is drawn for a pass holder, or where the store sells the pass; else not at all
-    loadPass();
+    // the free track first; the pass's chips ride on its rows for a holder, or where the store sells the pass
     const P = s.pass, offer = S.pass && S.pass.season === s.key ? S.pass : null, forSale = offer && !P.owned && !offer.owned && !offer.reason ? offer.products.filter(x => x.forSale) : [];
     const lane = P.owned || forSale.length > 0 || (offer && offer.owned);
-    if (lane) h += passShelf(s, offer, forSale);
     const passReady = x => P.owned && x.reached && !x.passClaimed;
     const ready = s.steps.filter(x => (x.reached && !x.claimed) || passReady(x)), next = s.steps.filter(x => !x.reached).slice(0, 4);
     const list = S.allSteps ? s.steps : ready.concat(next);
@@ -162,12 +238,12 @@ const LiveOpsPanel = (() => {
         (can ? claimBtn(`data-lo-step="${x.s}"`) : all ? icon('check', 16) : x.claimed ? `<span class="lo-lock">${icon('lock', 14)}</span>` : `<span class="lo-lock num">${Fmt.n(x.at)}</span>`) + `</div>`;
     }
     h += `<button type="button" class="btn ghost lo-more" data-lo-more>${S.allSteps ? 'Show fewer steps' : `Show all ${s.total} steps`}</button>`;
-    h += shopShelf();
-    h += `<p class="lo-fine">Season points: ${s.sources.task} for each task, ${s.sources.chest} for the chest, ${s.sources.milestone} for each milestone, ${s.sources.build} for each build (up to ${s.daily.build} a day)${s.battles ? `, ${s.sources.win} for each battle won (up to ${s.daily.win} a day)` : ''}; up to ${s.daily.all} a day from the day's play. ` +
-      `Every reward has a limit per day, week and month, and anything you earned and did not claim is paid when its day, week or month ends. Days, weeks and months follow UTC, so they are the same on every device.</p>`;
-    paint(F.body, h, sig, 'lo');
-    tickTimers(F.body);
-    S.again = () => { try { render(F, ctx, sig); } catch (e) { /* the panel closed */ } };
+    if (lane) h += passShelf(s, offer, forSale);
+    let m; try { m = LiveOps.medalShop(); } catch (e) { m = null; }
+    if (m && (m.open || m.shut)) h += `<div class="lo-go"><button type="button" class="btn" data-lo-open="shop">${icon('award', 16)}<span>${esc(m.word)} shop</span></button></div>`;
+    const word = typeof Battle !== 'undefined' && Battle && Battle.on && typeof Battle.word === 'function' ? Battle.word('season', 'Season').toLowerCase() : 'season';
+    return h + how('season', `Season points: ${s.sources.task} for each task, ${s.sources.chest} for the chest, ${s.sources.milestone} for each milestone, ${s.sources.build} for each build (up to ${s.daily.build} a day)${s.battles ? `, ${s.sources.win} for each battle won (up to ${s.daily.win} a day)` : ''}; up to ${s.daily.all} a day from the day's play. The track ends with the ${esc(word)}. ` +
+      `Every reward has a limit per day, week and month, and anything you earned and did not claim is paid when its day, week or month ends. Days, weeks and months follow UTC, so they are the same on every device.`);
   }
   // the Season Pass shelf: what the lane holds, the buy buttons (only for sale products), a holder's drives
   function passShelf(s, offer, forSale) {
@@ -176,14 +252,17 @@ const LiveOpsPanel = (() => {
     let h = shelf('Season Pass', owned ? 'Owned' : '', { hue: 'var(--gold)', attrs: ' data-lo-pass' });
     const pack = P.packName ? ` the ${esc(P.packName)} theme pack,` : '';
     const holds = `A second reward on every step of this month's track: two Liveries (${P.liveries.map(esc).join(' and ')}),${pack} hours of income${s.battles ? `, ${esc(P.driveName)}s` : ''} and Antimatter. Cosmetics and time only: nothing for battles.`;
+    // UX 1219: two lines, then "What's inside" for the whole list
+    const inside = `<button type="button" class="lo-how-btn" data-lo-inside aria-expanded="${!!S.inside}">${icon('info', 14)}<span>${S.inside ? 'Hide what’s inside' : 'What’s inside'}</span></button>` +
+      (S.inside ? `<p class="lo-fine">${holds}${P.owned ? '' : ' Steps you have already reached open at once. It opens the lane in every game on your account.'}</p>` : '');
     if (P.owned) {
-      h += `<div class="lo-head" style="--hue:var(--gold)"><span class="lo-ic">${icon('award', 24)}</span><div><div class="lo-t">Season Pass ${MIDDOT} ${esc(s.month)}</div><div class="lo-s">${holds}${P.plus ? ' Your 10 extra steps are on the track.' : ''}</div></div></div>`;
+      h += `<div class="lo-head" style="--hue:var(--gold)"><span class="lo-ic">${icon('award', 24)}</span><div><div class="lo-t">Season Pass ${MIDDOT} ${esc(s.month)}</div><div class="lo-s">A second reward on every step is yours this month.${P.plus ? ' Your 10 extra steps are on the track.' : ''}</div></div></div>` + inside;
     } else if (offer && offer.owned) {
       h += `<div class="lo-row lo-shop"><span class="lo-n">Season Pass ${MIDDOT} ${esc(s.month)}<small>Bought in another game on your account. The lane opens here within a minute or two.</small></span><span class="chip good" data-shape="up">Owned</span></div>`;
     } else {
-      h += `<div class="lo-head" style="--hue:var(--gold)"><span class="lo-ic">${icon('award', 24)}</span><div><div class="lo-t">Season Pass ${MIDDOT} ${esc(s.month)}</div><div class="lo-s">${holds} Steps you have already reached open at once.</div></div></div>`;
+      h += `<div class="lo-head" style="--hue:var(--gold)"><span class="lo-ic">${icon('award', 24)}</span><div><div class="lo-t">Season Pass ${MIDDOT} ${esc(s.month)}</div><div class="lo-s">A second reward on every step of this month’s track. Cosmetics and time only.</div></div></div>` + inside;
       h += `<div class="lo-buy">` + forSale.map(x => `<button type="button" class="btn ${x.steps ? '' : 'primary'}" data-lo-buy="${esc(x.sku)}">${icon('am', 16)}<span>${x.steps ? `Pass + ${x.steps} steps` : 'Season Pass'} ${MIDDOT} ${esc(x.priceLabel)}</span></button>`).join('') + `</div>`;
-      h += `<p class="lo-fine">One payment for ${esc(s.month)} only; it does not renew. It opens the lane in every game on your account.</p>`;
+      h += `<p class="lo-fine">One payment for ${esc(s.month)} only; it does not renew.</p>`;
     }
     if (s.battles && P.drives > 0) {
       h += `<div class="lo-row lo-shop"><span class="lo-n">${esc(P.driveName)}s: ${P.drives}<small>Each takes 2 hours off the training queue</small></span><button type="button" class="btn" data-lo-drive>${icon('clock', 16)}<span>Use one</span></button></div>`;
@@ -194,7 +273,7 @@ const LiveOpsPanel = (() => {
   function shopShelf() {
     let m; try { m = LiveOps.medalShop(); } catch (e) { m = null; }
     if (!m || (!m.open && !m.shut)) return '';
-    let h = shelf(`${m.word} shop`, `new items in ${countdown(m.endsAt)}`, { hue: 'var(--rose)', attrs: ' data-lo-shop-shelf' });
+    let h = shelf(`${m.word} shop`, `new items in ${countdown(m.endsAt)}`, { first: true, hue: 'var(--rose)', attrs: ' data-lo-shop-shelf' });
     h += `<p class="lo-fine">You have <b>${Fmt.n(m.medals)} ${esc(medalWord(m.medals))}</b>. Four items a week, one of each; new ones every Monday (UTC).</p>`;
     if (m.shut) return h + `<p class="lo-fine">The shop opens again when this device's clock reaches this week.</p>`;
     for (const x of m.items) {
@@ -211,7 +290,7 @@ const LiveOpsPanel = (() => {
   function race() {
     const s = LiveOps.sprint && LiveOps.sprint(); if (!s) return '';
     const r = s.run, live = r && !r.done, served = LiveOps.IS_PS ? 'vessels served' : 'ships served';   // whole phrases: the lexicon leaves a lone word alone
-    let h = shelf('Sprint race', live ? `ends in ${countdown(r.endsAt)}` : `${s.left} of ${s.perDay} left today`, { hue: 'var(--rose)', attrs: ' data-lo-race' });
+    let h = shelf('Sprint race', live ? `ends in ${countdown(r.endsAt)}` : `${s.left} of ${s.perDay} left today`, { first: true, hue: 'var(--rose)', attrs: ' data-lo-race' });
     const goal = r ? r.goal : s.goal;
     h += `<div class="lo-head" style="--hue:var(--rose)"><span class="lo-ic">${icon('award', 24)}</span><div><div class="lo-t">Race five rival stations to ${Fmt.n(goal)} ${served}</div>` +
       `<div class="lo-s">The rivals are <b>computer stations</b>, not players. You have ${s.hours} hours; only ${served} while the game is open count.</div></div></div>`;
@@ -230,7 +309,7 @@ const LiveOpsPanel = (() => {
       else if (s.can.why === 'used') h += `<p class="lo-fine">All ${s.perDay} races are run today. More in ${countdown(s.resetsAt)}.</p>`;
       if (!r) h += `<div class="lo-row"><span class="lo-n">1st</span><span class="lo-r">${chips(s.prizes[0])}</span></div><div class="lo-row"><span class="lo-n">2nd</span><span class="lo-r">${chips(s.prizes[1])}</span></div><div class="lo-row"><span class="lo-n">3rd</span><span class="lo-r">${chips(s.prizes[2])}</span></div>`;
     }
-    h += `<p class="lo-fine">Prizes by place, in what you already earn; up to ${s.perDay} races a UTC day and at most ${s.caps.min} minutes of income, ${s.caps.am} Antimatter and ${s.caps.medals} ${esc(medalWord(s.caps.medals))} from races a day. Finishing a race also adds to this week's event.</p>`;
+    h += how('race', `Prizes by place, in what you already earn; up to ${s.perDay} races a UTC day and at most ${s.caps.min} minutes of income, ${s.caps.am} Antimatter and ${s.caps.medals} ${esc(medalWord(s.caps.medals))} from races a day. Finishing a race also adds to this week's event.`);
     return h;
   }
 
@@ -263,6 +342,14 @@ const LiveOpsPanel = (() => {
     const b = e.target.closest('button'); if (!b) return false;
     if (typeof PuzzlePanel !== 'undefined' && PuzzlePanel.click(e, ctx, again)) return true;   /*pz:click*/
     let got = null, what = '';
+    // the summary's cards and the pages' own links (UX 1219)
+    if (b.dataset.loOpen) {
+      S.view = b.dataset.loOpen; S.allSteps = false; S.at = b.dataset.loTo || null; if (ctx.sound) ctx.sound.click(); again();
+      const body = document.querySelector('#panel .panel-body'); if (body && !S.at) body.scrollTop = 0; return true;
+    }
+    if (b.hasAttribute('data-lo-back')) { S.view = null; if (ctx.sound) ctx.sound.click(); again(); const body = document.querySelector('#panel .panel-body'); if (body) body.scrollTop = 0; return true; }
+    if (b.dataset.loHow) { S.how[b.dataset.loHow] = !S.how[b.dataset.loHow]; if (ctx.sound) ctx.sound.click(); again(); return true; }
+    if (b.hasAttribute('data-lo-inside')) { S.inside = !S.inside; if (ctx.sound) ctx.sound.click(); again(); return true; }
     if (b.hasAttribute('data-lo-all')) { got = LiveOps.claimAll(); what = 'Events'; if (!got.n) got = null; }
     else if (b.dataset.loTask != null) { got = LiveOps.claimTask(+b.dataset.loTask); what = 'Task'; }
     else if (b.hasAttribute('data-lo-chest')) { got = LiveOps.claimChest(); what = 'All three done'; }
@@ -317,5 +404,7 @@ const LiveOpsPanel = (() => {
     return row('events', d.icon, esc(d.name), n ? `<span class="chip amber" data-shape="up">${n} to claim</span>` : `${d.tasks.filter(t => t.claimed).length} of 3`);
   }
 
-  return { tabs: () => [{ id: 'events', label: 'Events', icon: 'calendar' }], render, click, badge, nextUp, menuRow };
+  // show(view): open one page of the tab (today, week, season, race, puzzle, shop) now if the tab is drawn, else at its next drawing
+  function show(view) { S.want = view || 'summary'; if (S.again) S.again(); }   // no view: back to the summary
+  return { tabs: () => [{ id: 'events', label: 'Events', icon: 'calendar' }], render, click, badge, nextUp, menuRow, show };
 })();

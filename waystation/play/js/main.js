@@ -130,8 +130,32 @@
   }
   function titleBack() { showTitle('boot', true); }
 
+  // UX plan 1219, item 12: a new player who is already signed in (from the hub's picker, or back from the accounts page) skips
+  // the name form. The suggested name goes on the new town (the Town sheet renames it any time) and the town opens as soon as
+  // its pictures are in. Only when the cloud has nothing better (Account.boot said 'local'), nothing is built here, and no
+  // save question waits; a name field the player has tapped, or a pop-up over the title, keeps the title as it was.
+  function quickStartable(a) {
+    if (!T.open || T.mode !== 'boot' || (T.resume && !T.resume.hidden) || hasProgress()) return false;
+    if (!a || a.status !== 'local' || a.conflict || typeof Account === 'undefined' || !Account.state || !Account.state.signedIn) return false;
+    return !(Meta.asideAsk || Meta.recovered || Meta.cloudInstead || Meta.mended);
+  }
+  function quickStart() {
+    T.quick = true;
+    const t = setInterval(() => {
+      const stop = !T.open || T.mode !== 'boot' || (T.resume && !T.resume.hidden) || (T.name && document.activeElement === T.name)
+        || body.hasAttribute('data-modal') || body.hasAttribute('data-sheet') || (typeof Gate !== 'undefined' && (Gate.open || Gate.asking));
+      if (stop) { clearInterval(t); T.quick = false; return; }
+      if (!mayStart()) return;
+      clearInterval(t); T.quick = false;
+      commission();
+    }, 200);
+    setTimeout(() => { if (T.quick) { clearInterval(t); T.quick = false; } }, 60000);   // the title is still there to press
+  }
+
   let last = performance.now();
+  let startedAt = 0;   // release 1219: when the town came on screen (a deep link waits for the tour, which starts a second later)
   function startGame(fresh) {
+    startedAt = Date.now();
     hideTitle();
     T.booted = true;
     // the engine measures the station on its next frame; fit after that so a fresh hub is framed, not the whole grid
@@ -203,9 +227,11 @@
     try { call(Store, 'flush'); } catch (e) { console.error('The store could not settle its waiting grants', e); }
     if (typeof Notify !== 'undefined') call(Notify, 'boot');   // A3: re-attaches push notifications only when the player opted in earlier
     // cloud save (A2.1): with a stored sign-in, pull a newer cloud profile or push a newer local one before the title shows
+    let acctBoot = null;                                       // what Account.boot found: the quick start below needs 'local'
     if (typeof Account !== 'undefined' && has(Account, 'boot')) {
       try {
         const a = await Account.boot();
+        acctBoot = a;
         /*qa:pull2*/ // the cloud save is the station now: a Resume card, and nothing to say about the local save it replaced
         /*qa:pull3*/ // (when the local save could not be read, the HUD says the cloud save was loaded in its place, and the copy of
         // the local one keeps its mark so a later start can offer it again)
@@ -247,6 +273,7 @@
     });
 
     showTitle('boot', had && /*qa:title2*/ ('resumed' in r ? !!(r.resumed || r.migrated) : true) && hasProgress());   /*qa:title*/ // a save that could not be read is a new station: the name form, not a Resume card
+    if (quickStartable(acctBoot)) quickStart();             // UX plan 1219, item 12: a new signed-in player skips the name form
     if (r.migrated) setTimeout(() => call(UI, 'toast', 'Your station was brought forward to the new bridge.', 'good'), 1200);
     if (takeMovedFlag()) setTimeout(() => call(UI, 'toast', 'Station moved to portsolace.com', 'good'), 900);   // M5: back from play/import.html
 
@@ -283,11 +310,13 @@
       if (w !== 'store') return;
       const t = setInterval(() => {
         if (T.open || !Sim.state || (typeof Gate !== 'undefined' && (Gate.open || Gate.asking)) || body.hasAttribute('data-modal')) return;
+        // the tour first (it starts a second after the town and closes a panel on a phone): the Store opens once it is over
+        if (!startedAt || Date.now() - startedAt < 2500 || (typeof Tutorial !== 'undefined' && Tutorial && Tutorial.active)) return;
         clearInterval(t);
         try { sessionStorage.removeItem(KEY); } catch (e) { /* nothing kept */ }
         call(UI, 'openPanel', 'store');
       }, 400);
-      setTimeout(() => clearInterval(t), 180e3);
+      setTimeout(() => clearInterval(t), 600e3);   // long enough for a new player's whole tour
     };
     if (what) go(what);
     try { if (navigator.serviceWorker) navigator.serviceWorker.addEventListener('message', e => { if (e.data && e.data.type === 'bta-open') go(String(e.data.open || '')); }); } catch (e) { /* no service worker here */ }

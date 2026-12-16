@@ -421,5 +421,25 @@
     <span class="right">Holographic glass &middot; real numbers &middot; a galaxy to chart</span>
   </div>
 </footer>
+<script>
+// While the player reads this page, the game's shell (play/ and the stylesheet and scripts it loads) is fetched ahead, so
+// Play opens from the cache (UX plan 1219, item 12; the hub does the same for the worlds). Not on Save-Data or 2G.
+(function () {
+  try { var c = navigator.connection; if (c && (c.saveData || /(^|-)2g$/.test(c.effectiveType || ''))) return; } catch (e) { /* no hint */ }
+  var go = function () {
+    var base = new URL('play/', location.href);
+    fetch(base.href, { credentials: 'same-origin' }).then(function (r) { return r.ok ? r.text() : ''; }).then(function (html) {
+      var re = /<(?:script src|link rel="stylesheet" href)="([^"]+)"/g, m, seen = {};
+      while ((m = re.exec(html))) {
+        var href = new URL(m[1], base).href;
+        if (seen[href] || /fonts\.googleapis/.test(href)) continue;
+        seen[href] = 1;
+        var l = document.createElement('link'); l.rel = 'prefetch'; l.href = href; document.head.appendChild(l);
+      }
+    }).catch(function () { /* Play still works, only not ahead */ });
+  };
+  if ('requestIdleCallback' in window) requestIdleCallback(go, { timeout: 2000 }); else setTimeout(go, 1200);
+})();
+</script>
 </body>
 </html>
