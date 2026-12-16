@@ -546,8 +546,8 @@ function testV1Sim() {
   check('200 game days ticked without exceptions', !ex && S.state.day - days0 >= 199, ex ? String(ex && ex.stack) : S.state.day - days0);
   check('ships were served and left', S.state.stats.shipsServed > 20 && W.count('dock') > 20 && W.count('depart') > 10, S.state.stats.shipsServed);
   check('day events and level 2 reached', W.count('day') >= 199 && S.state.level >= 2 && W.count('levelup') >= 1, { level: S.state.level, rep: S.state.rep });
-  // UX-1219: no world events below level 3 (bar the dispatch the Incoming Transmission mission asks for, sim.js eventPool), then they come
-  check('no transmissions below level 3 unless a mission asks', S.state.level >= 3 || events === 0 || !!M.profile.missions.completed.c_serve3, { events, level: S.state.level });
+  // UX-1219: no world events below level 2 (bar the dispatch the Incoming Transmission mission asks for, sim.js eventPool), then they come
+  check('no transmissions below level 2 unless a mission asks', S.state.level >= 2 || events === 0 || !!M.profile.missions.completed.c_serve3, { events, level: S.state.level });
   S.state.level = Math.max(3, S.state.level); S.on('event', onEvent);
   try { W.run(120 * (W.TIMERS.DAY_MS / 1000), 0.1); } catch (e) { ex = e; }
   S.off('event', onEvent);

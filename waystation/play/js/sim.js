@@ -810,7 +810,7 @@ const Sim = {
     if (s.credits < 0 && s.day % 2 === 0) this.log('The station is in debt. Income is suffering until credits are positive.', 'bad');
 
     this.recomputeLevel();
-    // random events (UX-1219: none during the tour or before level 3, bar the one friendly dispatch a mission asks for;
+    // random events (UX-1219: none during the tour or before level 2 (balance bot: level 3 made the first region 16% quicker than the record), bar the one friendly dispatch a mission asks for;
     // a held event keeps its day and comes at the first day it may)
     if (s.day >= s.nextEventDay && !s.pending) { const pool = this.eventPool(s); if (pool.length) { this.rollEvent(pool); s.nextEventDay = s.day + irnd(4, 8); } }
     s.income.yesterday = s.income.today; s.income.today = 0; s.income.breakdown = {};
@@ -820,8 +820,8 @@ const Sim = {
 
   // ---------------------------------------------------------- events (6: sector bias on event weights)
   // UX-1219, a calm start: the events that may come today. None while the tour runs (Sim.hold, set by ui/tutorial.js) or
-  // while the town is below level 3, except a good-news one while the "Incoming Transmission" mission waits for its first.
-  CALM_LEVEL: 3, CALM_EVENTS: ['boom', 'explorer', 'festival'],
+  // while the town is below level 2, except a good-news one while the "Incoming Transmission" mission waits for its first.
+  CALM_LEVEL: 2, CALM_EVENTS: ['boom', 'explorer', 'festival'],
   hold: false,
   eventPool(s = this.state) {
     if (this.hold) return [];
