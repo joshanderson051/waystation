@@ -94,6 +94,7 @@ const Meta = {
     if (typeof Battle !== 'undefined' && Battle.on) Battle.fixup(p, now);   /*bt:fixup*/ // battles (battle.js): profile.battle, defaults only
     if (typeof Colonies !== 'undefined' && Colonies.on) Colonies.fixup(p, now);   /*col:fixup*/ // colonies (colonies.js): profile.colonies, defaults only
     if (typeof LiveOps !== 'undefined' && LiveOps.on) LiveOps.fixup(p, now);   /*lo:fixup*/ // the live-ops calendar (liveops.js): profile.liveops, defaults only
+    if (typeof Puzzle !== 'undefined' && Puzzle.on) Puzzle.fixup(p, now);   /*pz:fixup*/ // the landmark puzzle (puzzle.js): profile.puzzle, defaults only
     return p;
   },
 
@@ -1355,7 +1356,12 @@ const Meta = {
   },
 
   // ---------------------------------------------------------- A5 station liveries: ownership, the active choice, token redemption
-  _liveryDefs() { return (typeof LIVERIES !== 'undefined' && Array.isArray(LIVERIES) && LIVERIES.length) ? LIVERIES : [{ id: 'default', name: 'Standard', strip: 'family', seam: '#8FD3E8', rim: '#F3E9D6', hubCore: '#F3E9D6' }]; },
+  _liveryDefs() {
+    const base = (typeof LIVERIES !== 'undefined' && Array.isArray(LIVERIES) && LIVERIES.length) ? LIVERIES : [{ id: 'default', name: 'Standard', strip: 'family', seam: '#8FD3E8', rim: '#F3E9D6', hubCore: '#F3E9D6' }];
+    // the season pass's and the medal shop's liveries (liveops.js, PASS-1218.md): marked extra, listed only once owned or on trial
+    const more = typeof LiveOps !== 'undefined' && LiveOps && Array.isArray(LiveOps.LIVERIES) ? LiveOps.LIVERIES : [];
+    return more.length ? base.concat(more) : base;
+  },
   liveryDef(id) { return this._liveryDefs().find(l => l.id === id) || null; },
   // 'default' is everyone's; sector liveries come with the 'liveries' sku or a redeemed token; founder with the 'founder' sku
   ownsLivery(id) {
@@ -1363,6 +1369,8 @@ const Meta = {
     const p = this.profile, d = this.liveryDef(id); if (!p || !d) return false;
     const E = p.entitlements;
     if (E.liveries.includes(id)) return true;
+    if (id !== 'founder') { try { if (typeof LiveOps !== 'undefined' && LiveOps.trialLivery && LiveOps.trialLivery() === id) return true; } catch (e) { /* no trial */ } }   // a medal shop trial (liveops.js)
+    if (d.extra) return false;
     if (id === 'founder') return this.hasEntitlement('founder');
     if (d.sector) return this.hasEntitlement('liveries');
     return false;
@@ -1377,10 +1385,11 @@ const Meta = {
   // source says how the livery is (or would be) obtained: a sector livery owned through the sku is 'store', through a token 'token', unowned 'sector'
   liveries() {
     const p = this.profile, active = this.livery().id, E = p ? p.entitlements : null;
-    return this._liveryDefs().map(d => {
+    return this._liveryDefs().filter(d => !d.extra || this.ownsLivery(d.id)).map(d => {
       const owned = this.ownsLivery(d.id);
       let source = 'default';
-      if (d.id === 'founder') source = 'store';
+      if (d.extra) source = d.extra;   // 'pass' | 'medals' (liveops.js)
+      else if (d.id === 'founder') source = 'store';
       else if (d.sector) source = E && E.redeemed.includes(d.id) ? 'token' : owned ? 'store' : 'sector';
       return { id: d.id, name: d.name, desc: d.desc || '', sector: d.sector || null, strip: d.strip, seam: d.seam, rim: d.rim, hubCore: d.hubCore, owned, active: d.id === active, source };
     });
@@ -1460,6 +1469,7 @@ const Meta = {
     if (typeof Colonies !== 'undefined' && Colonies.on) Colonies.tick(now);   /*col:tick*/ // founding voyages, levels, tribute, decisions (colonies.js)
     if (typeof Battle !== 'undefined' && Battle.on) Battle.tick(now);   /*bt:tick*/ // training, the season, results still to send
     if (typeof LiveOps !== 'undefined' && LiveOps.on) LiveOps.tick(now);   /*lo:tick*/ // the themed day, the weekly event, the season track (liveops.js)
+    if (typeof Puzzle !== 'undefined' && Puzzle.on) Puzzle.tick(now);   /*pz:tick*/ // the picture of the week: pieces from play (puzzle.js)
     if (now - a.lastSave >= TIMERS.AUTOSAVE_MS) this.save(now);
   },
 };

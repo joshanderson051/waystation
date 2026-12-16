@@ -28,6 +28,13 @@
 //                   recorded in the profile (sku 'treasury'), so a later restore never applies it here as well.
 //   Store.treasury() / Store.withdraw(gold, hours)  the account's balances and Bring here (a gift that presence delivers).
 //   hours become money at max(hours * 60 * Meta.totalRate(), hours * 5000 * Sim.priceMul()) (Store.hoursToMoney).
+//
+// The season pass (PASS-1218.md, workers/shared/season.js): two skus outside the Store's catalog, season_pass and
+// season_pass_plus, bought from the Events tab (ui/liveops-panel.js). Store.pass() asks GET {apiBase}/pass for this season:
+// whether this city has it and whether each product is for sale here (the web: the store's Stripe account has its price; a
+// store app: the app's own product is approved, as for every other product; 'off': never). What a pass brings is its season's
+// keepsakes, pass_YYYY_MM (and passplus_YYYY_MM for the bundle), named by the store, never by this page's clock; they go to
+// the Treasury like any keepsake and are also granted here at once, so the lane opens without waiting for /presence.
 // ============================================================
 'use strict';
 
@@ -59,6 +66,23 @@ const Store = (() => {
   const MAX_GOLD = 100000, MAX_HOURS = 10000, MAX_ITEMS = 10;
   const ITEM_RE = /^[a-z][a-z0-9_]{0,39}$/, OFFER_RE = /^[A-Za-z0-9_-]{1,40}$/;
   const OFFERS_FRESH_MS = 30e3;                              // the panel asks every minute; a second ask within this answers from memory
+  // the season pass (workers/shared/season.js PASS_CATALOG): bought from the Events tab, not listed in the Store
+  const PASS_ENTRIES = [
+    { sku: 'season_pass', kind: 'season', title: 'Season Pass', desc: "This season's premium lane on the season track, in every game on your account.", amount: 0, grant: {}, priceCents: 499, priceLabel: '$4.99', badge: null, steps: 0 },
+    { sku: 'season_pass_plus', kind: 'season', title: 'Season Pass + 10 steps', desc: "This season's premium lane and ten steps of the track at once, in every game on your account.", amount: 0, grant: {}, priceCents: 999, priceLabel: '$9.99', badge: null, steps: 10 },
+  ];
+  const PASS_ITEM_RE = /^pass(plus)?_(\d{4})_(0[1-9]|1[0-2])$/;
+  const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const isPassEntry = e => !!e && e.kind === 'season';
+  const seasonNow = () => new Date(Date.now()).toISOString().slice(0, 7);
+  // what a pass brings for a season: the same keepsakes the store names (workers/shared/season.js passContent)
+  const passContent = (sku, season) => ({ gold: 0, hours: 0, items: [`pass_${season.replace('-', '_')}`].concat(sku === 'season_pass_plus' ? [`passplus_${season.replace('-', '_')}`] : []) });
+  // a pass keepsake as an entry, so gifts and the history name it ("Season Pass, December 2026")
+  function passItemEntry(id) {
+    const m = PASS_ITEM_RE.exec(String(id || '')); if (!m) return null;
+    const when = `${MONTH_NAMES[Number(m[3]) - 1]} ${m[2]}`;
+    return { sku: id, kind: 'keepsake', title: m[1] ? `Season Pass steps, ${when}` : `Season Pass, ${when}`, desc: '', amount: 0, grant: {}, priceCents: 0, priceLabel: '', badge: null };
+  }
 
   // ---------------------------------------------------------- 7.1 catalog (inline copy; used when STORE_CATALOG is absent)
   const FALLBACK_CATALOG = [
@@ -315,7 +339,7 @@ const Store = (() => {
     if (!catalogCache || (catalogSource === 'fallback' && sourceCatalog())) catalogCache = buildCatalog();
     return catalogCache;
   }
-  const findEntry = sku => entries().find(e => e.sku === sku) || null;
+  const findEntry = sku => entries().find(e => e.sku === sku) || PASS_ENTRIES.find(e => e.sku === sku) || passItemEntry(sku) || null;
   const cloneEntry = e => ({ ...e, grant: JSON.parse(JSON.stringify(e.grant)), owned: NON_CONSUMABLE.has(e.kind) ? owned(e.sku) : false });
 
   // ---------------------------------------------------------- Meta bridge (0.5 / 4.4)
@@ -443,6 +467,9 @@ const Store = (() => {
   // 7.2 Store.grant: idempotent by grantId. Returns {granted, pending?, duplicate?}.
   function applyGrant(entry, grantId, mode) {
     if (isRecorded(grantId)) return { granted: false, duplicate: true };
+    // a season pass grants only its season's keepsakes: with no content known it is not applied, and its id is not recorded,
+    // so the next claim or restore (which names the content) still brings it
+    if (isPassEntry(entry)) return { granted: false, unknown: true };
     const m = meta();
     if (!m) {
       const queue = pendingQueue();
@@ -462,6 +489,7 @@ const Store = (() => {
       const entry = findEntry(item.sku);
       if (!entry) { warn(`Dropped a queued grant for unknown sku "${item.sku}".`); continue; }
       if (historyHas(item.grantId) || ledger().some(g => g.grantId === item.grantId)) continue;
+      if (isPassEntry(entry) && !(item.content && hasContent(cleanContent(item.content)))) continue;   // never an empty pass (applyGrant)
       const granted = item.content
         ? contentViaMeta(m, entry, item.grantId, item.mode || 'sandbox', cleanContent(item.content), item.offer || null)
         : grantViaMeta(m, entry, item.grantId, item.mode || 'sandbox');
@@ -546,13 +574,17 @@ const Store = (() => {
   function boot() { configure({ ...DEFAULTS, ...readTagConfig() }); }
 
   // ---------------------------------------------------------- backend calls (7.4 contract)
-  async function callApi(path, { method = 'GET', body } = {}) {
+  // o.auth: send the signed-in account (the season pass routes only: the store checks the pass account-wide)
+  async function callApi(path, { method = 'GET', body, auth = false } = {}) {
     if (!config.apiBase) throw new StoreError('no-backend', 'No store backend is configured.');
+    const headers = {};
+    if (body) headers['content-type'] = 'application/json';
+    if (auth) { try { const a = account(), h = a && typeof a.storeAuth === 'function' ? a.storeAuth() : null; if (h) headers.authorization = h; } catch (e) { /* signed out */ } }
     let res;
     try {
       res = await fetch(config.apiBase + path, {
         method, mode: 'cors', credentials: 'omit',
-        headers: body ? { 'content-type': 'application/json' } : undefined,
+        headers: Object.keys(headers).length ? headers : undefined,
         body: body ? JSON.stringify(body) : undefined,
       });
     } catch (err) { throw new StoreError('network', 'Could not reach the store backend.'); }
@@ -634,6 +666,37 @@ const Store = (() => {
     }
   }
 
+  // ---------------------------------------------------------- the season pass (PASS-1218.md)
+  // {ok, season, endsAt, saleEndsAt, owned, reason, products:[{sku, productId, title, steps, priceLabel, forSale}]}, or
+  // {ok: false, why}. A build with no store Worker behind it (local sandbox) answers from this page: everything for sale, free.
+  let passMemo = { at: 0, key: '', data: null };
+  async function pass(o = {}) {
+    await readyPromise;
+    if (config.mode === 'off') return { ok: false, why: 'store-off', products: [] };
+    const pid = playerId(), key = `${gameId()}|${pid}|${config.mode}|${signedIn() ? 1 : 0}`;   // a sign-in asks again: the pass is account-wide
+    if (!o.force && passMemo.data && passMemo.key === key && Date.now() - passMemo.at < OFFERS_FRESH_MS) return { ...passMemo.data, cached: true };
+    let data;
+    if (offersOn()) {
+      try { data = await callApi(`/pass?game=${enc(gameId())}&playerId=${enc(pid)}`, { auth: true }); }
+      catch (err) { return { ok: false, why: err.code || 'network', products: [] }; }
+      if (!data || typeof data.season !== 'string' || !Array.isArray(data.products)) return { ok: false, why: 'bad-answer', products: [] };
+    } else {
+      const s = seasonNow(), y = Number(s.slice(0, 4)), mo = Number(s.slice(5, 7)), end = Date.UTC(y, mo, 1);
+      data = { season: s, endsAt: end, saleEndsAt: end - 3600e3, owned: false, reason: null, products: PASS_ENTRIES.map(x => ({ sku: x.sku, productId: productIdOf(x.sku), title: x.title, steps: x.steps, priceLabel: x.priceLabel, forSale: true })) };
+    }
+    if (config.mode === 'native') await loadNativePrices(PASS_ENTRIES.map(x => productIdOf(x.sku)));
+    const products = PASS_ENTRIES.map(x => {
+      const p = data.products.find(y => y && y.sku === x.sku) || {}, id = productIdOf(x.sku);
+      // the web sells what the store's Stripe account prices; a store app only a product its store has approved; a sandbox anything
+      const forSale = config.mode === 'native' ? !!nativePrices[id] : config.mode === 'sandbox' ? true : !!p.forSale;
+      return { sku: x.sku, productId: id, title: x.title, steps: x.steps, priceLabel: (config.mode === 'native' && nativePrices[id]) || (typeof p.priceLabel === 'string' ? p.priceLabel.slice(0, 16) : x.priceLabel), forSale };
+    });
+    const m = meta(), here = !!(m && m.hasEntitlement(`pass_${String(data.season).replace('-', '_')}`));
+    const out = { ok: true, season: data.season, endsAt: Number(data.endsAt) || null, saleEndsAt: Number(data.saleEndsAt) || null, owned: !!data.owned || here, accountOwned: !!data.accountOwned, reason: typeof data.reason === 'string' ? data.reason : null, products };
+    passMemo = { at: Date.now(), key, data: out };
+    return out;
+  }
+
   // ---------------------------------------------------------- the Treasury (TREASURY.md sections 5 and 6), through Account
   function account() { return typeof Account !== 'undefined' && Account ? Account : null; }
   function signedIn() {
@@ -698,23 +761,35 @@ const Store = (() => {
     rememberGrant({ grantId, sku: entry.sku, mode: 'treasury', at: Date.now(), ...(offerId ? { offer: offerId } : {}) });
   }
 
+  // A deposit refused for good (the purchase is not this player's, not a Treasury purchase, a sandbox one on live, refunded):
+  // anything else (offline, the account Worker busy, the grant not there yet, a sign-in to renew) may get through later.
+  const DEPOSIT_FINAL = new Set(['grant-mismatch', 'no-content', 'bad-session', 'sandbox-off', 'bad-sandbox', 'unknown-sku', 'offer-unavailable', 'refunded']);
+  const WAITING_MSG = 'Your Season Pass is paid and safe. It goes to your account as soon as your Treasury can be reached; the game tries again when it next opens.';
   // Where a purchase goes. Signed in: the Treasury, then the HUD asks whether to bring it here. Not signed in, or the deposit
   // did not succeed: this world, exactly as before (a special brings its content, a regular sku its grant).
   // o = { offer: {id, title} | null, content (a special's, from the claim or the offer), sandbox: true for a sandbox grant }
   async function settle(entry, grantId, mode, o = {}) {
     const offer = o.offer || null, offerId = offer ? offer.id : null;
-    const content = o.content ? cleanContent(o.content) : offer && offer.content ? cleanContent(offer.content) : null;
-    const base = { sku: entry.sku, mode, grantId, ...(offerId ? { offer: offerId, title: offer.title || entry.title } : {}) };
+    const pass = isPassEntry(entry);
+    const content = o.content ? cleanContent(o.content) : offer && offer.content ? cleanContent(offer.content) : pass ? passContent(entry.sku, seasonNow()) : null;
+    const base = { sku: entry.sku, mode, grantId, ...(offerId ? { offer: offerId, title: offer.title || entry.title } : {}), ...(pass ? { pass: true, title: entry.title } : {}) };
     if (isRecorded(grantId)) return { ...base, granted: false, duplicate: true };
     if (signedIn()) {
       const d = await deposit(o.sandbox ? { sandbox: { sku: entry.sku, ...(offerId ? { offer: offerId } : {}), id: grantId } } : { sessionId: grantId });
       if (d.ok) {
         recordDeposit(grantId, entry, offerId);
         const deposited = d.deposited && hasContent(d.deposited) ? d.deposited : (content || contentOf(entry));
-        return { ...base, granted: false, treasury: true, deposited, balance: d.treasury, duplicate: d.duplicate };
+        // a season pass: its keepsakes here at once too (the gift that /presence brings later then says nothing)
+        const m = meta(), here = pass && m ? grantItems(m, deposited.items || [], grantId, 'treasury') : [];
+        return { ...base, granted: false, treasury: true, deposited, balance: d.treasury, duplicate: d.duplicate, ...(pass ? { items: here, alreadyOwned: d.alreadyOwned || [] } : {}) };
       }
+      // A season pass is the account's, never this city's alone (the account could then buy it again in another game): a
+      // deposit that did not get through is tried again (the claim stays in flight; resume() and a store app's pending()
+      // come back to it), and a refunded one brings nothing. Other refusals of the deposit fall back to this world as before.
+      if (pass && !o.sandbox && d.why === 'refunded') return { ...base, granted: false, refunded: true };
+      if (pass && !o.sandbox && !DEPOSIT_FINAL.has(d.why)) return { ...base, granted: false, waiting: true, why: d.why || 'error' };
     }
-    const r = content && hasContent(content) && offerId ? applyContent(entry, grantId, mode, content, offerId) : applyGrant(entry, grantId, mode);
+    const r = content && hasContent(content) && (offerId || pass) ? applyContent(entry, grantId, mode, content, offerId) : applyGrant(entry, grantId, mode);
     return { ...base, granted: r.granted, pending: !!r.pending, ...(r.duplicate ? { duplicate: true } : {}) };
   }
 
@@ -759,7 +834,7 @@ const Store = (() => {
       const body = { sku: entry.sku, playerId: playerId(), returnUrl: returnUrl() };
       const ad = adIds(); if (ad) body.ad = ad;              // an ad visitor's Meta ids, for the server's Purchase event (adtrack.js)
       if (offer) Object.assign(body, { offer: offer.id }, standing());   // the store checks the offer's rules against level, region and rank
-      const session = await callApi('/checkout', { method: 'POST', body });
+      const session = await callApi('/checkout', { method: 'POST', body, auth: isPassEntry(entry) });
       if (!session || typeof session.url !== 'string' || !/^https:\/\//.test(session.url)) throw new StoreError('bad-session', 'The store backend did not return a checkout link.');
       writeJson(KEYS.inflight, { sku: entry.sku, sessionId: session.id || null, at: Date.now(), unclaimed: false, ...(offer ? { offer: { id: offer.id, title: offer.title, content: offer.content } } : {}) });
       emit('redirect', { sku: entry.sku, url: session.url, sessionId: session.id || null });
@@ -775,7 +850,7 @@ const Store = (() => {
   async function nativePurchase(entry, offer) {
     const n = nativeStore();
     const productId = productIdOf(entry.sku, offer ? offer.id : null);
-    if (!nativePrices[productId]) await loadNativePrices(offer ? [productId] : []);
+    if (!nativePrices[productId]) await loadNativePrices(offer || isPassEntry(entry) ? [productId] : []);
     if (!nativePrices[productId]) return fail(entry.sku, 'native', 'not-for-sale', 'This is not for sale in this version of the app yet.');
     // a Special: the store Worker checks its rules now (a one-time offer's 24 hours, this week's specials), because the store
     // charges before the Worker sees the purchase
@@ -783,6 +858,15 @@ const Store = (() => {
       try { await callApi('/offers/check', { method: 'POST', body: { game: gameId(), playerId: playerId(), offer: offer.id, ...standing() } }); }
       catch (err) {
         if (err.code === 'offer-unavailable') { offersMemo = { at: 0, key: '', list: null }; return fail(entry.sku, 'native', err.code, err.message || 'That special is no longer available.'); }
+        return fail(entry.sku, 'native', err.code || 'network', 'The store could not be reached. Nothing was charged; try again in a moment.');
+      }
+    }
+    // a season pass: the same before the sheet (bought already this season, or the season ends within the hour)
+    if (isPassEntry(entry)) {
+      try { await callApi('/pass/check', { method: 'POST', auth: true, body: { game: gameId(), playerId: playerId(), sku: entry.sku } }); }
+      catch (err) {
+        passMemo = { at: 0, key: '', data: null };
+        if (err.code === 'pass-unavailable' || err.code === 'already-owned') return fail(entry.sku, 'native', err.code, err.message || 'The season pass is not available now.');
         return fail(entry.sku, 'native', err.code || 'network', 'The store could not be reached. Nothing was charged; try again in a moment.');
       }
     }
@@ -819,9 +903,15 @@ const Store = (() => {
       if (!e) throw new StoreError('unknown-sku', `The backend granted an unknown item "${data.sku}".`, 200);
       const offerId = typeof data.offer === 'string' && OFFER_RE.test(data.offer) ? data.offer : null;
       const off = offerId ? { id: offerId, title: offer && offer.id === offerId && offer.title ? offer.title : e.title } : null;
-      const content = offerId ? (data.content && typeof data.content === 'object' ? data.content : offer && offer.id === offerId ? offer.content : null) : null;
+      const content = offerId ? (data.content && typeof data.content === 'object' ? data.content : offer && offer.id === offerId ? offer.content : null) : isPassEntry(e) && data.content && typeof data.content === 'object' ? data.content : null;
       const payload = data.local ? { ...(content && hasContent(content) && offerId ? applyContent(e, data.grantId, 'native', content, offerId) : applyGrant(e, data.grantId, 'native')), sku: e.sku, mode: 'native', grantId: data.grantId, ...(off ? { offer: off.id, title: off.title } : {}) }
         : await settle(e, data.grantId, 'native', { offer: off, content });
+      if (payload.waiting) {   // a season pass whose deposit has not got through: the store keeps offering it (pending()) until it has
+        writeJson(KEYS.inflight, known);
+        const wait = { ...payload, error: 'treasury-waiting', message: WAITING_MSG };
+        emit('purchase', wait);
+        return { ok: false, ...wait };
+      }
       try { await nativeStore().finish(proof); } catch (err) { /* finished again from pending() next time */ }
       clearInflight();
       emit('purchase', payload);
@@ -883,6 +973,7 @@ const Store = (() => {
     if (NON_CONSUMABLE.has(entry.kind) && owned(entry.sku)) return { ok: false, sku, granted: false, error: 'already-owned', message: `${entry.title} is already yours.` };
     if (busy) return { ok: false, sku, granted: false, error: 'busy', message: 'Another purchase is in progress.' };
     busy = true;
+    if (isPassEntry(entry)) passMemo = { at: 0, key: '', data: null };
     try { return config.mode === 'native' ? await nativePurchase(entry, offer) : config.mode === 'stripe' ? await stripePurchase(entry, offer) : await sandboxPurchase(entry, offer); }
     finally { busy = false; }
   }
@@ -930,10 +1021,16 @@ const Store = (() => {
       const was = known.offer && typeof known.offer === 'object' ? known.offer : null;
       const offerId = typeof data.offer === 'string' && OFFER_RE.test(data.offer) ? data.offer : was ? was.id : null;
       const offer = offerId ? { id: offerId, title: was && was.id === offerId && was.title ? was.title : entry.title } : null;
-      const content = offerId ? (data.content && typeof data.content === 'object' ? data.content : was && was.id === offerId ? was.content : null) : null;
+      const content = offerId ? (data.content && typeof data.content === 'object' ? data.content : was && was.id === offerId ? was.content : null) : isPassEntry(entry) && data.content && typeof data.content === 'object' ? data.content : null;
       // a reload during the deposit claims again (claim, deposit and the local grant are each idempotent by session)
       writeJson(KEYS.inflight, { ...known, sku: entry.sku, sessionId, unclaimed: true, at: known.at || Date.now() });
       const payload = await settle(entry, sessionId, 'stripe', { offer, content });
+      if (payload.waiting) {   // a season pass whose deposit has not got through: claimed again on the next resume()
+        adPurchase(sessionId, entry.sku, data);
+        const wait = { ...payload, error: 'treasury-waiting', message: WAITING_MSG };
+        emit('purchase', wait);
+        return { handled: true, ok: false, ...wait, ...extra };
+      }
       clearInflight();
       adPurchase(sessionId, entry.sku, data);
       emit('purchase', payload);
@@ -1003,8 +1100,9 @@ const Store = (() => {
           continue;
         }
         // a special restores with its own content when the store lists it; restore stays in this world, as before
-        const offerId = typeof g.offer === 'string' && OFFER_RE.test(g.offer) ? g.offer : null, content = offerId && g.content ? cleanContent(g.content) : null;
-        const { granted, pending } = content && hasContent(content) ? applyContent(entry, g.grantId, 'stripe', content, offerId) : applyGrant(entry, g.grantId, 'stripe');
+        const offerId = typeof g.offer === 'string' && OFFER_RE.test(g.offer) ? g.offer : null, content = (offerId || isPassEntry(entry)) && g.content ? cleanContent(g.content) : null;
+        if (isPassEntry(entry) && !(content && hasContent(content))) { waiting++; continue; }   // an older store that names no content: not applied empty
+        const { granted, pending } = content && hasContent(content) && (offerId || isPassEntry(entry)) ? applyContent(entry, g.grantId, 'stripe', content, offerId) : applyGrant(entry, g.grantId, 'stripe');
         const payload = { sku: entry.sku, granted, mode: 'stripe', grantId: g.grantId, pending: !!pending, restored: true, ...(offerId ? { offer: offerId } : {}) };
         applied.push(payload);
         emit('purchase', payload);
@@ -1040,6 +1138,8 @@ const Store = (() => {
     offers,
     startOffer,
     offersOn,
+    pass,
+    passContent,
     treasury,
     withdraw,
     canDeposit: () => signedIn(),

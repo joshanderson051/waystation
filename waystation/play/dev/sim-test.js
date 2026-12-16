@@ -914,13 +914,13 @@ function testLiveOpsWeeks() {
   check('tasks claimed add to the week (5 each)', (() => { p.stats.buildsDone += 2; W.clock.now += 5000; W.tickL(); const before = L.week().points; L.claimTask(0); return L.week().points === before + 5; })());
 }
 function testLiveOpsSeason() {
-  sec('LiveOps 4. The season track: 30 steps, points, the month rollover, the paid-lane slot');
+  sec('LiveOps 4. The season track: 30 steps, points, the month rollover, the paid lane');
   const W = liveWorld({ start: Date.UTC(2026, 11, 30, 12) }), L = W.L, M = W.Meta, p = M.profile;
   const s = L.season();
   check('30 steps of 35 points, ending with the UTC month', s.total === 30 && s.stepPts === 35 && s.steps.length === 30 && s.endsAt === Date.UTC(2027, 0, 1) && s.month === 'December', { endsAt: new Date(s.endsAt).toISOString(), month: s.month });
   check('step 30 is a pack (else Antimatter), every fifth step Antimatter', L.stepReward(30).pack && L.stepReward(30).am === 6 && [5, 10, 15, 20, 25].every(n => L.stepReward(n).am > 0));
   check('the Antimatter on the whole track stays inside the month cap', [...Array(30)].reduce((a, _, i) => a + (L.stepReward(i + 1).am || 0), 0) <= L.CAPS.month.am);
-  check('the paid lane is an empty slot: no price, no product', L.PAID_LANE === null && s.paidLane === null);
+  check('the paid lane is the season pass, closed without this month\'s pass', !!L.PAID_LANE && L.PAID_LANE.skus.join() === 'season_pass,season_pass_plus' && s.pass && s.pass.owned === false && s.pass.item === 'pass_2026_12');
   // points from tasks and builds; the day holds them to 100
   p.stats.buildsDone += 50; p.stats.upgrades += 5;
   W.clock.now += 5000; W.tickL();
@@ -937,6 +937,81 @@ function testLiveOpsSeason() {
   const s2 = L.season();
   check('1 January 00:00 UTC: a new track, no points, nothing claimed', s2.key === '2027-01' && s2.points === 0 && s2.steps.every(x => !x.claimed) && s2.month === 'January', s2 && { key: s2.key, pts: s2.points });
   check('steps reached in December and left were paid at the rollover (8 to 12; step 10 is 3 Antimatter)', M.am - am0 === 3 + 0, { am: M.am - am0 });
+}
+// ------------------------------------------------------------ the season pass's lane and the medal shop (PASS-1218.md)
+// A stand-in Battle (medals, a training queue) so the shop and the drives can be tried without a town at level 3.
+const STUB_BATTLE = { f: 'stub-battle.js', code: "var Battle = { on: true, medals: 0, left: 0, fixup() { }, tick() { }, blocks() { return false; }, pieceAt() { return null; }, pieces() { return []; }, unlocked() { return true; }, word(k, d) { return d; }, addMedals(n) { this.medals = Math.max(0, this.medals + Math.round(n)); return this.medals; }, trainingLeft() { return this.left; }, rush(ms) { const d = Math.min(ms, this.left); this.left -= d; return d; } };" };
+function testSeasonPass() {
+  sec('LiveOps 6. The season pass: the premium lane, bought mid-season, the bundle, fair limits');
+  const W = liveWorld({ start: Date.UTC(2026, 11, 16, 12), extra: [STUB_BATTLE] }), L = W.L, M = W.Meta, p = M.profile;
+  const total = [...Array(30)].reduce((a, _, i) => { const r = L.passReward(i + 1, '2026-12'); return a + (r.am || 0); }, 0);
+  check('the lane\'s Antimatter (pack step counted as Antimatter) is under what $4.99 buys in the Store (140)', total === 120 && total < 140, total);
+  const kinds = new Set(); for (let s = 1; s <= 30; s++) Object.keys(L.passReward(s, '2026-12')).forEach(k => kinds.add(k));
+  check('the lane holds cosmetics and time only (income, Antimatter, Liveries, drives, the pack)', [...kinds].every(k => ['min', 'am', 'livery', 'drives', 'passPack'].includes(k)), [...kinds]);
+  check('two season Liveries change with the month; the pack follows workers/shared/season.js', L.passReward(5, '2026-12').livery !== L.passReward(5, '2027-01').livery && L.seasonPack('2026-12') === 'royal_purple' && L.passItem('2026-12', true) === 'passplus_2026_12');
+  p.liveops.month.pts = 8 * L.STEP_PTS; L.claimAll();
+  check('without the pass nothing of the lane is claimable or paid', L.claimable() === 0 && p.liveops.month.prem.every(x => !x) && L.claimPass(1) === null);
+  // bought mid-season: steps 1 to 8 open at once
+  M.grantEntitlement('pass_2026_12', { mode: 'test' });
+  W.clock.now += 5000; W.tickL();
+  check('bought mid-season: every step already reached opens (8)', L.claimable() === 8 && L.season().pass.owned, L.claimable());
+  const am0 = M.am, cr0 = W.Sim.state.credits;
+  const r = L.claimAll();
+  check('claim all pays the 8 pass steps: a Livery at 5, Antimatter at 6, a drive at 3', r.n === 8 && (r.liveries || []).length === 1 && M.am - am0 === 15 && r.drives === 1 && p.liveops.drives === 1 && W.Sim.state.credits > cr0, { r, am: M.am - am0 });
+  check('the pass Livery is owned and listed', M.ownsLivery(L.passReward(5, '2026-12').livery) && M.liveries().some(x => x.id === L.passReward(5, '2026-12').livery && x.source === 'pass'));
+  check('the pass pays outside the calendar\'s Antimatter cap', p.liveops.month.amAll <= L.CAP_AM_MONTH_ALL && p.liveops.month.ppaid.am === 15);
+  check('a pass step pays once', L.claimPass(6) === null && L.claimable() === 0);
+  // a drive moves the training queue on, never below zero; none without a queue
+  W.G('Battle').left = 0;
+  check('a drive needs something training', !L.useDrive().ok && p.liveops.drives === 1);
+  W.G('Battle').left = 3 * 3600e3;
+  const d = L.useDrive();
+  check('a drive takes 2 hours off the queue and is spent', d.ok && d.saved === L.DRIVE_MS && W.G('Battle').left === 3600e3 && p.liveops.drives === 0, d);
+  // the bundle: ten steps once a month
+  const pts0 = p.liveops.month.pts;
+  M.grantEntitlement('passplus_2026_12', { mode: 'test' });
+  W.clock.now += 5000; W.tickL(); W.clock.now += 5000; W.tickL();
+  check('the bundle adds 10 steps once', p.liveops.month.pts === pts0 + 10 * L.STEP_PTS && p.liveops.month.plus === 1, { before: pts0, after: p.liveops.month.pts });
+  // the month ends: pass steps reached and left are paid with the free ones
+  p.liveops.month.pts = 30 * L.STEP_PTS;
+  const am1 = M.am;
+  W.clock.now = Date.UTC(2027, 0, 1, 0, 0, 30); W.tickL();
+  check('the rollover pays every pass step left (Antimatter 20+25+30, the pack step 30 or the pack)', M.am - am1 >= 75 && L.season().key === '2027-01' && !L.season().pass.owned, M.am - am1);
+  check('January needs January\'s pass', L.claimPass(1) === null && L.season().pass.item === 'pass_2027_01');
+  // the save keeps it and cleans it
+  const json = M.export(), bad = JSON.parse(json);
+  bad.liveops.month.prem = 'all'; bad.liveops.month.plus = 'yes'; bad.liveops.drives = 1e9; bad.liveops.trial = { what: 'pack', id: 'jade', from: 1, until: 1e15 }; bad.liveops.shop = { key: 'later', bought: [1] };
+  const imp = M.import(JSON.stringify(bad)), Lq = M.profile.liveops;
+  check('a broken pass state is cleaned on load', imp.ok && Lq.month.prem.length === 30 && Lq.month.prem.every(x => x === 0) && Lq.month.plus === 1 && Lq.drives === 99 && !Lq.trial && !Lq.shop, { drives: Lq.drives, trial: Lq.trial, shop: Lq.shop });
+}
+function testMedalShop() {
+  sec('LiveOps 7. The medal shop: four items a week, one of each, a clock set back');
+  const W = liveWorld({ extra: [STUB_BATTLE] }), L = W.L, M = W.Meta, p = M.profile, B = W.G('Battle');
+  let m = L.medalShop();
+  check('four items: a trial, a Livery, hours of income and a drive', m.open && m.items.map(x => x.kind).join() === 'trial,livery,income,drive', m.items.map(x => x.kind));
+  check('Port Solace (no packs) tries a Livery for three days', m.items[0].what === 'livery' && !!m.items[0].id, m.items[0]);
+  const next = L.shopItems(W.clock.now + 7 * 86400e3);
+  check('the items turn over with the UTC week', next[1].id !== m.items[1].id && next[2].hours !== m.items[2].hours);
+  check('nothing to buy without the medals', !L.buyShop(1).ok && !p.liveops.shop.bought[1]);
+  B.medals = 500;
+  const cr0 = W.Sim.state.credits, r2 = L.buyShop(2);
+  check('hours of income for medals, once a week', r2.ok && r2.credits > 0 && W.Sim.state.credits - cr0 === r2.credits && !L.buyShop(2).ok && B.medals === 500 - m.items[2].price, { r2, medals: B.medals });
+  const r1 = L.buyShop(1);
+  check('a Livery for good, worn at once', r1.ok && M.ownsLivery(m.items[1].id) && M.livery().id === m.items[1].id);
+  const r3 = L.buyShop(3);
+  check('a drive, kept for later', r3.ok && p.liveops.drives === 1);
+  const r0 = L.buyShop(0), tid = m.items[0].id;
+  check('a three-day trial: worn while it lasts', r0.ok && L.trialLivery() === tid && M.ownsLivery(tid));
+  W.clock.now += 3 * 86400e3 + 1000;
+  check('...and gone after three days', L.trialLivery() === '' && !M.ownsLivery(tid) && M.livery().id !== tid);
+  // a clock set back: the shop stays shut, nothing bought twice
+  const W2 = liveWorld({ extra: [STUB_BATTLE] }); W2.G('Battle').medals = 500; W2.L.buyShop(3);
+  W2.clock.now -= 8 * 86400e3;
+  const m2 = W2.L.medalShop();
+  check('a clock set back a week shuts the shop', !m2.open && m2.shut && !W2.L.buyShop(3).ok && W2.Meta.profile.liveops.shop.bought[3] === 1);
+  W2.clock.now += 16 * 86400e3;
+  check('the next week opens afresh', W2.L.medalShop().open && W2.L.buyShop(3).ok && W2.Meta.profile.liveops.drives === 2);
+  check('a trial clock set before it began ends it', (() => { W2.G('Battle').medals = 500; W2.L.buyShop(0); W2.clock.now -= 86400e3; return W2.L.trialLivery() === ''; })());
 }
 function testLiveOpsCaps() {
   sec('LiveOps 5. Caps, a clock set back, and the save (fix-up, import, other devices)');
@@ -1770,6 +1845,109 @@ const BATTLE_SRC = (() => {
   if (!files.every(x => fs.existsSync(x))) return null;
   return files.map(x => ({ f: path.basename(x), code: fs.readFileSync(x, 'utf8') }));
 })();
+function testLiveOpsSprint() {
+  sec('LiveOps 6. The sprint race: two hours against five computer towns, clock-safe, prizes capped');
+  const W = liveWorld(), L = W.L, M = W.Meta, p = M.profile, tick = ms => { W.clock.now += ms; W.tickL(); };
+  check('a race can start once the calendar is open', L.canSprint().ok && L.sprint().left === 3 && !L.sprint().run);
+  const st = L.startSprint(), lvl = W.Sim.state.level;
+  check('a race starts with a goal by town level and ends in two hours', st.ok && st.goal === L.SPRINT.base + L.SPRINT.per * (lvl - 1) && st.endsAt === W.clock.now + 2 * HOUR && L.sprint().left === 2, st);
+  const run = L.sprint().run;
+  check('five rivals, every one labelled a computer town, and the player', run.field.length === 6 && run.field.filter(x => x.computer).length === 5 && run.field.filter(x => x.you).length === 1, run.field);
+  check('a second race cannot start while one runs', L.startSprint().why === 'running');
+  p.stats.servedTotal += 10; tick(5000);
+  check('ships served while the game runs count', L.sprint().run.prog === 10, L.sprint().run.prog);
+  p.stats.servedTotal += 100; tick(5 * MIN);
+  check('ships served across a gap of five minutes count for one minute of it (100 -> 20)', L.sprint().run.prog === 30, L.sprint().run.prog);
+  const at = W.clock.now; W.clock.now -= HOUR; p.stats.servedTotal += 50; W.tickL(); W.clock.now += 1000; p.stats.servedTotal += 50; W.tickL();
+  check('a clock set back counts nothing', L.sprint().run.prog === 30, L.sprint().run.prog);
+  W.clock.now = at + 2000; p.stats.servedTotal += 5; W.tickL();
+  check('...and counts again once it passes the last moment seen', L.sprint().run.prog === 35, L.sprint().run.prog);
+  const ev0 = p.liveops.week.extra, c0 = L.claimable();
+  p.stats.servedTotal += 500; tick(5000);
+  const done = L.sprint().run;
+  const ahead = L.rivalsOf(p.liveops.sprint.run).filter(x => x.finishAt < done.finishedAt).length;
+  check('reaching the goal ends the race; the place counts the computer towns that finished first', done.done && done.prog === done.goal && done.place === 1 + ahead && done.ready, done);
+  check('finishing adds to the week\'s event and leaves one prize to claim', p.liveops.week.extra === ev0 + 5 && L.claimable() === c0 + 1, { extra: p.liveops.week.extra - ev0 });
+  const cr = W.Sim.state.credits, g = L.claimSprint();
+  check('the prize pays in what the town already earns', g && g.credits > 0 && W.Sim.state.credits === cr + g.credits && L.claimSprint() === null && !L.sprint().run.ready, g);
+  // two more races today, then none
+  for (let i = 0; i < 2; i++) { L.startSprint(); p.stats.servedTotal += 1; tick(5000); p.stats.servedTotal += 1000; tick(5000); L.claimSprint(); }
+  const sp = p.liveops.sprint.paid;
+  check('three races a UTC day, then none until midnight', L.startSprint().why === 'used' && L.sprint().left === 0, L.sprint());
+  check('the races\' prizes keep to their own daily caps', sp.min <= L.CAPS.sprint.min && sp.am <= L.CAPS.sprint.am && sp.medals <= L.CAPS.sprint.medals, sp);
+  // the next day: a race left alone, then a clock jumped past its end
+  const W2 = liveWorld({ start: MON + DAY }), L2 = W2.L, p2 = W2.Meta.profile;
+  L2.startSprint(); p2.stats.servedTotal += 7; W2.clock.now += 3000; W2.tickL();
+  p2.stats.servedTotal += 900; W2.clock.now += 3 * HOUR; W2.tickL();
+  const r2 = L2.sprint().run;
+  check('a clock jumped past the end settles the race; the jump adds next to nothing (900 ships over 3 hours -> 5)', r2.done && r2.prog === 12 && r2.place >= 2, r2);
+  check('the same day and start give the same computer towns', JSON.stringify(L2.rivalsOf(p2.liveops.sprint.run)) === JSON.stringify(L2.rivalsOf(JSON.parse(JSON.stringify(p2.liveops.sprint.run)))));
+  W2.clock.now = MON + 2 * DAY + HOUR; W2.tickL();
+  check('an unclaimed prize is paid when the day ends, and the day\'s starts come back', p2.liveops.sprint.run.claimed === 1 && L2.sprint().left === 3);
+  // the save
+  const json = W2.Meta.export(), bad = JSON.parse(json); bad.liveops.sprint = { key: '2026-12-16', starts: 99, paid: { min: -4 }, run: { start: 'x' } };
+  const imp = W2.Meta.import(JSON.stringify(bad)), S2 = W2.Meta.profile.liveops.sprint;
+  check('a broken race record is cleaned on load', imp.ok && S2.starts === 3 && S2.paid.min === 0 && S2.run === null, S2);
+  const bad2 = JSON.parse(json); bad2.liveops.sprint.run = Object.assign({}, bad2.liveops.sprint.run, { end: 9e15, prog: 1e9 });
+  W2.Meta.import(JSON.stringify(bad2)); const r3 = W2.Meta.profile.liveops.sprint.run;
+  check('a race\'s end is always two hours after its start, its progress never past the goal', r3.end === r3.start + 2 * HOUR && r3.prog <= r3.goal, r3);
+  // release 1218 review: a throttled background tab ticks about once a minute; its ships count in proportion, not dropped
+  const W3 = liveWorld({ start: MON + 2 * DAY }), L3 = W3.L, p3 = W3.Meta.profile, t3 = (ms, n) => { p3.stats.servedTotal += n; W3.clock.now += ms; W3.tickL(); };
+  L3.startSprint();
+  for (let i = 0; i < 4; i++) t3(75e3, 10);
+  check('ticks 75 s apart (a throttled tab): 10 ships each count as 8, not 0', L3.sprint().run.prog === 32, L3.sprint().run.prog);
+  for (let i = 0; i < 3; i++) t3(61e3, 6);
+  check('ticks 61 s apart: every ship counts (6 of 6 each)', L3.sprint().run.prog === 50, L3.sprint().run.prog);
+  t3(HOUR, 20);
+  check('a clock moved on an hour still counts next to nothing (20 ships -> 0)', L3.sprint().run.prog === 50, L3.sprint().run.prog);
+  const r4 = p3.liveops.sprint.run; t3(r4.end - 30e3 - W3.clock.now, 0); t3(60e3, 10);
+  check('a tick just after the end counts only the part inside the race (30 of 60 s: 10 -> 5) and settles it', r4.done && r4.prog === 55 && r4.at === r4.end, r4);
+}
+// ============================================================ raid or ranked (BATTLES.md section 26; js/battle.js)
+async function testBattleModes() {
+  sec('Battles: raid or ranked (a daily allowance of ranked battles; raids move no trophies)');
+  if (!BATTLE_SRC) { console.log('  (no battle core or content in this repository: skipped)'); return; }
+  const W = makeWorld({ extra: BATTLE_SRC, seed: 21 }); W.Meta.init();
+  const T = W.G('Battle'), s = W.Sim.state, P = () => W.Meta.profile.battle;
+  s.credits = 5e6; s.rep = 5;
+  const ids = Object.keys(W.MODULES).filter(id => W.MODULES[id].tier === 1);
+  for (let n = 0; n < 60 && T.levelOf() < 3; n++) {
+    let done = false;
+    for (let i = 0; i < ids.length && !done; i++) { const id = ids[(n + i) % ids.length]; for (let r = s.plot.r0; r <= s.plot.r1 && !done; r++) for (let c = s.plot.c0; c <= s.plot.c1 && !done; c++) if (W.Sim.canPlace(id, r, c).ok) done = W.Sim.place(id, r, c); }
+    if (!done) { const ring = s.plot.ring; s.plot = W.Sim.plotAt(s, ring + 1); if (s.plot.ring === ring) break; }
+    for (const k in s.cells) { s.cells[k].readyAt = null; delete s.cells[k].totalMs; delete s.cells[k].startedAt; }
+    W.Sim.recomputeLevel();
+  }
+  W.Meta.tick(W.clock.now);
+  check('a town opens battles in ranked, with the day\'s allowance whole', T.unlocked() && T.mode() === 'ranked' && T.ranked().left === T.MODES.rankedPerDay && T.ranked().allowance === 8, T.ranked());
+  check('the mode is the player\'s choice and stays in the save', T.setMode('raid') && P().mode === 'raid' && T.mode() === 'raid' && !T.setMode('nonsense'));
+  const fight = async () => { P().army = { shield: 4, ranged: 20 }; P().levels = { shield: 4, ranged: 4, hero1: 4 }; P().rest = {}; T._S.match = null; const f = await T.find(); if (!f.ok) return { f }; const M = T.match, army = T.army(); await T.attack(); T._S.fighting = false;   /* no fight screen here: the attack counts, then the result is made as the screen would */ const res = T.finish(M, army, T.autoCommands(M.base, army, M.seed, T.townLevel(), T.fortSpace())); return { f, M, res, R: T.lastResult }; };
+  P().trophies = 1500; P().shieldUntil = W.clock.now + HOUR; P().streak = 2;
+  const rd = await fight();
+  check('a raid rival puts no trophies at stake, and its practice fort is never past what the fort level meets', rd.M && rd.M.mode === 'raid' && rd.M.win === 0 && rd.M.lose === 0 && rd.M.loot.every(l => l.trophies === 0) && (!rd.M.practice || rd.M.opponent.trophies <= 299), rd.M && { win: rd.M.win, t: rd.M.opponent.trophies });
+  check('a raid moves no trophies, keeps the run of wins and the shield', !!rd.R && P().trophies === 1500 && rd.R.delta === 0 && P().streak === 2 && P().shieldUntil > W.clock.now && rd.R.mode === 'raid', rd.R && { d: rd.R.delta, t: P().trophies, streak: P().streak });
+  check('the log marks it a raid', P().log[0].mode === 'raid');
+  check('a raid does not use a ranked battle', T.ranked().used === 0);
+  const shares = []; if (rd.res && rd.res.stars >= 1) shares.push(rd.R.loot.raidShare);
+  for (let i = 0; i < 80 && shares.length < 22; i++) { const x = await fight(); if (x.res && x.res.stars >= 1) shares.push(x.R.loot.raidShare); }
+  check('raid spoils: full for the day\'s first 10 wins, half to 20, then none', shares.length >= 22 && shares.slice(0, 10).every(x => x === 1) && shares.slice(10, 20).every(x => x === 0.5) && shares.slice(20).every(x => x === 0) && T.raidLeft().full === 0 && T.raidLeft().half === 0, shares);
+  // ranked: the allowance
+  T.setMode('ranked'); P().trophies = 100; let n = 0, refused = null;
+  for (let i = 0; i < 12; i++) { const x = await fight(); if (x.f && !x.f.ok) { refused = x.f; break; } if (x.res) n++; }
+  check('eight ranked battles a UTC day, then a refusal before any fee is paid', n === 8 && refused && refused.why === 'ranked-used' && T.ranked().left === 0, { n, refused });
+  check('a ranked battle drops the shield, as before', P().shieldUntil <= W.clock.now);
+  check('raids stay open when the ranked battles are used', T.setMode('raid') && (await T.find()).ok && T.match.mode === 'raid');
+  W.clock.now = Math.floor(W.clock.now / DAY) * DAY + DAY + MIN; W.Meta.tick(W.clock.now);
+  check('the allowance comes back at midnight (UTC)', T.ranked().left === 8 && T.ranked().used === 0, T.ranked());
+  // signed in: the server's count holds, and the mode is sent
+  const sent = [];
+  W.ctx.Account = { available: true, state: { signedIn: true }, battleMe: async () => ({ ok: false }),
+    battleMatch: async b => { sent.push(b); return { ok: false, code: 'ranked-used', used: 8, allowance: 8, left: 0, resetsAt: W.clock.now + HOUR } } };
+  T.setMode('ranked'); T._S.match = null; const sr = await T.find();
+  check('signed in, the mode goes to the server, and its refusal holds', sent.length === 1 && sent[0].mode === 'ranked' && !sr.ok && sr.why === 'ranked-used' && T.ranked().left === 0, { sent, sr, rk: T.ranked() });
+  delete W.ctx.Account;
+}
+
 // ============================================================ the fort (BATTLES.md section 21; js/fort.js)
 // A battle base of its own: raiders meet the fort, never the town. Saves from before are taken over once (a fresh player,
 // a mid player with defences, a late player with two towns of them): the town is unchanged to the byte, the fort inherits
@@ -1912,6 +2090,7 @@ async function testFort() {
     const W = makeWorld({ extra: FORT_SRC, seed: 31 }); W.Meta.init(); W.record('battle');
     growTo(W, 3);
     const F = W.G('Fort'), T = W.G('Battle'), s = W.Sim.state, f = W.Meta.profile.battle.fort; s.credits = 5e6;
+    T.MODES.rankedPerDay = 1000;   // the practice taper below fights more ranked battles than a day allows
     check('battles open: the guide starts at its first step', T.unlocked() && F.guide().step === 1 && !F.guide().keep);
     const m = F.side() >> 1;
     check('step one: the keep in the middle, for nothing', F.place('keep', m, m).ok && F.guide().step === 2 && F.cost('keep', 1) === 0 && F.ready());
@@ -2288,11 +2467,179 @@ function testColonyReview() {
   check('an old save without the stamp gets welcomeAt 0', old.welcomeAt === 0);
 }
 
+// ============================================================ realms-1218: the landmark puzzle (puzzle.js) and colonies v2 (colonies.js)
+const PUZZLE_SRC = (() => { const f = path.join(ROOT, 'puzzle.js'); return fs.existsSync(f) ? [{ f: 'puzzle.js', code: fs.readFileSync(f, 'utf8') }] : null; })();
+// release 1218 review: the picture's Antimatter counts in the calendar's monthly cap (CAP_AM_MONTH_ALL), as the sprint's does
+function testPuzzleCap() {
+  sec('Realms 1b. The picture of the week\'s Antimatter counts in the monthly cap CAP_AM_MONTH_ALL');
+  if (!PUZZLE_SRC) { console.log('  (no puzzle.js here: skipped)'); return; }
+  const W = liveWorld({ extra: PUZZLE_SRC }), Z = W.G('Puzzle'), L = W.L, p = W.Meta.profile, ck = W.clock;
+  const tick = () => { Z._reset(); Z.tick(ck.now); };
+  const whole = () => { tick(); p.puzzle.got = 12; p.puzzle.prize = 0; };
+  whole(); let am = p.am, a0 = p.liveops.month.amAll, g = Z.claim();
+  check('under the cap: 3 Antimatter, added to the month\'s count', g && g.am === 3 && p.am === am + 3 && p.liveops.month.amAll === a0 + 3, { g, amAll: p.liveops.month.amAll });
+  p.liveops.month.amAll = L.CAP_AM_MONTH_ALL - 1;
+  ck.now += 7 * DAY; whole(); am = p.am; const cr = W.Sim.state.credits; g = Z.claim();
+  check('one short of the cap: 1 Antimatter, the cap reached; the income in full', g && g.am === 1 && p.am === am + 1 && p.liveops.month.amAll === L.CAP_AM_MONTH_ALL && g.credits > 0 && W.Sim.state.credits === cr + g.credits, { g, amAll: p.liveops.month.amAll });
+  ck.now += 7 * DAY; tick();
+  if (p.liveops.month.key === L.keys(ck.now).month) {
+    whole(); am = p.am; g = Z.claim();
+    check('at the cap: no Antimatter, the income still paid', g && g.am === 0 && p.am === am && g.credits > 0, g);
+  }
+  ck.now = Date.UTC(2027, 0, 11, 12); whole(); am = p.am; g = Z.claim();
+  check('a new month: the cap starts again (3 Antimatter, counted in January)', g && g.am === 3 && p.am === am + 3 && p.liveops.month.key === '2027-01' && p.liveops.month.amAll === 3, { g, month: p.liveops.month.key, amAll: p.liveops.month.amAll });
+}
+function testPuzzle() {
+  sec('Realms 1. The picture of the week: pieces from play, daily caps, the prize, UTC weeks, the clock');
+  if (!PUZZLE_SRC) { console.log('  (no puzzle.js here: skipped)'); return; }
+  const W0 = liveWorld({ rank: 1, extra: PUZZLE_SRC }), Z0 = W0.G('Puzzle');
+  Z0._reset(); Z0.tick(W0.clock.now);
+  check('locked before rank 2: no week, no view, nothing to claim', !Z0.unlocked() && Z0.view() === null && Z0.claimable() === 0 && !W0.Meta.profile.puzzle.week);
+
+  const W = liveWorld({ extra: PUZZLE_SRC }), Z = W.G('Puzzle'), p = W.Meta.profile, ck = W.clock;
+  W.ctx.Battle = { on: true, unlocked: () => true, fixup() { }, tick() { }, addMedals() { return 0; } };                       // battles open, for the battle source
+  p.battle = { wins: 0, losses: 0 };
+  const tick = () => { Z._reset(); Z.tick(ck.now); };
+  const play = ms => { for (let t = 0; t < ms; t += 1000) { ck.now += 1000; Z.tick(ck.now); } tick(); };
+  tick();
+  let v = Z.view();
+  check('rank 2: this UTC week has a picture of 12 covered pieces', v && v.week === '2026-12-14' && v.total === 12 && v.got === 0 && v.pieces.every(x => !x.open) && v.cols * v.rows === 12, v && { week: v.week, got: v.got });
+  check('the picture is one of the world\'s buildings in one of its regions', !!W.MODULES[v.pic.mod] && !!W.SECTORS[v.pic.region], v.pic);
+  const ord = p.puzzle.order;
+  check('the pieces uncover in a shuffled order, every piece once', ord.length === 12 && new Set(ord).size === 12 && ord.join() !== [...Array(12).keys()].join(), ord);
+  check('the order is the same for the same week and player, another for another week', Z.orderFor('2026-12-14', p).join() === ord.join() && Z.orderFor('2026-12-21', p).join() !== ord.join());
+  const mods = new Set([0, 1, 2, 3, 4, 5].map(i => Z.picFor(MON + i * 7 * DAY).mod));
+  check('the weeks take different landmarks', mods.size >= 4, [...mods]);
+
+  // play: a source met waits for play time; then one piece per source a day
+  p.stats.missionsClaimed++; tick();
+  check('a mission claimed: no piece until there has been play time', p.puzzle.got === 0);
+  play(Z.PLAY_MS + 4000);
+  check('a few minutes of play: the mission piece', p.puzzle.got === 1 && p.puzzle.day.src.mission === 1, p.puzzle.day);
+  p.stats.missionsClaimed += 5; p.stats.dailyClaims++; play(2 * Z.PLAY_MS);
+  check('the same kind of play again the same day: no second piece', p.puzzle.got === 1);
+  p.stats.collectedCredits += p.puzzle.day.goal; p.stats.expeditionsClaimed += 1; p.battle.wins += 1; play(4 * Z.PLAY_MS);
+  check('collect, voyage and battle all done: only three pieces a day', p.puzzle.got === 3 && p.puzzle.day.n === 3, { got: p.puzzle.got, day: p.puzzle.day });
+  check('the view tells the day is full', Z.view().today.n === 3 && Z.view().today.cap === 3);
+  // a jump of the clock adds no play time
+  p.puzzle.play = 0; Z._reset(); Z.tick(ck.now); ck.now += 2 * HOUR; Z.tick(ck.now);
+  check('a jump of two hours adds at most 5 seconds of play', p.puzzle.play <= Z.TICK_MAX, p.puzzle.play);
+  // the next UTC day: new day, new pieces
+  ck.now = MON + DAY + HOUR; tick();
+  check('the next UTC day begins from that day\'s counters', p.puzzle.day.key === '2026-12-15' && p.puzzle.day.n === 0);
+  p.battle.wins += 1; play(Z.PLAY_MS + 4000);
+  check('a battle won the next day: piece 4', p.puzzle.got === 4 && Z.view().pieces.filter(x => x.open).length === 4);
+  // the clock set back: nothing counts until it is past the stored day again
+  const keep = JSON.stringify(p.puzzle.day);
+  ck.now = MON + HOUR; tick(); p.stats.missionsClaimed++; play(2 * Z.PLAY_MS);
+  check('clock back a day: the stored day stays and nothing drops', p.puzzle.got === 4 && p.puzzle.day.key === '2026-12-15' && Z.view().behind === true, { got: p.puzzle.got, day: p.puzzle.day.key });
+  ck.now = MON + DAY + 2 * HOUR; tick(); play(Z.PLAY_MS + 4000);
+  check('back on the day: the mission done counts then', p.puzzle.got === 5 && JSON.parse(keep).key === p.puzzle.day.key, p.puzzle.got);
+  // the last piece and the prize
+  p.puzzle.got = 11; p.stats.collectedCredits += 1e9; play(Z.PLAY_MS + 4000);
+  v = Z.view();
+  check('the twelfth piece: the picture is whole and its prize waits', v.got === 12 && v.prize.ready && Z.claimable() === 1, v.prize);
+  const cr0 = W.Sim.state.credits, am0 = p.am, g = Z.claim();
+  check('claim: two hours of income and 3 Antimatter, once', g && g.am === 3 && p.am === am0 + 3 && W.Sim.state.credits === cr0 + g.credits && g.credits === Z.money(120) && Z.claim() === null && Z.claimable() === 0, { g, am: p.am - am0 });
+  check('a finished picture gives no more pieces', (p.stats.expeditionsClaimed++, play(2 * Z.PLAY_MS), p.puzzle.got === 12));
+  // the week ends: a finished picture whose prize was not claimed is paid then; an unfinished one goes
+  p.puzzle.prize = 0; const am1 = p.am;
+  ck.now = MON + 7 * DAY + HOUR; tick();
+  check('next Monday: the unclaimed prize is paid, a new picture begins', p.am === am1 + 3 && p.puzzle.week === '2026-12-21' && p.puzzle.got === 0 && p.puzzle.prize === 0 && p.puzzle.done === 2, { am: p.am - am1, week: p.puzzle.week, done: p.puzzle.done });
+  p.puzzle.got = 5; const am2 = p.am;
+  ck.now = MON + 14 * DAY + HOUR; tick();
+  check('an unfinished picture goes with its week, no prize', p.puzzle.week === '2026-12-28' && p.puzzle.got === 0 && p.am === am2);
+  // a clock moved far ahead and back: the week stays ahead, nothing counts until real time catches up
+  ck.now = MON + 30 * DAY; tick(); const wk = p.puzzle.week; p.puzzle.got = 0;
+  ck.now = MON + 15 * DAY; tick(); p.stats.missionsClaimed++; p.battle.wins++; play(3 * Z.PLAY_MS);
+  check('after a jump ahead and back, no piece until the clock is past the stored week', p.puzzle.week === wk && p.puzzle.got === 0, { week: p.puzzle.week, got: p.puzzle.got });
+  // the save: cleaned on load, kept on a round trip
+  p.puzzle = { week: 'soon', order: [1, 1, 2], got: 99, play: -5, day: { key: 'x' }, done: 'many' };
+  W.Meta._fixup(p, ck.now);
+  check('fixup: a broken block is cleaned to the defaults', p.puzzle.week === null && p.puzzle.got === 0 && p.puzzle.play === 0 && p.puzzle.day === null && p.puzzle.done === 0, p.puzzle);
+  tick(); p.stats.missionsClaimed++; play(Z.PLAY_MS + 4000); W.Meta.save();
+  const W2 = makeWorld({ storage: W.storage, clock: ck, extra: [LIVEOPS_SRC].concat(PUZZLE_SRC) }); W2.Meta.init();
+  check('saved and loaded: the same week and pieces', W2.Meta.profile.puzzle.week === p.puzzle.week && W2.Meta.profile.puzzle.got === p.puzzle.got && W2.Meta.profile.puzzle.order.join() === p.puzzle.order.join(), W2.Meta.profile.puzzle);
+  const W3 = makeWorld({ storage: W.storage, clock: ck }); W3.Meta.init(); W3.Meta.save();
+  const W4 = makeWorld({ storage: W.storage, clock: ck, extra: [LIVEOPS_SRC].concat(PUZZLE_SRC) }); W4.Meta.init();
+  check('a game without puzzle.js leaves the block alone', W4.Meta.profile.puzzle && W4.Meta.profile.puzzle.got === p.puzzle.got);
+}
+
+function testColoniesV2() {
+  sec('Realms 2. Colonies v2: winning sites held by a garrison, richer tribute, the storehouse at level 3, Colony Week');
+  if (!COLONY_SRC || !BATTLE_SRC) { console.log('  (no colonies.js or battle core here: skipped)'); return; }
+  const W = makeWorld({ extra: BATTLE_SRC.concat(COLONY_SRC), seed: 9 }); W.Meta.init();
+  const C = W.G('Colonies'), Bt = W.G('Battle'), BC = W.G('BattleCore'), p = W.Meta.profile, s = W.Sim.state, ck = W.clock;
+  // a town at level 3 (fourteen buildings), every region open
+  s.credits = 5e6; s.rep = 5;
+  const ids = Object.keys(W.MODULES).filter(id => W.MODULES[id].tier === 1);
+  for (let n = 0; n < 60 && Bt.levelOf() < 3; n++) {
+    let done = false;
+    for (let i = 0; i < ids.length && !done; i++) { const id = ids[(n + i) % ids.length]; for (let r = s.plot.r0; r <= s.plot.r1 && !done; r++) for (let c = s.plot.c0; c <= s.plot.c1 && !done; c++) if (W.Sim.canPlace(id, r, c).ok) done = W.Sim.place(id, r, c); }
+    if (!done) { const ring = s.plot.ring; s.plot = W.Sim.plotAt(s, ring + 1); if (s.plot.ring === ring) break; }
+    for (const k in s.cells) { s.cells[k].readyAt = null; delete s.cells[k].totalMs; delete s.cells[k].startedAt; }
+    W.Sim.recomputeLevel();
+  }
+  const home = p.activeSector; p.sectors[home].level = Math.max(3, p.sectors[home].level || 1);
+  p.unlocked = Object.keys(W.SECTORS);
+  s.residents = Math.max(s.residents || 0, 200); s.credits = 5e6;
+  W.Meta.tick(ck.now);
+  const held = C.sites.filter(x => C.held(x.id)), plain = C.sites.filter(x => !C.held(x.id));
+  check('two sites are held by a garrison (the last two)', held.length === 2 && held[0].id === C.sites[C.sites.length - 2].id && held[1].id === C.sites[C.sites.length - 1].id, held.map(x => x.id));
+  const H = held[0].id;
+  const cf = C.canFound(H);
+  check('a held site cannot be founded for money', !cf.ok && cf.held === true, cf);
+  check('battles are open in this town (level 3)', Bt.unlocked() && Bt.townLevel() >= 3, { lvl: Bt.townLevel() });
+  const g1 = C.garrison(H), g2 = C.garrison(H);
+  check('the garrison is a practice fort of this world, the same each time until beaten', g1 && g1.base && JSON.stringify(g1.base) === JSON.stringify(g2.base) && g1.seed === g2.seed && g1.trophies >= C.rules.garrisonMin[0], g1 && { lvl: g1.level, tr: g1.trophies });
+  check('the second site\'s garrison is stronger', C.garrison(held[1].id).trophies > g1.trophies);
+  const vs = C.view().sites.find(x => x.id === H);
+  check('the site card shows it held, its garrison and the take check', vs.held && vs.garrison && vs.garrison.level >= 1 && vs.take && vs.take.ok === true, vs.take);
+  check('a plain site is not held and founds as before', plain.length >= 3 && !C.view().sites.find(x => x.id === plain[0].id).held);
+  // an army in camp: as much as the camp holds, a mix
+  const cap = BC.rules.armySpace[Bt.townLevel() - 1] + Bt.fortSpace();
+  p.battle.army = { line: Math.floor(cap * 0.4), ranged: Math.floor(cap * 0.3), raider: Math.floor(cap * 0.1), breaker: Math.floor(cap * 0.1 / 2) };
+  const army = Bt.army();
+  check('the army is one this town can field', BC.validArmy(army, Bt.townLevel(), Bt.fortSpace()) === true, BC.validArmy(army, Bt.townLevel(), Bt.fortSpace()));
+  const cr0 = s.credits, res0 = s.residents, tr0 = p.battle.trophies, f0 = C.liveStats().founded;
+  const lose = C.claim(H, { army, commands: [] });
+  check('a fight with nobody sent in claims nothing', lose.ok && lose.won === false && !p.colonies.list.some(x => x.site === H) && p.colonies.stats.attacks === 1, lose);
+  check('a told result counts for nothing: only the replay does', !C.claim(H, { army, commands: [{ t: 0, kind: 'end' }], stars: 3 }).won);
+  const cmds = Bt.autoCommands(g1.base, army, g1.seed, g1.townLevel, g1.extraSpace);
+  const res = BC.replay({ base: g1.base, army, seed: g1.seed, commands: cmds, townLevel: g1.townLevel, extraSpace: g1.extraSpace });
+  check('a careful attack with that army beats the garrison (at least one star)', res.stars >= 1, { stars: res.stars, pct: res.pct });
+  const win = C.claim(H, { army, commands: cmds });
+  const x = p.colonies.list.find(y => y.site === H);
+  check('beating the garrison claims the site: the settlers leave, nothing paid', win.ok && win.won && x && x.status === 'voyage' && x.won > 0 && s.credits === cr0 && s.residents === res0 - C.rules.settlers, { win, cr: s.credits - cr0 });
+  check('no trophies move, and it counts as a colony founded (Colony Week)', p.battle.trophies === tr0 && C.liveStats().founded === f0 + 1 && p.colonies.stats.taken === 1);
+  check('a site already won cannot be taken again', !C.canTake(H).ok);
+  // richer tribute once it is settled
+  W.advance(C.rules.foundMinutes * MIN + 1000); W.advance(4 * HOUR + 1000);
+  const vc = C.view().colonies.find(y => y.id === H);
+  const base1 = W.Meta.expeditionCost(W.SECTORS[x.region]) / C.rules.tributeDiv;
+  check('a won site pays half as much again (tribute 1.5x)', vc.lvl === 1 && vc.held && near(vc.rate, base1 * C.rules.heldMul, 0.01), { rate: vc.rate, want: base1 * C.rules.heldMul });
+  // level 3: the storehouse at home
+  W.Sim.touch(); const st2 = W.Sim.totals().storage;
+  x.lvl = 3; x.up = null; x.readyAt = null; W.Sim.touch();
+  const st3 = W.Sim.totals().storage;
+  check('a colony at level 3 adds 15% storage at home', C.storageMul() === 1 + C.rules.storePerTop && Math.abs(st3 - Math.round(st2 * (1 + C.rules.storePerTop))) <= 1, { st2, st3 });
+  check('the colony card says so', C.view().colonies.find(y => y.id === H).store === C.rules.storePerTop);
+  x.lvl = 2; W.Sim.touch();
+  check('below level 3 there is no storehouse', C.storageMul() === 1 && W.Sim.totals().storage === st2);
+  check('battle.js offers the game its own fight (no trophies, no spoils)', typeof Bt.fightLocal === 'function');
+  // the save keeps the stamp and the counters
+  W.Meta.save();
+  const W2 = makeWorld({ storage: W.storage, clock: ck, extra: BATTLE_SRC.concat(COLONY_SRC) }); W2.Meta.init();
+  const y2 = W2.Meta.profile.colonies.list.find(y => y.site === H);
+  check('saved and loaded: the won colony, its stamp and the counters', y2 && y2.won === x.won && W2.Meta.profile.colonies.stats.taken === 1 && W2.Meta.profile.colonies.stats.attacks === 3);
+}
+
 (async function main() {
   console.log(`Port Solace v2 sim-test  (${FILES.join(', ')})`);
-  const tests = [testNewProfileAndTutorial, testHoppers, testOffline, testExpeditions, testMissions, testDaily, testRanks, testSectors, testExportImportAndReset, testMigration, testV1Sim, testStore, testConvoyAndMisc, testShippedPreset, testPlots, testAchievements, testLiveries, testMigrateScript, testImportPage, testGifts, testTreasuryStore, testRecovery, testFort];
+  const tests = [testNewProfileAndTutorial, testHoppers, testOffline, testExpeditions, testMissions, testDaily, testRanks, testSectors, testExportImportAndReset, testMigration, testV1Sim, testStore, testConvoyAndMisc, testShippedPreset, testPlots, testAchievements, testLiveries, testMigrateScript, testImportPage, testGifts, testTreasuryStore, testRecovery, testBattleModes, testFort];
   tests.push(testColonies, testColonyDay, testColonyReview);
-  tests.push(testLiveOpsCalendar, testLiveOpsDays, testLiveOpsWeeks, testLiveOpsSeason, testLiveOpsCaps);   // js/liveops.js
+  tests.push(testPuzzle, testPuzzleCap, testColoniesV2);   // realms-1218: js/puzzle.js, colonies v2
+  tests.push(testLiveOpsCalendar, testLiveOpsDays, testLiveOpsWeeks, testLiveOpsSeason, testLiveOpsCaps, testSeasonPass, testMedalShop, testLiveOpsSprint);   // js/liveops.js
   for (const t of tests) {
     try { await t(); } catch (e) { results.fail++; results.failures.push(`${t.name}: threw ${e && e.stack}`); console.log(`  THREW ${e && e.stack}`); }
   }

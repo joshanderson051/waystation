@@ -1128,7 +1128,7 @@ table.market { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .toast-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .toast-chip { font: 600 12px/15px var(--font-cond); letter-spacing: .10em; text-transform: uppercase; color: var(--spine); }
 .toast.gold .toast-chip { color: var(--amber-hi); }
-.toast-msg { font: 400 var(--fs-body)/18px var(--font-body); color: var(--ink); overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.toast-msg { font: 400 var(--fs-body)/18px var(--font-body); color: var(--ink); overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }   /* QA 1218: three lines, so a colony's tribute with its goods ("+43,200 drachmae, 48 Woven Cloth") is not cut */
 .toast-act { flex: none; min-height: 28px; padding: 0 10px 0 12px; font-size: 12px; }
 .toast-close { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 3px; color: var(--ink-3); opacity: 0; transition: opacity var(--dur-micro) var(--ease-out), color var(--dur-micro) var(--ease-out); }
 .toast:hover .toast-close { opacity: 1; }
@@ -1504,6 +1504,7 @@ img.art { display: block; object-fit: contain; flex: none; user-select: none; -w
 .galaxy .node.locked .node-img { opacity: .4; filter: grayscale(1); }
 .sector-hero { position: relative; margin: -14px -16px 12px -18px; aspect-ratio: 16 / 10; overflow: hidden; border-bottom: 1px solid var(--edge); }
 .sector-hero .art { width: 100%; height: 100%; object-fit: cover; }
+.sector-hero .art-pic { display: block; width: 100%; height: 100%; }   /* QA-1218: Art.picture wraps the hero in <picture> */
 .sector-hero-cap { position: absolute; left: 0; right: 0; bottom: 0; display: flex; align-items: flex-end; gap: 10px; padding: 34px 14px 10px 16px; background: linear-gradient(180deg, transparent, rgba(8,10,14,.92)); }
 .sector-hero-cap .sector-name { flex: 1; min-width: 0; text-shadow: 0 2px 8px rgba(0,0,0,.85); }
 .sector-card .sector-grid { display: block; margin: 0 0 4px; }
@@ -2067,7 +2068,7 @@ body[data-motion="reduced"] #condition::before, body[data-motion="reduced"] #con
 .chip.bad { color: color-mix(in srgb, var(--bad) 80%, #fff); }
 .card .desc { color: color-mix(in srgb, var(--ink-2) 68%, var(--ink)); }
 /* a panel's one-line summary wraps instead of losing its end now that it is a size larger */
-.panel-sub { white-space: normal; overflow: visible; text-overflow: clip; }
+.panel-sub { white-space: normal; overflow: visible; text-overflow: clip; text-wrap: balance; }   /* QA 1218: a wrapped subtitle splits evenly, never one word alone on the second line */
 /* section heads wrap instead of losing text, as they do in the Build the Ages games (their platform/game.css) */
 .shelf { flex-wrap: wrap; height: auto; min-height: 30px; }
 .shelf-label { overflow: visible; text-overflow: clip; white-space: normal; }
@@ -2197,6 +2198,19 @@ body:not([data-battle]) .rail-btn[data-panel="battle"] { display: none; }
 .bt-seek-art { display: grid; place-items: center; width: 84px; height: 84px; border-radius: 50%; color: var(--amber-hi); background: radial-gradient(circle, rgba(233,162,59,.24), transparent 70%); border: 1px solid color-mix(in srgb, var(--amber) 50%, transparent); box-shadow: 0 0 24px rgba(233,162,59,.22); }
 .bt-seek-title { font: 700 20px/1.1 var(--font-cond); letter-spacing: .05em; text-transform: uppercase; color: var(--ivory); }
 .bt-seek-text { margin: 0; max-width: 34em; color: var(--ink-2); font-size: 13px; line-height: 1.4; }
+/* raid or ranked (BATTLES.md section 26): two big buttons over the rival, one plain line under them */
+.bt-mode { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 10px 0 0; }
+.bt-mode-btn { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 52px; padding: 8px 10px; border-radius: 6px; border: 1px solid var(--edge); background: rgba(0,0,0,.28); color: var(--ink-2); text-align: left; cursor: pointer; font: inherit; }
+.bt-mode-btn > .ic { flex: none; }
+.bt-mode-btn > span { display: grid; gap: 2px; min-width: 0; }
+.bt-mode-btn b { font: 700 15px/1.1 var(--font-display); letter-spacing: .04em; text-transform: uppercase; color: var(--ivory); overflow-wrap: anywhere; }
+.bt-mode-btn small { font-size: 12px; line-height: 1.25; color: var(--ink-2); }
+.bt-mode-btn.on { border-color: var(--amber); background: radial-gradient(90% 120% at 50% 0%, rgba(233,162,59,.24), transparent 70%), rgba(0,0,0,.32); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--amber) 55%, transparent); color: var(--ink); }
+.bt-mode-btn.on > .ic { color: var(--amber-hi); }
+.bt-mode-btn:disabled { opacity: .55; cursor: default; }
+.bt-mode-btn:focus-visible { outline: 2px solid var(--amber-hi); outline-offset: 2px; }
+.bt-mode-note { margin-top: 6px; }
+.bt-mode-note .bt-nw { white-space: nowrap; }
 .btn.bt-wide { width: 100%; min-height: 46px; font-size: 15px; margin-top: 4px; }
 .bt-rival { margin: 4px 0; border-radius: 6px; border: 1px solid color-mix(in srgb, var(--bt-team) 55%, var(--edge)); background: linear-gradient(180deg, var(--glass-3), var(--glass-2)); overflow: hidden; box-shadow: 0 6px 18px rgba(0,0,0,.35); }
 .bt-thumb { position: relative; aspect-ratio: 25 / 14; background: #0b0d10; border-bottom: 1px solid var(--edge); }
@@ -2429,6 +2443,7 @@ body:not([data-battle]) .rail-btn[data-panel="battle"] { display: none; }
 .btd-glance-top .num { font: 700 16px/1 var(--font-cond); color: var(--amber-hi); }
 .btd-guide-top .linkish { display: inline-flex; align-items: center; min-height: 32px; padding: 0 6px; font: 500 13px/1 var(--font-body); text-transform: none; letter-spacing: .02em; color: var(--ink-2); text-decoration: underline; }
 .btd-guide .bt-steps { margin: 0 0 6px; padding: 0; border: 0; background: none; }
+.bt-panel .btd-guide .bt-steps { padding: 8px 10px; }   /* QA-1218: the framed list (the card rule below) keeps its step badges off its edge */
 .btd-guide .bt-steps b { color: var(--ink); font-weight: 600; }
 .btd-kinds { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
 .btd-kind { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; padding: 6px 2px; border-radius: 6px; border: 1px solid var(--edge); background: rgba(0,0,0,.26); }
@@ -2679,7 +2694,7 @@ body:not([data-kit]) .bt-panel .panel-title { background: linear-gradient(180deg
   .bt-panel .panel-head-main::before { width: 38px; height: 38px; margin-top: calc(-19px - var(--orn-h) / 2 + 1px); left: 2px; }
   .bt-panel .panel-head-main::after { left: 9px; width: 22px; height: 22px; margin-top: calc(-11px - var(--orn-h) / 2 + 1px); }
   .bt-panel .ptab::before { width: 16px; height: 16px; }
-  .bt-panel .ptab { font-size: 11.5px; }
+  .bt-panel .ptab { font-size: 12px; letter-spacing: .05em; }
 }
 /*]btq*/
 /*]bt*/
@@ -3315,6 +3330,15 @@ body:not([data-kit]) .bt-panel .panel-title { background: linear-gradient(180deg
 
 @media (max-width: 560px) {
   .bv-top .bv-clock { min-width: 74px; padding-left: 9px; padding-right: 9px; }
+  /* QA 1218: a long clock word ("Look over the walls") breaks in two instead of widening the middle column, which cut the
+     rival's name to four letters and pushed the score over the clock at 360 px */
+  .bv-clock-label { max-width: 7.5em; white-space: normal; text-align: center; line-height: 1.05; letter-spacing: .08em; }
+  /* QA 1218: a world's long words keep inside their column at 360 px: the rival's name takes two lines rather than "Ad Oliva..."
+     or "Hut-Ne...", and the retreat button ("Call the warriors back") wraps under the score instead of running over the clock */
+  .bv-name { white-space: normal; overflow-wrap: anywhere; text-overflow: clip; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.02; }
+  .bv-name[data-long] { font-size: 14px; }   /* a name with a word of eight letters ("Hrisholm") steps down so the word stays whole */
+  .bv-name[data-long="2"] { font: 700 16px/1.02 var(--font-cond, 'Barlow Condensed', sans-serif); letter-spacing: .02em; }   /* nine or more ("Neonteichos"): the narrow face */
+  .bv-top .bv-btn.bv-end { max-width: 100%; white-space: normal; text-align: center; line-height: 1.05; padding-top: 4px; padding-bottom: 4px; }
   .bv-top .bv-score { padding: 3px 6px 3px 4px; gap: 4px; }
   .bv-stars i { width: 20px; height: 20px; }
   .bv-pct { min-width: 38px; font-size: 20px; }
@@ -3970,6 +3994,8 @@ body #condition { top: calc(var(--sb-h) + var(--orn-h) * var(--tp-fz) + 3px); }
   #panel .block:has(> .btn) > .block-main { flex: 1 1 0; min-width: 0; }
   #panel .block:has(> .btn) > .btn { flex: 1 1 100%; }
   #panel:not(.bt-panel) .panel-head::before { left: 6px; right: 6px; top: 14px; }
+  /* QA-1218: the close button keeps clear of the ornament band at the plate's foot (it lay 8 px over it at 390 and 768) */
+  #panel.open .panel-close { margin-top: -2px; margin-bottom: var(--orn-h); }
   #panel:not(.bt-panel) .panel-head { padding-top: 22px; }
   #panel:not(.bt-panel) .panel-head-main { padding-left: 46px; }
   #panel:not(.bt-panel) .panel-crest { left: 2px; width: 38px; height: 38px; margin-top: calc(-19px - var(--orn-h) / 2 + 1px); }

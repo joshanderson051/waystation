@@ -337,7 +337,9 @@ const EngineStage = (() => {
     L.world.minis.sortableChildren = true;
     ground(L.overlayGround, L.overlayGroundInner);
     L.overlay.addChild(L.overlayGround);
-    L.cam.addChild(L.lanes, L.world.ground, L.world.truss, L.world.minis, L.world.scaffold, L.bloomGroup, L.traffic, L.people, L.fx, L.overlay);
+    // QA-1218: the timer plates (world.scaffold) above the level pins and bank coins (world.emissive, in bloomGroup), so a
+    // pin or coin of the building behind never lies over a countdown
+    L.cam.addChild(L.lanes, L.world.ground, L.world.truss, L.world.minis, L.bloomGroup, L.world.scaffold, L.traffic, L.people, L.fx, L.overlay);
     L.cam.label = 'cam'; L.bloomGroup.label = 'bloom'; L.fxScreen.label = 'fxScreen'; L.post.label = 'post';
     for (const k in L.world) L.world[k].label = 'world.' + k;
     L.cam.eventMode = 'none'; L.post.eventMode = 'none'; L.fxScreen.eventMode = 'none';

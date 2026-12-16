@@ -174,7 +174,8 @@ const ARTPACK = {
    "sizes": [
     512,
     256
-   ]
+   ],
+   "large": 1024
   },
   "goods": {
    "ids": [

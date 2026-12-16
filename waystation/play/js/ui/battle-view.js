@@ -30,6 +30,8 @@
 
 const BattleView = (() => {
   const TAU = Math.PI * 2;
+  // QA 1218: a rival's name with a long word steps down on a phone so the word stays whole (style.css .bv-name[data-long])
+  const nameFit = s => { const n = Math.max(0, ...String(s).split(/\s+/).map(w => w.length)); return n >= 9 ? ' data-long="2"' : n >= 8 ? ' data-long' : ''; };
   const HW = 33, RATIO = 0.76, HH = HW * RATIO;             // engine/stage.js: ISO_HW, ISO_RATIO (a cell is a diamond 2 HW by 2 HH)
   const TICK = 100, FX = 1000;                               // ms a tick; fixed-point units a cell (BattleCore.rules.CELL)
   const MAX_STEPS = 24;                                      // ticks drawn with their events in one frame; more than that is caught up silently
@@ -506,7 +508,7 @@ const BattleView = (() => {
       const html = `<div class="bv" data-mode="${this.mode}" data-phase="load" data-look="${this.look}" style="--bv-team:${esc(this.team)};--bv-rival:${esc(this.rival)}">` +
         `<div class="bv-stage"><canvas class="bv-canvas" role="img" aria-label="${esc((W.battle || 'Battle') + ': ' + (op.name || W.rival || 'Rival Town'))}"></canvas></div>` +
         `<div class="bv-top">` +
-          `<div class="bv-rival"><span class="bv-kicker">${esc(replay ? (W.replay || 'Replay') : (W.rival || 'Rival Town'))}</span><span class="bv-name">${esc(op.name || W.rival || 'Rival Town')}</span>${sub ? `<span class="bv-sub">${sub}</span>` : ''}</div>` +
+          `<div class="bv-rival"><span class="bv-kicker">${esc(replay ? (W.replay || 'Replay') : (W.rival || 'Rival Town'))}</span><span class="bv-name"${nameFit(op.name || W.rival || '')}>${esc(op.name || W.rival || 'Rival Town')}</span>${sub ? `<span class="bv-sub">${sub}</span>` : ''}</div>` +
           `<div class="bv-clock" role="timer"><span class="bv-clock-label"></span><span class="bv-clock-time num">0:30</span></div>` +
           `<div class="bv-score">${stars}<span class="bv-pct num" aria-live="off">0%</span></div>` +
           (replay ? `<button type="button" class="bv-btn bv-x" data-bv="close" aria-label="Close">${SVG.close}</button>`
@@ -1159,6 +1161,7 @@ const BattleView = (() => {
     }
     async hdAtlas(role, small) {
       const P = glob.pack, B3 = P.battle3d, g = B3.grid, name = role === 'guard' ? 'line' : role, m3 = B3.units[name], k = small ? g.small || 0.5 : 1;
+      if (!m3) return null;                               // a role with no modelled set (a flat unit seen before its sheet came) has no sharper pages
       const maps = this.hdMaps || (this.hdMaps = {});
       if (!maps[name]) maps[name] = fetch(P.base + B3.dir + name + '.json').then(r => r.json()).catch(() => null);
       const urls = (m3.pages || [[0, 0]]).map((p, i) => P.base + B3.dir + name + (small ? '-s' : '-') + i + '.webp');
@@ -2133,7 +2136,8 @@ const BattleView = (() => {
         case 'ff': if (this.mode !== 'fight' || b.over) break; cue('ui'); this.setFf(this.speed === 1 ? 2 : this.speed === 2 ? 4 : 1); break;
         case 'train': { cue('ui'); this.close(); setTimeout(() => { try { if (typeof BattlePanel !== 'undefined') BattlePanel.open('army'); } catch (x) { /* the panel is the game's own */ } }, 80); break; }
         case 'replay': { cue('ui'); const o = this.o, cmds = this.commands.slice(); this.close(); setTimeout(() => open(Object.assign({}, o, { mode: 'replay', commands: cmds, onEnd: null, onClose: null, speed: 2 })), 120); break; }
-        case 'attack': { cue('ui'); this.close(); setTimeout(() => { try { if (typeof BattlePanel !== 'undefined') { BattlePanel.open('attack'); setTimeout(() => { const q = document.querySelector('#panel [data-act="find"], #panel [data-act="next"]'); if (q && typeof Battle !== 'undefined' && !Battle.match) q.click(); }, 260); } } catch (x) { /* the panel is the game's own */ } }, 80); break; }
+        case 'attack': if (typeof this.o.again === 'function') { const again = this.o.again; cue('ui'); this.close(); setTimeout(() => { try { again(); } catch (x) { /* the caller's own */ } }, 80); break; }   /*col:again*/ // a fight the game set (a colony garrison) goes back where it came from
+          { cue('ui'); this.close(); setTimeout(() => { try { if (typeof BattlePanel !== 'undefined') { BattlePanel.open('attack'); setTimeout(() => { const q = document.querySelector('#panel [data-act="find"], #panel [data-act="next"]'); if (q && typeof Battle !== 'undefined' && !Battle.match) q.click(); }, 260); } } catch (x) { /* the panel is the game's own */ } }, 80); break; }
         case 'end': if (b.over) break; cue('ui'); this.confirming = true; this.el.confirm.hidden = false; this.el.confirm.querySelector('.bv-q').textContent = b.start < 0 ? 'Leave without a fight?' : `End the battle now? You keep the ${String(this.word('stars', 'stars')).toLowerCase()} you have won.`; this.el.confirm.querySelector('[data-bv="quit"]').textContent = this.word('surrender', 'End Battle'); this.el.confirm.querySelector('[data-bv="stay"]').focus(); break;
         case 'stay': cue('ui'); this.confirming = false; this.el.confirm.hidden = true; break;
         case 'quit': this.confirming = false; this.el.confirm.hidden = true; this.end(); break;
@@ -2189,7 +2193,7 @@ const BattleView = (() => {
         `<div class="bv-res-pct"><b class="num">0%</b><span>destroyed</span></div>` +
         `<ul class="bv-res-why">${[[r.pct >= 50, 'Half the ' + this.place + ' destroyed'], [!!r.hubDown, (W.townCentre || 'Town centre') + ' destroyed'], [r.pct >= 100, 'Everything destroyed']].map(g => `<li data-on="${g[0] ? 1 : 0}">${g[0] ? SVG.tick : SVG.close}<span>${esc(g[1])}</span></li>`).join('')}</ul>` +
         `<div class="bv-res-rows"></div><p class="bv-res-note"></p>` +
-        `<div class="bv-row bv-res-acts">${replay ? `<button type="button" class="bv-btn bv-ghost" data-bv="again">${SVG.again}<span>${esc(W.replay || 'Watch Again')}</span></button>` : (this.commands.some(c => c.kind === 'drop') ? `<button type="button" class="bv-btn bv-ghost" data-bv="replay">${SVG.play}<span>Watch replay</span></button>` : '') + `<button type="button" class="bv-btn bv-ghost" data-bv="attack">${SVG.flag}<span>Attack again</span></button>`}<button type="button" class="bv-btn bv-primary" data-bv="home">${replay ? 'Close' : 'Return Home'}</button></div></div>`;
+        `<div class="bv-row bv-res-acts">${replay ? `<button type="button" class="bv-btn bv-ghost" data-bv="again">${SVG.again}<span>${esc(W.replay || 'Watch Again')}</span></button>` : (this.commands.some(c => c.kind === 'drop') ? `<button type="button" class="bv-btn bv-ghost" data-bv="replay">${SVG.play}<span>Watch replay</span></button>` : '') + `<button type="button" class="bv-btn bv-ghost" data-bv="attack">${SVG.flag}<span>${esc(this.o.againLabel || 'Attack again')}</span></button>`}<button type="button" class="bv-btn bv-primary" data-bv="home">${replay ? 'Close' : 'Return Home'}</button></div></div>`;
       this.el.result.dataset.win = win && !replay ? '1' : '0';
       // a win rains confetti in the team's colour and gold (CSS only; none when motion is reduced)
       if (win && !replay && !this.reduced) {

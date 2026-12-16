@@ -285,18 +285,20 @@ const Overlays = {
     if (a.events && a.events.length) rows += `<div class="away-events">${a.events.slice(0, 4).map(e => `<div class="away-ev">${esc(e)}</div>`).join('')}</div>`;
     // FEEL-1215 welcome back (o.welcome = { gift, missions, daily }): the same report, what waits, and a gift taken by
     // the one button (or by closing the sheet). Nothing is sold here.
+    // QA-1218: only the figure takes the figure font; its wide space made "4 days" read "4  days"
+    const goneFor = ms => esc(Fmt.ago(ms || 0)).replace(/^([\d.,]+)/, '<span class="num">$1</span>');
     const w = o.welcome;
     if (w) {
       if (w.missions) rows += row('missions', 'Missions ready to claim', Fmt.n(w.missions), 'c-good');
       if (w.daily) rows += row('calendar', 'Daily reward waiting', 'Ready', 'c-amber-hi');
       rows += `<div class="away-gift">${icon('credits', 20)}<span class="away-lbl">A gift for coming back</span><span class="away-val num c-amber-hi">+${Fmt.n(w.gift)} cr</span></div>`;
       const html = `<div class="sheet-kicker">Welcome back</div><h2 class="sheet-title">The station kept working</h2>` +
-        `<p class="sheet-lead">You were gone <span class="num">${Fmt.ago(a.ms || 0)}</span>. Here is what happened while you were away.</p><div class="away-rows">${rows}</div>`;
+        `<p class="sheet-lead">You were gone ${goneFor(a.ms)}. Here is what happened while you were away.</p><div class="away-rows">${rows}</div>`;
       this.sheet({ id: 'away', hue: 'amber', html, actions: [{ id: 'take', label: 'Take the gift', primary: true, icon: 'collect', fn: () => { if (o.onTake) o.onTake(); } }], onClose: o.onClose });
       return;
     }
     const html = `<div class="sheet-kicker">Station report</div><h2 class="sheet-title">While you were away</h2>` +
-      `<p class="sheet-lead">You were gone <span class="num">${Fmt.ago(a.ms || 0)}</span>. The station kept working.</p><div class="away-rows">${rows}</div>`;
+      `<p class="sheet-lead">You were gone ${goneFor(a.ms)}. The station kept working.</p><div class="away-rows">${rows}</div>`;
     const actions = [];
     if ((a.banked || a.credits) && o.onCollect) actions.push({ id: 'collect', label: 'Collect all', primary: true, icon: 'collect', fn: () => o.onCollect() });
     actions.push({ id: 'ok', label: actions.length ? 'Later' : 'Back to the bridge', ghost: !!actions.length, primary: !actions.length });
