@@ -1392,9 +1392,9 @@ const UI = {
     const T = Sim.totals(), out = [], y = s.income ? s.income.yesterday : 0, homes = this._bestFor('homes')[0] || null;
     if (T.used > T.produced) out.push({ icon: 'power', line: `Modules need ${Fmt.n(Math.round(T.used))} power, the station has ${Fmt.n(Math.round(T.produced))}: some stand idle.`, fix: this._bestFor('power')[0] || null });
     const c = has(Sim, 'condition') ? Sim.condition(s) : null;
-    if (!T.homes) out.push({ icon: 'people', line: 'No homes yet: people move in once there are homes.', fix: homes });
-    else if (s.residents < T.homes && c && c.cause) out.push({ icon: 'people', line: `No one moves in: the station is ${c.words}.`, fix: c.fix ? c.fix.id : null });
-    else if (s.residents >= T.homes) out.push({ icon: 'people', line: 'Every home is taken: more homes bring more people.', fix: homes });
+    if (!T.homes && homes) out.push({ icon: 'people', line: 'No homes yet: people move in once there are homes.', fix: homes });
+    else if (T.homes && s.residents < T.homes && c && c.cause) out.push({ icon: 'people', line: `No one moves in: the station is ${c.words}.`, fix: c.fix ? c.fix.id : null });
+    else if (T.homes && homes && s.residents >= T.homes) out.push({ icon: 'people', line: 'Every home is taken: more homes bring more people.', fix: homes });
     if (y < 0) out.push({ icon: 'credits', line: 'Upkeep costs more than the station earns each day.', fix: MODULES.dock && (T.counts.dock || 0) < 3 ? 'dock' : homes });
     return out.filter(x => !x.fix || MODULES[x.fix]);
   },
