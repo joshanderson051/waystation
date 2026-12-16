@@ -153,7 +153,9 @@
   }
 
   let last = performance.now();
+  let startedAt = 0;   // release 1219: when the town came on screen (a deep link waits for the tour, which starts a second later)
   function startGame(fresh) {
+    startedAt = Date.now();
     hideTitle();
     T.booted = true;
     // the engine measures the station on its next frame; fit after that so a fresh hub is framed, not the whole grid
@@ -308,11 +310,13 @@
       if (w !== 'store') return;
       const t = setInterval(() => {
         if (T.open || !Sim.state || (typeof Gate !== 'undefined' && (Gate.open || Gate.asking)) || body.hasAttribute('data-modal')) return;
+        // the tour first (it starts a second after the town and closes a panel on a phone): the Store opens once it is over
+        if (!startedAt || Date.now() - startedAt < 2500 || (typeof Tutorial !== 'undefined' && Tutorial && Tutorial.active)) return;
         clearInterval(t);
         try { sessionStorage.removeItem(KEY); } catch (e) { /* nothing kept */ }
         call(UI, 'openPanel', 'store');
       }, 400);
-      setTimeout(() => clearInterval(t), 180e3);
+      setTimeout(() => clearInterval(t), 600e3);   // long enough for a new player's whole tour
     };
     if (what) go(what);
     try { if (navigator.serviceWorker) navigator.serviceWorker.addEventListener('message', e => { if (e.data && e.data.type === 'bta-open') go(String(e.data.open || '')); }); } catch (e) { /* no service worker here */ }

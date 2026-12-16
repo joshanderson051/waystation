@@ -614,7 +614,7 @@ const Account = (() => {
     if (typeof password !== 'string' || password.length < 10) return fail('Use a password of at least 10 characters', { code: 'weak-password' });
     let data;
     const ad = adIds();
-    try { data = await call('/signup', { method: 'POST', auth: false, body: { email: cleanEmail(email), password, ...(ad ? { ad } : {}) } }); }
+    try { data = await call('/signup', { method: 'POST', auth: false, body: { email: cleanEmail(email), password, phrase: 'later', ...(ad ? { ad } : {}) } }); }   // release 1219: no phrase before play when the Worker says so (SIGNUP_PHRASE=later); Settings offers one
     catch (err) { return netFail(err); }
     clearMarker();
     setSignedIn(data.user, data.token);

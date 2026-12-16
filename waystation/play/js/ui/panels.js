@@ -1481,6 +1481,8 @@ const Panels = {
     // liveries for sale are in the Store: here only the ones the player can put on now (owned, or for a token held)
     const F = frame(host, { id: 'settings', title: 'Settings', sub: 'Account, sound, notifications, save data' }, ctx), sig = {};
     let ioOpen = false;   // the save text box, shown once Export or Import is pressed
+    const folds = new Set();   // release 1219: Motion, Danger, Help and About are one folded row each until tapped
+    const fold = (key, label, tag) => `<button type="button" class="shelf chapter tier-head${folds.has(key) ? ' open' : ''}" data-fold="${key}" aria-expanded="${folds.has(key)}"><span class="shelf-label">${icon('chevron-right', 12, 'chev')}${esc(label)}</span>${tag ? `<span class="shelf-tag">${esc(tag)}</span>` : ''}</button>`;
     // A3 push notifications: js/notify.js loads after this file and may be absent in previews, so every call is guarded
     const notifyApi = () => (typeof Notify !== 'undefined' && Notify && typeof Notify.state === 'function') ? Notify : null;
     const NOTIFY_CHIP = { on: ['good', 'On'], off: ['ink', 'Off'], pending: ['ice', 'Connecting'], blocked: ['warn', 'Blocked'], error: ['warn', 'Offline'], unsupported: ['ink', 'Unavailable'], unconfigured: ['ink', 'Not connected'] };
@@ -1566,12 +1568,12 @@ const Panels = {
       // A5 livery shelf: the preview strip, swatch cards (click applies, spends a token, or points at the Store) and the token hint
       h += shelf('Livery', esc(ctx.meta.livery().name), { hue: 'var(--rose)', attrs: ' id="livery-shelf"' });
       h += liveryRows();
-      h += shelf('Motion and performance', null, { hue: 'var(--ice)' });
-      h += seg('motion', st.motion || 'auto', [['auto', 'System'], ['reduced', 'Reduced'], ['full', 'Full']], 'Motion');
+      h += fold('motion', 'Motion and performance');
+      if (folds.has('motion')) h += seg('motion', st.motion || 'auto', [['auto', 'System'], ['reduced', 'Reduced'], ['full', 'Full']], 'Motion');
       h += seg('perf', st.perf == null ? 'auto' : st.perf, [['auto', 'Auto'], ['2', 'High'], ['1', 'Medium'], ['0', 'Low']], 'Effects tier').replace('Effects tier</span>', 'Effects tier<span data-fps></span></span>');   /*qa:H3fps*/ // the frame rate has its own element (fps() below): printed in the HTML it rebuilt the whole panel whenever it changed
-      h += sw('perfTag', !!st.perfTag, 'Show performance readout', 'fps and tier in the context bar');
-      h += shelf('Danger', null, { hue: 'var(--bad)' });
-      h += `<div class="actions"><button type="button" class="btn danger" data-act="scrap-station">${icon('scrap', 14)}<span>Scrap this station</span></button><button type="button" class="btn danger" data-act="reset-profile">${icon('bad', 14)}<span>Reset profile</span></button></div>` +
+      if (folds.has('motion')) h += sw('perfTag', !!st.perfTag, 'Show performance readout', 'fps and tier in the context bar');
+      h += fold('danger', 'Danger zone', 'Scrap or reset');
+      if (folds.has('danger')) h += `<div class="actions"><button type="button" class="btn danger" data-act="scrap-station">${icon('scrap', 14)}<span>Scrap this station</span></button><button type="button" class="btn danger" data-act="reset-profile">${icon('bad', 14)}<span>Reset profile</span></button></div>` +
         `<p class="fine">Scrapping starts a new station in this sector; your rank, Antimatter and other sectors stay. Resetting the profile erases everything.</p>`;
       if (typeof Admin !== 'undefined' && Admin.configured()) {
         h += shelf('Admin', null, { hue: 'var(--am)' });
@@ -1583,17 +1585,19 @@ const Panels = {
       if (typeof HUB_URL !== 'undefined' && HUB_URL) {
         const at = p => esc((HUB_URL.endsWith('/') ? HUB_URL : HUB_URL + '/') + p);
         const out = (p, ic, label) => `<a class="btn" href="${at(p)}" target="_blank" rel="noopener">${icon(ic, 14)}<span>${label}</span></a>`;
-        h += shelf('Help and legal', null, { hue: 'var(--ink-3)', attrs: ' id="legal-shelf"' });
-        h += `<div class="actions">${out('support', 'info', 'Support')}${out('privacy', 'lock', 'Privacy')}${out('terms', 'registry', 'Terms')}</div>`;
+        h += fold('help', 'Help and legal', 'Support, privacy, terms');
+        if (folds.has('help')) h += `<div class="actions">${out('support', 'info', 'Support')}${out('privacy', 'lock', 'Privacy')}${out('terms', 'registry', 'Terms')}</div>`;
       }
-      h += shelf('About', null, { hue: 'var(--ink-3)' });
-      h += `<div class="actions"><button type="button" class="btn" data-act="replay-tour">${icon('play', 14)}<span>Replay the tour</span></button>${typeof Store !== 'undefined' && Store && Store.shell === 'ios' ? '' : `<a class="btn" href="../manual/" target="_blank" rel="noopener">${icon('registry', 14)}<span>Open the manual</span></a>`}${typeof HUB_URL !== 'undefined' && HUB_URL ? `<a class="btn" href="${esc(HUB_URL)}">${hubMark(14)}<span>All games</span></a>` : ''}</div>`;
+      h += fold('about', 'About', 'Tour, manual, version');
+      if (folds.has('about')) h += `<div class="actions"><button type="button" class="btn" data-act="replay-tour">${icon('play', 14)}<span>Replay the tour</span></button>${typeof Store !== 'undefined' && Store && Store.shell === 'ios' ? '' : `<a class="btn" href="../manual/" target="_blank" rel="noopener">${icon('registry', 14)}<span>Open the manual</span></a>`}${typeof HUB_URL !== 'undefined' && HUB_URL ? `<a class="btn" href="${esc(HUB_URL)}">${hubMark(14)}<span>All games</span></a>` : ''}</div>`;
       { // inside a store app it is a game, not a browser game made of web pages
         const about = `Port Solace v2 ${MID} a browser space-station builder. All original work; PixiJS under MIT.`;   // UX 1219: one line
-        h += `<p class="fine">${IN_STORE_APP() ? about.replace('a browser ', 'a ') : about}</p>`; }
+        if (folds.has('about')) h += `<p class="fine">${IN_STORE_APP() ? about.replace('a browser ', 'a ') : about}</p>`; }
       paint(F.body, h, sig, 'st'); fps();   /*qa:H3fpsPaint*/
     };
     const click = e => {
+      const fh = e.target.closest('.tier-head[data-fold]');
+      if (fh) { const k = fh.dataset.fold; if (folds.has(k)) folds.delete(k); else folds.add(k); ctx.sound.click(); sig.st = ''; render(); return; }
       const sw = e.target.closest('[data-switch]');
       if (sw) {
         const id = sw.dataset.switch, on = !sw.classList.contains('on');
