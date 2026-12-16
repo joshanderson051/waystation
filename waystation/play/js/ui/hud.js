@@ -1070,7 +1070,6 @@ const UI = {
   },
   nextUpGo(go) {
     if (go.startsWith('short:')) return this.shortageSheet(go.slice(6));
-    if (go.startsWith('fix:')) return this.buildFix(go.slice(4));   // UX-1219: the town sheet's Fix
     if (go === 'recruit') return this.recruitSheet();
     if (go === 'crisis') return this.crisisSheet();
     if (go === 'rep') return this.repSheet();
@@ -1360,8 +1359,8 @@ const UI = {
       `<div class="tile"><span class="tile-lbl">Residents</span><span class="tile-val num c-sage" data-m="people"></span></div>` +
       `<div class="tile"><span class="tile-lbl">Reputation</span><span class="tile-val num c-amber" data-m="rep"></span></div>` +
       `<div class="tile"><span class="tile-lbl">Income</span><span class="tile-val num" data-m="income"></span></div></div>`;
-    const issues = this.menuIssues(s);   // UX-1219: a reading that is wrong says why in one line, and Fix opens the building that mends it
-    if (issues.length) h += `<div class="menu-issues">${issues.map(x => `<div class="menu-issue"><span class="mi-ic">${icon(x.icon, 16)}</span><span class="mi-line">${esc(x.line)}</span>${x.fix ? `<button type="button" class="btn primary mi-fix" data-go="fix:${esc(x.fix)}" title="Build ${esc(Fmt.aOrAn(MODULES[x.fix].name))}">Fix</button>` : ''}</div>`).join('')}</div>`;
+    // UX-1219: a reading that is wrong says why in one line, and Fix mends it; the same rows (and wording) as the town panel
+    if (typeof Panels !== 'undefined' && Panels._townCauses && Panels._causesHtml) h += Panels._causesHtml(Panels._townCauses(s));
     h += `<div class="menu-rows">`;
     h += row('daily', 'calendar', 'Daily reward', daily ? (daily.claimable ? '<span class="chip amber" data-shape="up">Ready</span>' : 'Claimed today') : '');
     if (typeof LiveOpsPanel !== 'undefined') h += LiveOpsPanel.menuRow(row);   /*lo:menu*/
@@ -1381,22 +1380,13 @@ const UI = {
     this.refreshMenu();
     const wrap = $('#sheet .menu-wrap');
     if (wrap) wrap.addEventListener('click', e => {
+      const fx = e.target.closest('[data-act="fix"]');
+      if (fx) { Overlays.closeSheet(); Panels._causeGo(fx.dataset.fix, this.ctx); return; }
       const r = e.target.closest('[data-go]'); if (!r) return;
       const go = r.dataset.go;
       Overlays.closeSheet();
       if (go === 'pause') this.togglePause(); else if (go === 'cloud') this.openAccountSettings(); else this.nextUpGo(go);
     });
-  },
-  // UX-1219: the town sheet's readouts that need a word: short of power, no homes or nobody moving in, money going out
-  menuIssues(s) {
-    const T = Sim.totals(), out = [], y = s.income ? s.income.yesterday : 0, homes = this._bestFor('homes')[0] || null;
-    if (T.used > T.produced) out.push({ icon: 'power', line: `Modules need ${Fmt.n(Math.round(T.used))} power, the station has ${Fmt.n(Math.round(T.produced))}: some stand idle.`, fix: this._bestFor('power')[0] || null });
-    const c = has(Sim, 'condition') ? Sim.condition(s) : null;
-    if (!T.homes && homes) out.push({ icon: 'people', line: 'No homes yet: people move in once there are homes.', fix: homes });
-    else if (T.homes && s.residents < T.homes && c && c.cause) out.push({ icon: 'people', line: `No one moves in: the station is ${c.words}.`, fix: c.fix ? c.fix.id : null });
-    else if (T.homes && homes && s.residents >= T.homes) out.push({ icon: 'people', line: 'Every home is taken: more homes bring more people.', fix: homes });
-    if (y < 0) out.push({ icon: 'credits', line: 'Upkeep costs more than the station earns each day.', fix: MODULES.dock && (T.counts.dock || 0) < 3 ? 'dock' : homes });
-    return out.filter(x => !x.fix || MODULES[x.fix]);
   },
   // the menu's readouts and countdowns follow the status bar while it is open (called from tick)
   refreshMenu() {

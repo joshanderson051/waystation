@@ -621,7 +621,7 @@ function townCauses(s) {
   const homes = T.homes || 0, res = s.residents || 0;
   if (!homes || res >= homes || A.score < 0.55) {
     const id = homeId(), title = `Residents ${Fmt.n(res)} / ${Fmt.n(homes)} homes`;
-    if (!homes) out.push({ key: 'homes', tone: 'warn', icon: 'people', title, line: id ? `No homes yet: residents move in only where there are homes.` : `No homes yet: homes open at a higher station level.`, fix: id ? { go: `build:${id}`, label: `Build ${name(id)}` } : null });
+    if (!homes) { if (id) out.push({ key: 'homes', tone: 'warn', icon: 'people', title, line: `No homes yet: residents move in only where there are homes.`, fix: { go: `build:${id}`, label: `Build ${name(id)}` } }); }   // named only once a home can be built: no warning a new player cannot act on
     else if (res >= homes) out.push({ key: 'homes', tone: 'warn', icon: 'people', title, line: `Every home is taken: more homes bring more residents and rent.`, fix: id ? { go: `build:${id}`, label: `Build ${name(id)}` } : null });
     else {
       const c = typeof Sim.condition === 'function' ? Sim.condition(s) : null, low = QOL_ROWS.map(r => r[0]).sort((a, b) => A[a] - A[b])[0];
@@ -644,6 +644,7 @@ function townCauses(s) {
 }
 function causesHtml(list) {
   if (!list.length) return '';
+  uxStyle();
   return `<div class="ux-causes">` + list.map(c => `<div class="ux-cause ${c.tone}" data-cause="${esc(c.key)}"><div class="ux-cause-main"><b>${esc(c.title)}</b><span>${esc(c.line)}</span></div>` +
     (c.fix ? `<button type="button" class="btn primary" data-act="fix" data-fix="${esc(c.fix.go)}" aria-label="${esc(c.fix.label)}" title="${esc(c.fix.label)}">${icon('build', 14)}<span>Fix</span></button>` : '') + `</div>`).join('') + `</div>`;
 }
@@ -1652,3 +1653,5 @@ const Panels = {
 // UX 1219: not panels (their names start with "_"): a tier to open in Build, and the town readings' causes for the HUD
 Panels._reveal = null;
 Panels._townCauses = townCauses;
+Panels._causesHtml = causesHtml;   // the HUD's town sheet shows the same rows: one wording, one Fix
+Panels._causeGo = causeGo;
