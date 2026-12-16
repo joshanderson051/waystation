@@ -722,7 +722,7 @@ const UI = {
       let state = 'off', tip = '';
       const last = st.lastSyncAt ? ` ${MID2} last synced ${Fmt.ago(Date.now() - st.lastSyncAt)} ago` : '';
       if (!avail) state = 'off';
-      else if (!st.signedIn) { state = 'signed-out'; tip = 'Guest · this station is saved on this device only. Sign in to keep it.'; }
+      else if (!st.signedIn) { state = 'signed-out'; tip = this.signInRequired() ? 'Not signed in · sign in to save this station to your account.' : 'Guest · this station is saved on this device only. Sign in to keep it.'; }   // UX-1219: sign-in is required in every game, so no guest wording there
       else if (st.syncing) { state = 'syncing'; tip = 'Cloud save · syncing…'; }
       else if (st.lastError) { state = 'error'; tip = `Cloud save · error (${st.lastError}), it retries on its own${last}`; }   /*qa:cloudTip*/
       else if (offline) { state = 'offline'; tip = `Cloud save · offline, retrying${last}`; }
@@ -1366,7 +1366,7 @@ const UI = {
     h += row('daily', 'calendar', 'Daily reward', daily ? (daily.claimable ? '<span class="chip amber" data-shape="up">Ready</span>' : 'Claimed today') : '');
     if (typeof LiveOpsPanel !== 'undefined') h += LiveOpsPanel.menuRow(row);   /*lo:menu*/
     h += row('pause', s.speed ? 'pause' : 'play', s.speed ? 'Pause the station' : 'Resume the station', s.speed ? '' : '<span class="chip warn" data-shape="sq">Paused</span>');
-    if (cloud && !cloud.hidden) { const CLOUD_WORD = { 'signed-out': `Sign up +${this.ACCOUNT_BONUS}`, synced: 'Synced', dirty: 'Pending', syncing: 'Syncing', offline: 'Offline', error: 'Error' }; h += row('cloud', 'cloud', 'Cloud save', esc(CLOUD_WORD[cloud.dataset.state] || '')); }
+    if (cloud && !cloud.hidden) { const CLOUD_WORD = { 'signed-out': this.signInRequired() ? 'Sign in' : `Sign up +${this.ACCOUNT_BONUS}`, synced: 'Saved to your account', dirty: 'Pending', syncing: 'Syncing', offline: 'Offline', error: 'Error' }; h += row('cloud', 'cloud', 'Cloud save', esc(CLOUD_WORD[cloud.dataset.state] || '')); }
     if (has(Sim, 'recruitInfo')) { const r = Sim.recruitInfo(); if (r && r.why !== 'nobody') h += row('recruit', 'people', esc(this.recruitLabels().short), r.ok ? `<span class="chip good" data-shape="up">Ready</span>` : r.why === 'cooldown' ? `${Fmt.n(Math.ceil(r.wait))} d` : r.why === 'full' ? 'Homes full' : ''); }
     h += row('rep', 'rep', 'Reputation', `${(Number(s.rep) || 0).toFixed(1)} / 5`);
     h += row('panel:map', 'map', 'Galaxy map', esc(sectorName));
