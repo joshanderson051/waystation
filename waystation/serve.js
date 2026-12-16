@@ -30,6 +30,9 @@ function send(res, status, file) {
   fs.readFile(file, (err, data) => {
     if (err) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('not found'); }
     if (ADMIN_TAG && file === PLAY_PAGE && !/name="portsolace-admin"/.test(String(data))) data = Buffer.from(String(data).replace('</head>', `${ADMIN_TAG}\n</head>`));
+    // The pages' Content-Security-Policy names only the real Workers; served here, a Worker on this machine is allowed too, so
+    // 'portsolace.account.config' can point the game at a local account Worker. The published pages are unchanged.
+    if (file.endsWith('.html')) data = Buffer.from(String(data).replace(/(<meta http-equiv="Content-Security-Policy" content="[^"]*?connect-src )/i, '$1http://localhost:* http://127.0.0.1:* '));
     res.writeHead(status, { 'Content-Type': types[path.extname(file).toLowerCase()] || 'application/octet-stream', 'Cache-Control': 'no-store' });
     res.end(data);
   });
