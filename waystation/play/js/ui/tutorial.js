@@ -147,7 +147,12 @@ const Tutorial = {
     this.step = Math.max(0, i);
     const st = this.steps[this.step];
     this._satisfied = false; clearTimeout(this._advancing); this._advancing = 0;
+    // UX 1219: a step that points at a building's card opens that card's tier in Build (a later tier may be folded, as
+    // when the tour is replayed in a grown town)
+    const mod = (Array.isArray(st.target) ? st.target : [st.target]).map(t => /data-mod="([^"]+)"/.exec(String(t || ''))).find(Boolean);
+    if (mod && typeof Panels !== 'undefined') Panels._reveal = mod[1];
     if (st.ensurePanel && typeof UI !== 'undefined' && UI.panel !== st.ensurePanel) UI.openPanel(st.ensurePanel);
+    else if (mod && typeof UI !== 'undefined' && UI.panel === 'build') UI.openPanel('build');   // open already: this repaints it
     // A step about the world itself (target 'hub'): on a phone the open sheet covers the world, and the light would fall
     // on whatever line of the sheet happens to lie over the hub. The sheet is put away first.
     if (st.target === 'hub' && phoneLayout() && typeof UI !== 'undefined' && UI.panel && typeof UI.closePanel === 'function') UI.closePanel();

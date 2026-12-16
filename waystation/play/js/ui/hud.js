@@ -508,13 +508,14 @@ const UI = {
   // ---------------------------------------------------------- UX-1219: the Next goal chip
   // For a new player's first ten goals (the missions, in their own order) one line under the status bar says what to do
   // next, and Go opens the place to do it: the building to place, the bank to tap, the panel that holds it. A goal whose
-  // reward is waiting says so and Go opens Missions. It leaves for good once ten goals are claimed.
+  // reward is waiting says so and Claim takes it. It leaves for good once ten goals are claimed.
   GOALS: 10,
   goal() {
     const all = MetaAdapter.missions(); if (!all.length) return null;
     const claimed = all.filter(m => m.claimed).length; if (claimed >= this.GOALS) return null;
     const m = all.find(x => x.claimable) || all.find(x => x.active && !x.done); if (!m) return null;
-    const line = String(m.desc || m.title || '').split(/(?<=\.)\s/)[0];
+    // the first sentence (no lookbehind: Safari before 16.4 refuses a regex lookbehind when it reads the file, and the HUD never loads)
+    const text = String(m.desc || m.title || ''), first = text.match(/^.*?\.(?=\s)/), line = first ? first[0] : text;
     let go = null, mod = null;
     if (m.claimable) go = 'claim';
     else if (m.type === 'build' || m.type === 'level') { mod = this.goalModule(m.desc); go = mod ? 'build:' + mod : 'panel:build'; }
@@ -550,7 +551,8 @@ const UI = {
   goalGo() {
     const g = this._goal; if (!g || !g.go) return;
     Sound.click();
-    if (g.go === 'claim') return this.openPanel('missions');
+    // the reward is claimed here, by the Missions button's own path (the reward flies, the celebration shows)
+    if (g.go === 'claim') { this.claimMission(g.id, $('#goal .goal-go')); this.refreshGoal(); return; }
     if (g.go.startsWith('build:')) return this.buildFix(g.go.slice(6));
     if (g.go === 'bank') { const best = MetaAdapter.readyCells().sort((a, b) => b.bank - a.bank)[0] || (S() && S().hub); if (best) this.focusCell(best.r, best.c); return; }
     if (g.go === 'plot') return this.plotConfirm();
@@ -1858,8 +1860,8 @@ const UI = {
       ? `<button type="button" class="btn big apple-signin" data-portal="apple" aria-label="Sign in with Apple"><span class="apple-glyph" aria-hidden="true">\uF8FF</span><span>${tab === 'signup' ? 'Continue with Apple' : 'Sign in with Apple'}</span></button><p class="portal-or"><span>or with your email</span></p>` : '';
     if (tab === 'link') form = `<p class="phint">You already have an account with <b>${esc(this._applePending ? this._applePending.email : '')}</b>. Enter its password once to link it to your Apple ID. After that, Sign in with Apple is enough.</p>` + pw('Password') + `<div class="pfoot">${back}${submit('cloud', 'Link and sign in')}</div>`;
     else if (tab === 'login') form = apple + email + pw('Password') + `<div class="pfoot"><button type="button" class="linkish" data-portal="tab:forgot">Forgot your password?</button>${submit('cloud', 'Sign in')}</div>`;
-    else if (tab === 'signup') form = apple + email + pw('Password', 'At least 10 characters. You will get a recovery phrase: it is the only way back in without the password.') + submit('cloud', 'Create account') + this.portalLegal();
-    else if (tab === 'forgot') form = `<p class="phint">Enter the email address of your account and we send a link to choose a new password. It is good for 30 minutes. The recovery phrase from sign-up is the other way back in.</p>` + email + `<div class="pfoot">${back}${submit('cloud', 'Send reset link')}</div>`;
+    else if (tab === 'signup') form = apple + email + pw('Password', 'At least 10 characters. If you forget it, your email can reset it, and you can make a recovery phrase later in Settings.') + submit('cloud', 'Create account') + this.portalLegal();
+    else if (tab === 'forgot') form = `<p class="phint">Enter the email address of your account and we send a link to choose a new password. It is good for 30 minutes. A recovery phrase, if you made one, is the other way back in.</p>` + email + `<div class="pfoot">${back}${submit('cloud', 'Send reset link')}</div>`;
     else if (tab === 'sent') form = `<p class="portal-note">${icon('cloud', 16)}<span>If that address has an account, a link is on its way. Open it within 30 minutes; check the spam folder if nothing arrives.</span></p><div class="pfoot">${back}</div>`;
     else if (tab === 'reset') form = `<p class="phint">Choose a new password for your account. Every other signed-in device is signed out, and you get a new recovery phrase.</p>` + pw('New password', 'At least 10 characters.') + `<div class="pfoot">${back}${submit('reroll', 'Set password')}</div>`;
     else form = email + `<label class="pfield"><span class="label">Recovery phrase</span><textarea id="pf-phrase" class="input io phrase-in" rows="2" autocomplete="off" spellcheck="false" placeholder="the ten words you were given at sign-up"></textarea></label>` + pw('New password', 'At least 10 characters. A new recovery phrase replaces the old one.') + submit('reroll', 'Recover');

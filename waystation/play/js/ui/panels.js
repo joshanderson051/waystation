@@ -615,7 +615,7 @@ function townCauses(s) {
   if (T.used > T.produced) {
     const id = firstOf(m => m.power > 0);
     out.push({ key: 'power', tone: 'bad', icon: 'power', title: `Power ${Fmt.n(T.used)} / ${Fmt.n(T.produced)}`,
-      line: `Buildings need ${Fmt.n(T.used)} power and get ${Fmt.n(T.produced)}, so everything runs at ${Fmt.pct(T.efficiency)}.`,
+      line: `Modules need ${Fmt.n(T.used)} power and get ${Fmt.n(T.produced)}, so everything runs at ${Fmt.pct(T.efficiency)}.`,
       fix: id ? { go: `build:${id}`, label: `Build ${name(id)}` } : null });
   }
   const homes = T.homes || 0, res = s.residents || 0;
@@ -689,7 +689,8 @@ const Panels = {
       const tiers = [1, 2, 3, 4], cur = tiers.filter(t => Sim.tierUnlocked(t)).pop() || 1;
       if (!mine) { openT.clear(); openT.add(cur); }
       if (placing && MODULES[placing]) openT.add(MODULES[placing].tier);
-      if (Panels._reveal && MODULES[Panels._reveal]) { openT.add(MODULES[Panels._reveal].tier); Panels._reveal = null; }
+      // an asked-for tier stays open (as if the player had opened it) until the player folds it or the panel closes
+      if (Panels._reveal && MODULES[Panels._reveal]) { openT.add(MODULES[Panels._reveal].tier); mine = true; Panels._reveal = null; }
       for (const tier of tiers) {
         const ids = MODULE_ORDER.filter(id => MODULES[id].tier === tier);
         const unlocked = Sim.tierUnlocked(tier), th = LEVEL_THRESHOLDS.find(t => t.level === tier);
