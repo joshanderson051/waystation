@@ -251,6 +251,8 @@ const UI = {
     // A store app (store.js appShell) sells nothing, so the Store panel leaves the rail and the More sheet;
     // style.css hides the other ways in (the Antimatter +, Sector Pass, Restore purchases) under body[data-store="off"]
     if (StoreAdapter.off()) for (const list of [PANEL_DEFS, MORE_PANELS]) { const i = list.findIndex(p => (p && p.id) === 'store' || p === 'store'); if (i >= 0) list.splice(i, 1); }
+    // UX-1219: Collection (theme packs, ui/collection.js) is a row under the phone's More; Battle takes the dock place
+    if (PANEL_DEFS.some(p => p.id === 'collection') && !MORE_PANELS.includes('collection')) MORE_PANELS.push('collection');
     if (st.perf != null && st.perf !== 'auto') EngineAdapter.setPerf(st.perf);
     // 7.2: the store asks the HUD to confirm a purchase; sandbox copy says so plainly
     if (StoreAdapter.present() && Store.ui) {
@@ -352,9 +354,9 @@ const UI = {
       Sim.on('levelup', d => this.onLevelUp(typeof d === 'object' && d ? d.level : d));
       Sim.on('collect', d => this.onCollect(d));
       Sim.on('hopper', () => this.refreshContext());
-      Sim.on('build-start', d => { if (d && MODULES[d.id] && !d.upgrade) this.toast(`${MODULES[d.id].name} under construction ${MID2} ${Fmt.dur(d.totalMs || 0)}`, 'info', { icon: 'build', chip: 'Build' }); this.refresh(); });   /*core:startNote*/ // an upgrade is announced by upgrade() below
+      Sim.on('build-start', () => this.refresh());   /*core:startNote*/ // UX-1219: no notice; the timer plate over the scaffold says it
       Sim.on('build-done', d => this.onBuildDone(d));
-      Sim.on('upgrade', d => { if (d && S() && S().grid[d.r] && S().grid[d.r][d.c]) this.toast(`${MODULES[S().grid[d.r][d.c].id].name} is now level ${d.lvl}`, 'good', { icon: 'upgrade', chip: 'Upgrade' }); this.refresh(); });
+      Sim.on('upgrade', d => { if (d && S() && S().grid[d.r] && S().grid[d.r][d.c]) this.toast(`${MODULES[S().grid[d.r][d.c].id].name} is now level ${d.lvl}`, 'good', { icon: 'upgrade', chip: 'Upgrade', ambient: true }); this.refresh(); });
       Sim.on('am', d => { const el = $('#v-am'); if (el && d && d.delta) Counter.lit(el, d.delta > 0 ? 'up' : 'down'); this.refreshTop(); });
       Sim.on('rank', d => this.celebrate('rank', d || {}));
       Sim.on('mission', d => this.onMission(d));
@@ -497,6 +499,63 @@ const UI = {
       new MutationObserver(fit).observe(t, { childList: true });
     }
     if (!$('#nextup')) n.insertAdjacentHTML('beforeend', '<div id="nextup" class="glass"><i class="spine"></i><div class="nu-head"><span class="nu-title">Next up</span></div><div class="nu-rows"></div></div>');
+    if (!$('#goal')) {
+      const at = $('#toasts'); if (at) at.insertAdjacentHTML('beforebegin', '<div id="goal" class="glass cut-sm" role="status" hidden></div>');
+      const g = $('#goal'); if (g) g.addEventListener('click', e => { if (e.target.closest('[data-goal-go]')) this.goalGo(); });
+    }
+  },
+
+  // ---------------------------------------------------------- UX-1219: the Next goal chip
+  // For a new player's first ten goals (the missions, in their own order) one line under the status bar says what to do
+  // next, and Go opens the place to do it: the building to place, the bank to tap, the panel that holds it. A goal whose
+  // reward is waiting says so and Go opens Missions. It leaves for good once ten goals are claimed.
+  GOALS: 10,
+  goal() {
+    const all = MetaAdapter.missions(); if (!all.length) return null;
+    const claimed = all.filter(m => m.claimed).length; if (claimed >= this.GOALS) return null;
+    const m = all.find(x => x.claimable) || all.find(x => x.active && !x.done); if (!m) return null;
+    const line = String(m.desc || m.title || '').split(/(?<=\.)\s/)[0];
+    let go = null, mod = null;
+    if (m.claimable) go = 'claim';
+    else if (m.type === 'build' || m.type === 'level') { mod = this.goalModule(m.desc); go = mod ? 'build:' + mod : 'panel:build'; }
+    else if (m.type === 'residents' || m.type === 'amenity') { mod = this._bestFor(m.type === 'residents' ? 'homes' : 'fun')[0] || null; go = mod ? 'build:' + mod : 'panel:build'; }
+    else if (m.type === 'collect') go = 'bank';
+    else if (m.type === 'serve') go = 'panel:fleet';
+    else if (m.type === 'trade') go = 'panel:market';
+    else if (m.type === 'plot') go = 'plot';
+    else if (m.type === 'event') go = S() && S().pending ? 'event' : null;
+    else if (m.type === 'expedition' || m.type === 'chart' || m.type === 'discover') go = 'panel:expeditions';
+    else if (m.type === 'sector') go = 'panel:map';
+    else go = 'panel:missions';
+    return { id: m.id, n: claimed + 1, line: m.claimable ? `${m.title}: reward ready` : line, progress: !m.claimable && m.goal > 1 ? `${Fmt.n(m.progress)} / ${Fmt.n(m.goal)}` : '', go, claim: !!m.claimable };
+  },
+  // the building a goal names ("Build a Horreum."): the longest module name in its words
+  goalModule(desc) {
+    const low = String(desc || '').toLowerCase(); let best = null;
+    for (const id of Object.keys(MODULES)) { const nm = MODULES[id].name; if (id !== 'hub' && nm && low.includes(nm.toLowerCase()) && (!best || nm.length > MODULES[best].name.length)) best = id; }
+    return best;
+  },
+  refreshGoal() {
+    const el = $('#goal'); if (!el) return;
+    const g = this.started && !this.touring() ? this.goal() : null;
+    const sig = g ? [g.id, g.line, g.progress, g.go].join('|') : '';
+    if (el._sig !== sig) {
+      el._sig = sig; this._goal = g;
+      el.innerHTML = g ? `<i class="spine"></i><span class="goal-ic">${icon(g.claim ? 'award' : 'missions', 18)}</span><span class="goal-main"><span class="goal-k">Next goal ${MID2} ${g.n} of ${this.GOALS}</span><span class="goal-t">${esc(g.line)}${g.progress ? ` <span class="goal-p num">${esc(g.progress)}</span>` : ''}</span></span>` +
+        (g.go ? `<button type="button" class="btn${g.claim ? ' primary' : ''} goal-go" data-goal-go="1">${g.claim ? 'Claim' : 'Go'}</button>` : '') : '';
+      el.hidden = !g;
+      document.body.toggleAttribute('data-goal', !!g);
+    }
+  },
+  goalGo() {
+    const g = this._goal; if (!g || !g.go) return;
+    Sound.click();
+    if (g.go === 'claim') return this.openPanel('missions');
+    if (g.go.startsWith('build:')) return this.buildFix(g.go.slice(6));
+    if (g.go === 'bank') { const best = MetaAdapter.readyCells().sort((a, b) => b.bank - a.bank)[0] || (S() && S().hub); if (best) this.focusCell(best.r, best.c); return; }
+    if (g.go === 'plot') return this.plotConfirm();
+    if (g.go === 'event') return this.showEvent();
+    if (g.go.startsWith('panel:')) return this.openPanel(g.go.slice(6));
   },
 
   // ---------------------------------------------------------- start / tick / refresh (0.4)
@@ -570,7 +629,7 @@ const UI = {
   },
   // the daily reward waits on its button (and the Next up card); a quiet notice says it is there, nothing opens by itself
   scheduleDaily(ms) { const d = MetaAdapter.daily(); if (d && d.claimable) setTimeout(() => { if (!(typeof Tutorial !== 'undefined' && Tutorial && Tutorial.active) && MetaAdapter.daily() && MetaAdapter.daily().claimable) this.toast('Your daily reward is ready', 'gold', { icon: 'calendar', chip: 'Daily', ms: 6000, action: { label: 'Claim', fn: () => this.openDaily() } }); }, ms); },
-  onTourEnd() { Overlays.flushCelebrations(); this.scheduleDaily(600); this.refresh(); },
+  onTourEnd() { Overlays.flushCelebrations(); this.scheduleDaily(600); this.refresh(); this._findsKick(4000); this._calmKick(); },
   replayTour() { if (typeof Tutorial === 'undefined' || !Tutorial) return; this.closePanel(); setTimeout(() => Tutorial.start({ replay: true }), 220); },
   tick() {
     if (!S()) return;
@@ -580,6 +639,7 @@ const UI = {
     this.refreshBadges();
     this.refreshMenu();
     this.refreshCollect();
+    this.refreshGoal();
     if (this._inst) this._inst.update();
     const tag = $('#perf-tag');
     if (tag && !tag.hidden) { const p = EngineAdapter.perf(); const s2 = p ? `${Math.round(p.fps)} fps ${MID2} T${p.tier != null ? p.tier : 2}` : 'perf —'; if (tag.textContent !== s2) tag.textContent = s2; }
@@ -591,6 +651,7 @@ const UI = {
     this.refreshBadges();
     this.refreshNextUp();
     this.refreshCollect();
+    this.refreshGoal();
     if (this._inst) this._inst.update();
   },
 
@@ -601,6 +662,7 @@ const UI = {
     const ready = MetaAdapter.readyCells().length, total = ready ? MetaAdapter.bankedTotal() : 0;
     const show = ready > 0 && total > 0 && !(typeof Tutorial !== 'undefined' && Tutorial && Tutorial.active);
     if (b.hidden === show) b.hidden = !show;
+    if (document.body.hasAttribute('data-collect') !== show) document.body.toggleAttribute('data-collect', show);   // UX-1219: the fort button folds to its shield beside it (style.css)
     if (!show) return;
     const key = ready + '|' + total;
     if (b._key === key) return;
@@ -903,6 +965,14 @@ const UI = {
     Overlays.modal({ kind: 'confirm', icon: 'rep', tag: 'Reputation', title: `Reputation ${s.rep.toFixed(1)}`, html, actions });
   },
 
+  // UX-1219: how many buildings have an upgrade that is open and paid for by what is in the treasury now (a second's cache:
+  // the rail badge asks every tick). The map's level pins follow the same rule in engine/world.js.
+  upgradable() {
+    const now = performance.now(); if (this._upAt && now - this._upAt < 1000) return this._upN;
+    this._upAt = now; let n = 0; const s = S();
+    if (s && has(Sim, 'cells') && !this.touring()) for (const { r, c } of Sim.cells()) { const u = MetaAdapter.upgrade(r, c); if (u && u.next && !u.next.locked && !u.upgrading && !u.building && s.credits >= u.next.cost) n++; }
+    return (this._upN = n);
+  },
   // ---------------------------------------------------------- rail badges (2.4)
   // { n: count | true (dot) | 0, cls } for a rail button; 'more' carries the first badge of the panels under it (A4)
   badgeFor(id) {
@@ -912,13 +982,14 @@ const UI = {
       // OFFERS.md 7: the number of specials with a real end running now (a one-time offer, this week's), else the old dot
       case 'store': { let n = 0; try { n = typeof OfferPop !== 'undefined' && OfferPop.running ? OfferPop.running().length : 0; } catch (e) { n = 0; } return { n: n || (StoreAdapter.offer() ? true : 0), cls: 'am' }; }
       case 'station': { const ready = MetaAdapter.readyCells().length; return { n: ready > 0 && MetaAdapter.canCollectAll() ? ready : 0, cls: 'amber' }; }
+      case 'build': return { n: this.upgradable() ? true : 0, cls: 'amber' };   // UX-1219: an upgrade the treasury can pay for now
       case 'more': { for (const p of MORE_PANELS) { const b = this.badgeFor(p); if (b.n) return b; } return { n: 0, cls: '' }; }
       default: return { n: 0, cls: '' };
     }
   },
   refreshBadges() {
     const set = (b, { n, cls }) => { if (!b) return; const txt = n === true ? '' : String(n); b.className = 'rail-badge' + (cls ? ' ' + cls : '') + (n === true ? ' dot' : ''); if (b.textContent !== txt) b.textContent = txt; b.hidden = !n; };
-    for (const id of ['missions', 'expeditions', 'store', 'station']) set($(`.rail-btn[data-panel="${id}"] .rail-badge`), this.badgeFor(id));
+    for (const id of ['missions', 'expeditions', 'store', 'station', 'build']) set($(`.rail-btn[data-panel="${id}"] .rail-badge`), this.badgeFor(id));
     set($('.rail-btn[data-more] .rail-badge'), this.badgeFor('more'));
     // A4: the menu button carries a dot when the daily reward is ready or the cloud glyph wants attention
     const md = $('#sb-menu .dot');
@@ -999,6 +1070,7 @@ const UI = {
   },
   nextUpGo(go) {
     if (go.startsWith('short:')) return this.shortageSheet(go.slice(6));
+    if (go.startsWith('fix:')) return this.buildFix(go.slice(4));   // UX-1219: the town sheet's Fix
     if (go === 'recruit') return this.recruitSheet();
     if (go === 'crisis') return this.crisisSheet();
     if (go === 'rep') return this.repSheet();
@@ -1086,6 +1158,7 @@ const UI = {
       if (sh) { const co = (COMPANIES || []).find(c => c.id === sh.company), pl2 = co ? PLANETS[co.home] : null; return `${SHIP_CLASSES[sh.cls].name} from ${pl2 ? pl2.name : 'afar'} on approach. It will dock, trade and refuel.`; }
     }
     if (s.stats && s.stats.shipsServed < 5 && s.ships.some(x => x.state === 'queue')) return 'A ship is holding in orbit. Build another Docking Bay.';
+    if (this.upgradable()) return `An upgrade is ready: ${this.phone ? 'tap' : 'click'} a module whose shield pulses, then Upgrade.`;   // UX-1219 (the Build badge)
     const bld = MetaAdapter.buildingCells();
     if (bld.length) { const b = bld.sort((a, c) => a.remainingMs - c.remainingMs)[0]; return `${MODULES[b.id] ? MODULES[b.id].name : 'A module'} comes online in ${Fmt.ms(b.remainingMs)}. Hoppers keep filling while you wait.`; }
     return 'Pick a module in Build (B), then click a bracketed cell. Click a module to inspect it.';
@@ -1153,8 +1226,27 @@ const UI = {
     this.refresh();
   },
   deselect() { if (EngineAdapter.selected()) { EngineAdapter.setSelected(null); this.refresh(); } },
-  place(id) {
+  // UX-1219: a gentle word before a purchase that would leave the station with nothing coming in: no income a day, and what
+  // is left (with every bank emptied) buys no module at all. At most once in ten minutes; never during the tour.
+  strands(id) {
+    const s = S(); if (!s || !MODULES[id] || this.touring() || !has(Sim, 'costOf')) return null;
+    const after = s.credits - Sim.costOf(id), y = s.income ? s.income.yesterday : 0;
+    if (after < 0 || y > 0) return null;
+    const open = MODULE_ORDER.filter(x => x !== 'hub' && MODULES[x] && Sim.tierUnlocked(MODULES[x].tier)).map(x => Sim.costOf(x));
+    if (!open.length || after + MetaAdapter.bankedTotal() >= Math.min(...open)) return null;
+    return { after, y };
+  },
+  place(id, sure) {
     if (id && !MODULES[id]) return;
+    if (id && !sure) {
+      const w = this.strands(id);
+      if (w && Date.now() - (this._strandAt || 0) > 600e3) {
+        this._strandAt = Date.now();
+        this.confirm('Money will run low', `This leaves <b>${Fmt.n(w.after)} credits</b>, and the station ${w.y < 0 ? `loses <b>${Fmt.n(-w.y)}</b>` : 'earns nothing'} a day. What waits to be collected still grows, slowly. ${MODULES.dock ? `${Fmt.cap(Fmt.aOrAn(MODULES.dock.name))} or homes bring` : 'Homes bring'} money in every day.`,
+          () => this.place(id, true), { yes: 'Build anyway', no: 'Not now', tag: 'Credits' });
+        return;
+      }
+    }
     EngineAdapter.setPlacing(id || null);
     if (id) {
       EngineAdapter.setSelected(null); document.body.setAttribute('data-placing', id);
@@ -1268,6 +1360,8 @@ const UI = {
       `<div class="tile"><span class="tile-lbl">Residents</span><span class="tile-val num c-sage" data-m="people"></span></div>` +
       `<div class="tile"><span class="tile-lbl">Reputation</span><span class="tile-val num c-amber" data-m="rep"></span></div>` +
       `<div class="tile"><span class="tile-lbl">Income</span><span class="tile-val num" data-m="income"></span></div></div>`;
+    const issues = this.menuIssues(s);   // UX-1219: a reading that is wrong says why in one line, and Fix opens the building that mends it
+    if (issues.length) h += `<div class="menu-issues">${issues.map(x => `<div class="menu-issue"><span class="mi-ic">${icon(x.icon, 16)}</span><span class="mi-line">${esc(x.line)}</span>${x.fix ? `<button type="button" class="btn primary mi-fix" data-go="fix:${esc(x.fix)}" title="Build ${esc(Fmt.aOrAn(MODULES[x.fix].name))}">Fix</button>` : ''}</div>`).join('')}</div>`;
     h += `<div class="menu-rows">`;
     h += row('daily', 'calendar', 'Daily reward', daily ? (daily.claimable ? '<span class="chip amber" data-shape="up">Ready</span>' : 'Claimed today') : '');
     if (typeof LiveOpsPanel !== 'undefined') h += LiveOpsPanel.menuRow(row);   /*lo:menu*/
@@ -1292,6 +1386,17 @@ const UI = {
       Overlays.closeSheet();
       if (go === 'pause') this.togglePause(); else if (go === 'cloud') this.openAccountSettings(); else this.nextUpGo(go);
     });
+  },
+  // UX-1219: the town sheet's readouts that need a word: short of power, no homes or nobody moving in, money going out
+  menuIssues(s) {
+    const T = Sim.totals(), out = [], y = s.income ? s.income.yesterday : 0, homes = this._bestFor('homes')[0] || null;
+    if (T.used > T.produced) out.push({ icon: 'power', line: `Modules need ${Fmt.n(Math.round(T.used))} power, the station has ${Fmt.n(Math.round(T.produced))}: some stand idle.`, fix: this._bestFor('power')[0] || null });
+    const c = has(Sim, 'condition') ? Sim.condition(s) : null;
+    if (!T.homes) out.push({ icon: 'people', line: 'No homes yet: people move in once there are homes.', fix: homes });
+    else if (s.residents < T.homes && c && c.cause) out.push({ icon: 'people', line: `No one moves in: the station is ${c.words}.`, fix: c.fix ? c.fix.id : null });
+    else if (s.residents >= T.homes) out.push({ icon: 'people', line: 'Every home is taken: more homes bring more people.', fix: homes });
+    if (y < 0) out.push({ icon: 'credits', line: 'Upkeep costs more than the station earns each day.', fix: MODULES.dock && (T.counts.dock || 0) < 3 ? 'dock' : homes });
+    return out.filter(x => !x.fix || MODULES[x.fix]);
   },
   // the menu's readouts and countdowns follow the status bar while it is open (called from tick)
   refreshMenu() {
@@ -1411,7 +1516,7 @@ const UI = {
     // news with nothing to decide takes effect at once and passes as a notice, instead of a box the player must dismiss
     if (!ev.choice) {
       Sim.resolveEvent(true); after();
-      this.toast(`${ev.title}: ${ev.text}`, alert ? 'bad' : 'gold', { icon: alert ? 'warn' : 'bell', chip: srcCo ? srcCo.name : 'News', ms: 7000 });
+      this.toast(`${ev.title}: ${ev.text}`, alert ? 'bad' : 'gold', { icon: alert ? 'warn' : 'bell', chip: srcCo ? srcCo.name : 'News', ms: 7000, ambient: true });
       return;
     }
     Overlays.modal({ kind: alert ? 'alert' : 'event', tag: `Transmission ${MID2} ${Fmt.day(s.day)} ${MID2} ${srcCo ? srcCo.name : 'Sector comms'}`, title: ev.title, html: esc(ev.text), actions, dismissible: false });
@@ -1419,8 +1524,39 @@ const UI = {
   modalOpen() { return Overlays.anyOpen(); },
   escModal() { Overlays.escModal(); },
   confirm(title, html, fn, o) { return Overlays.confirm(title, html, fn, o); },
+  // UX-1219, calm notices: one nobody needs to act on (o.ambient: a registry find, an achievement, an upgrade finished, news)
+  // waits while the tour runs, and in the first ten minutes of a new save comes at most once a minute. The rest queue (the
+  // latest words per chip) and come one at a time; one older than five minutes is dropped. Missions, the daily reward,
+  // errors and whatever a tap caused are never held.
+  CALM: { ms: 10 * 60e3, gap: 60e3, stale: 5 * 60e3 },
+  _calmLast: 0, _calmQ: [], _calmT: 0,
+  touring() { return typeof Tutorial !== 'undefined' && !!Tutorial && !!Tutorial.active; },
+  calmNow() { const p = MetaAdapter.profile(); return !!p && Date.now() - (p.createdAt || 0) < this.CALM.ms; },
+  _calmHold(msg, kind, o) {
+    const now = Date.now();
+    if (!this.touring() && !this._calmQ.length && (!this.calmNow() || now - this._calmLast >= this.CALM.gap)) { this._calmLast = now; return false; }
+    const chip = o.chip || '';
+    this._calmQ = this._calmQ.filter(q => !chip || q.chip !== chip);
+    this._calmQ.push({ msg, kind, o, chip, at: now });
+    this._calmKick();
+    return true;
+  },
+  _calmKick() {
+    clearTimeout(this._calmT); this._calmT = 0;
+    if (!this._calmQ.length) return;
+    const wait = this.touring() ? 3000 : this.calmNow() ? Math.max(800, this._calmLast + this.CALM.gap - Date.now()) : 800;
+    this._calmT = setTimeout(() => {
+      this._calmT = 0;
+      this._calmQ = this._calmQ.filter(q => Date.now() - q.at < this.CALM.stale);
+      if (this.touring()) { this._calmKick(); return; }
+      const q = this._calmQ.shift();
+      if (q) { this._calmLast = Date.now(); Overlays.toast(q.msg, q.kind, q.o); }
+      this._calmKick();
+    }, wait);
+  },
   toast(msg, kind, o) {
     o = o || {};
+    if (o.ambient && this._calmHold(msg, kind, o)) return null;
     // A6.3 trade notices: when a good is named and nothing else claims the icon, its render rides on the toast
     if (!o.img && !o.icon && typeof GOODS !== 'undefined' && typeof GOOD_IDS !== 'undefined' && typeof msg === 'string' && /sold|bought|paid|cargo|crate|broker|lost|delivered/i.test(msg)) {
       const low = msg.toLowerCase();
@@ -1520,8 +1656,7 @@ const UI = {
     } else if ((d.state === 'done' || d.state === 'skip') && this._plotDoneRing !== d.ring) {
       this._plotDoneRing = d.ring;
       const cells = d.cells != null ? d.cells : (p && this._plotCells ? Math.max(0, p.cells - this._plotCells) : 0);
-      this.toast(`Ring ${d.ring} cleared${cells ? `: ${Fmt.n(cells)} new cells` : ''}`, 'good', { chip: 'Territory', icon: 'territory' });
-      Sound.built();
+      Sound.built();   // UX-1219: the card below says it; no notice as well
       this.celebrate('plot', { ring: d.ring, cells });
     }
     if (p) this._plotCells = p.cells;
@@ -1532,7 +1667,7 @@ const UI = {
     if (!d) return;
     if (d.state === 'complete') {
       const a = MetaAdapter.achievements().find(x => x.id === d.id);
-      this.toast(`Achievement unlocked: ${a ? a.title : d.id}${tierName(d.tier) ? ` ${MID2} ${tierName(d.tier)}` : ''}`, 'gold', { icon: 'award', chip: 'Achievement', action: { label: 'Claim', fn: () => this.openAchievements() } });
+      this.toast(`Achievement unlocked: ${a ? a.title : d.id}${tierName(d.tier) ? ` ${MID2} ${tierName(d.tier)}` : ''}`, 'gold', { icon: 'award', chip: 'Achievement', ambient: true, action: { label: 'Claim', fn: () => this.openAchievements() } });
     }
     this.refreshBadges(); if (this.panel === 'missions' && this._inst) this._inst.update();
   },
@@ -1563,14 +1698,13 @@ const UI = {
   },
   onBuildDone(d) {
     if (!d) return;
-    Sound.built();
-    const name = MODULES[d.id] ? MODULES[d.id].name : 'Module';
-    this.toast(`${name} online`, 'good', { icon: 'build', chip: 'Build', action: { label: 'Focus', fn: () => { this.focusCell(d.r, d.c); this.select(d.r, d.c); } } });
+    Sound.built();   // UX-1219: no notice; the building standing up and the sound say it
     this.refresh();
   },
   onLevelUp(level) {
     document.body.setAttribute('data-level', String(level));
     this.celebrate('level', { level });
+    this._findsKick(9000);   // UX-1219: registry finds held until level 3 come once its card has gone
     if (this.isGuest()) setTimeout(() => { if (this.isGuest() && !Overlays.anyOpen()) this.toast('This station is saved on this device only. A free account keeps it safe.', 'info', { icon: 'cloud', chip: 'Account', action: { label: 'Save it', fn: () => this.accountCard() } }); }, 9000);
     this.refresh();
   },
@@ -1584,13 +1718,27 @@ const UI = {
     if (d.state === 'ready') this.toast(`Expedition back from ${MetaAdapter.sectorDef(d.sector || '').name || 'the lanes'}`, 'info', { icon: 'expeditions', chip: 'Expedition', action: { label: 'Debrief', fn: () => this.openPanel('expeditions') } });
     this.refreshBadges(); this.refreshNextUp(); if (this.panel === 'expeditions' && this._inst) this._inst.update();
   },
+  // UX-1219: registry finds come as one notice. They wait while the tour runs and until the station reaches level 3, then
+  // every find since says itself in one line ("3 new in the registry: X and 2 more"); later finds gather for a few seconds.
+  _finds: [], _findT: 0,
   onDiscover(d) {
     if (!d) return;
-    const col = MetaAdapter.collection(), list = col[d.kind] || col[d.kind + 's'] || [];
-    const it = list.find(x => x.id === d.id);
-    const grp = col[d.kind] ? d.kind : col[d.kind + 's'] ? d.kind + 's' : d.kind;   // A6.3: the discovery's own render rides on the toast
-    this.toast(`New in the registry: ${it ? it.name : d.id}`, 'gold', { icon: 'registry', img: Art.url(grp, d.id, 40), chip: 'Registry', ms: 7000, action: { label: 'View', fn: () => this.openPanel('registry') } });
+    if (d.first !== false) this._finds.push(d);
     this.refreshBadges();
+    this._findsKick(4000);
+  },
+  findsOpen() { const s = S(); return !this.touring() && !!s && s.level >= ((typeof Sim !== 'undefined' && Sim.CALM_LEVEL) || 3); },
+  _findsKick(ms) { clearTimeout(this._findT); if (this._finds.length && this.findsOpen()) this._findT = setTimeout(() => this.flushFinds(), ms); },
+  flushFinds() {
+    if (!this._finds.length || !this.findsOpen()) return;
+    const col = MetaAdapter.collection(), list = this._finds.splice(0);
+    const named = list.map(d => {
+      const grp = col[d.kind] ? d.kind : col[d.kind + 's'] ? d.kind + 's' : d.kind, it = (col[grp] || []).find(x => x.id === d.id);
+      return { id: d.id, grp, name: it ? it.name : d.id };
+    });
+    const last = named[named.length - 1], n = named.length;
+    this.toast(n === 1 ? `New in the registry: ${last.name}` : `${n} new in the registry: ${last.name} and ${n - 1} more`, 'gold',
+      { icon: 'registry', img: Art.url(last.grp, last.id, 40), chip: 'Registry', ms: 7000, ambient: true, action: { label: 'View', fn: () => this.openPanel('registry') } });   // A6.3: the newest find's own render rides on the toast
   },
   // Store bus payload (7.2): { sku, granted, mode, grantId, pending, cancelled, error, message, restored }
   onPurchase(d) {

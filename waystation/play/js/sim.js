@@ -529,7 +529,7 @@ const Sim = {
       s.level = lvl;
       if (lvl === 5) this.logTo(s, `${s.name} is now a true galactic hub: a city between the stars, built from one docking collar. Keep growing.`, 'good');
       else this.logTo(s, `Station reaches level ${lvl}: ${TIER_NAMES[lvl]}. New modules unlocked.`, 'good');
-      if (s === this.state) { this.toast(`Level ${lvl} — ${TIER_NAMES[lvl]}`, 'gold'); this.emit('levelup', lvl); }
+      if (s === this.state) this.emit('levelup', lvl);   // UX-1219: the HUD's level card says it (no notice as well)
       const M = this.meta(); if (M) M.onLevelUp(s, lvl);
     }
     s.level = Math.max(s.level, lvl);
@@ -810,17 +810,30 @@ const Sim = {
     if (s.credits < 0 && s.day % 2 === 0) this.log('The station is in debt. Income is suffering until credits are positive.', 'bad');
 
     this.recomputeLevel();
-    // random events
-    if (s.day >= s.nextEventDay && !s.pending) { this.rollEvent(); s.nextEventDay = s.day + irnd(4, 8); }
+    // random events (UX-1219: none during the tour or before level 3, bar the one friendly dispatch a mission asks for;
+    // a held event keeps its day and comes at the first day it may)
+    if (s.day >= s.nextEventDay && !s.pending) { const pool = this.eventPool(s); if (pool.length) { this.rollEvent(pool); s.nextEventDay = s.day + irnd(4, 8); } }
     s.income.yesterday = s.income.today; s.income.today = 0; s.income.breakdown = {};
     this.emit('day', s.day);
     this.emit('change');
   },
 
   // ---------------------------------------------------------- events (6: sector bias on event weights)
-  rollEvent() {
-    const s = this.state, B = this.bias(s);
+  // UX-1219, a calm start: the events that may come today. None while the tour runs (Sim.hold, set by ui/tutorial.js) or
+  // while the town is below level 3, except a good-news one while the "Incoming Transmission" mission waits for its first.
+  CALM_LEVEL: 3, CALM_EVENTS: ['boom', 'explorer', 'festival'],
+  hold: false,
+  eventPool(s = this.state) {
+    if (this.hold) return [];
     const pool = EVENTS.filter(e => !e.minLevel || s.level >= e.minLevel);
+    if (s.level >= this.CALM_LEVEL) return pool;
+    const p = typeof Meta !== 'undefined' && Meta && Meta.profile, mi = p && p.missions;
+    const wants = !!(mi && mi.completed && !mi.completed.c_transmission && Object.keys(mi.completed).length && EVENTS.length && (typeof MISSIONS === 'undefined' || MISSIONS.some(m => m.id === 'c_transmission' && m.requires.every(id => mi.completed[id]))));
+    return wants ? pool.filter(e => this.CALM_EVENTS.includes(e.id)) : [];
+  },
+  rollEvent(pool) {
+    const s = this.state, B = this.bias(s);
+    pool = pool || EVENTS.filter(e => !e.minLevel || s.level >= e.minLevel);
     const weights = pool.map(e => e.weight * (B.events[e.id] || 1));
     const total = weights.reduce((a, w) => a + w, 0);
     let r = Math.random() * total, ev = pool[0];
