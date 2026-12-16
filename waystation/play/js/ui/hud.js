@@ -1695,7 +1695,8 @@ const UI = {
     document.body.setAttribute('data-level', String(level));
     this.celebrate('level', { level });
     this._findsKick(9000);   // UX-1219: registry finds held until level 3 come once its card has gone
-    if (this.isGuest()) setTimeout(() => { if (this.isGuest() && !Overlays.anyOpen()) this.toast('This station is saved on this device only. A free account keeps it safe.', 'info', { icon: 'cloud', chip: 'Account', action: { label: 'Save it', fn: () => this.accountCard() } }); }, 9000);
+    // release 1219: once a session (two level-ups in a row gave it twice), and in the words of a game that asks for sign-in
+    if (this.isGuest() && !this._guestNudged) setTimeout(() => { if (this._guestNudged || !this.isGuest() || Overlays.anyOpen()) return; this._guestNudged = true; this.toast(this.signInRequired() ? 'Not signed in: sign in and this station is kept in your account.' : 'This station is saved on this device only. A free account keeps it safe.', 'info', { icon: 'cloud', chip: 'Account', action: { label: this.signInRequired() ? 'Sign in' : 'Save it', fn: () => this.accountCard() } }); }, 9000);
     this.refresh();
   },
   onMission(d) {
