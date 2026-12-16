@@ -64,6 +64,7 @@ const Tutorial = {
     this.hideTip();
     this.build();
     this.active = true;
+    if (typeof Sim !== 'undefined' && Sim) Sim.hold = true;   // UX-1219: no world events while the tour runs (sim.js eventPool)
     document.body.setAttribute('data-tour', '');
     this.bind();
     this.go(0);
@@ -74,6 +75,7 @@ const Tutorial = {
   end(finished) {
     if (!this.active) return;
     this.active = false;
+    if (typeof Sim !== 'undefined' && Sim) Sim.hold = false;
     // FEEL-1215: a replayed tour showed every step, and a skipped first tour says the player wants none: no tips then
     if (this._replay || !finished) { const set = this.settings(); if (Array.isArray(set.tips) || this._replay) set.tips = TOUR_LATER.slice(); }
     this.markDone();

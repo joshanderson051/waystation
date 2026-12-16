@@ -590,6 +590,14 @@ const EngineWorld = (() => {
   }
 
   // ---------------------------------------------------------------- scaffold (3.4)
+  // UX-1219: a timer plate at the edge of the screen slides in so its time is never cut off (while its module is on screen)
+  function keepOnScreen(sc, w) {
+    const z = Math.max(0.01, CAM.zoom), half = w / 2 * z, p = CAM.worldToScreen(sc.bx, sc.label.y), m = 6;
+    let dx = 0;
+    if (p.x >= 0 && p.x <= ST.w) { if (p.x - half < m) dx = m - (p.x - half); else if (p.x + half > ST.w - m) dx = ST.w - m - (p.x + half); }
+    const off = dx / z;
+    if (sc.off !== off) { sc.off = off; sc.label.x = sc.bx + off; sc.back.x = off; }
+  }
   function showScaffold(rec, b) {
     if (!rec.scaffold) {
       const frame = new PIXI.Graphics(), ring = new PIXI.Graphics();
@@ -609,7 +617,7 @@ const EngineWorld = (() => {
       const lp = cellCentre(rec.r, rec.c); label.position.set(lp.x, lp.y + ISO.HH * 0.62);
       ST.layers.world.groundTop.addChild(frame, ring);
       ST.layers.world.scaffold.addChild(back, label);
-      rec.scaffold = { frame, ring, back, label, lastSpark: ST.time + Math.random(), lastText: '' };
+      rec.scaffold = { frame, ring, back, label, lastSpark: ST.time + Math.random(), lastText: '', bx: lp.x };
     }
     const sc = rec.scaffold;
     const prog = b.totalMs > 0 ? U.clamp(1 - b.remainingMs / b.totalMs, 0, 1) : 0;
@@ -624,8 +632,9 @@ const EngineWorld = (() => {
     if (txt !== sc.lastText) {
       sc.lastText = txt; sc.label.text = txt;
       const w = sc.label.width + 10, h = sc.label.height + 4;
-      sc.back.clear().roundRect(sc.label.x - w / 2, sc.label.y - h + 1, w, h, 3).fill({ color: 0x04050A, alpha: 0.74 });
+      sc.back.clear().roundRect(sc.bx - w / 2, sc.label.y - h + 1, w, h, 3).fill({ color: 0x04050A, alpha: 0.74 });
     }
+    keepOnScreen(sc, sc.label.width + 10);
     if (ST.time >= sc.lastSpark && ST.tier > 0 && !ST.reduced && !ST.paused) {
       sc.lastSpark = ST.time + 1.5;
       const sp2 = ISO.ground(wx(rec.c) + CELL * (0.25 + Math.random() * 0.5), wy(rec.r) + CELL * (0.25 + Math.random() * 0.5));
@@ -695,14 +704,17 @@ const EngineWorld = (() => {
     });
   }
   function pinRadius(lvl) { return Math.min(PIN_D * CELL, PIN_MAX_PX / Math.max(0.01, CAM.zoom)) / 2 * (lvl === 1 ? 0.82 : 1); }
-  function showPin(rec) {
+  const COINS_MAX = 6;   // UX-1219: bank coins on the map at once
+  function showPin(rec, upOk) {
     if (!rec.pin) { const sp = new PIXI.Sprite(); sp.anchor.set(0.5); sp.eventMode = 'none'; ST.layers.world.emissive.addChild(sp); rec.pin = { sprite: sp, key: '' }; }
     const key = `${rec.lvl}|${S.band}`, tex = pinTexture(rec.lvl);
     if (rec.pin.key !== key) { rec.pin.key = key; rec.pin.sprite.texture = tex.texture; }
     const r = pinRadius(rec.lvl), top = chipY(rec) + 6 + chipRadius();           // the top edge of what the cell shows
     rec.pin.sprite.position.set(cellCentre(rec.r, rec.c).x, top + r * 0.9);
-    rec.pin.sprite.scale.set(r * 2 / tex.w);
-    rec.pin.sprite.alpha = rec.lvl === 1 ? 0.9 : 1;
+    // UX-1219: a pin whose upgrade can be bought now breathes (1.0 to 1.12), so the Build badge's "upgrade ready" can be found
+    const k = upOk && !ST.reduced ? 1.06 + 0.06 * Math.sin(ST.time * TAU * 0.7 + rec.c * 0.7) : 1;
+    rec.pin.sprite.scale.set(r * 2 / tex.w * k);
+    rec.pin.sprite.alpha = rec.lvl === 1 && !upOk ? 0.9 : 1;
   }
   function hidePin(rec) { if (rec.pin) { rec.pin.sprite.destroy(); rec.pin = null; } }
   // A building reached a new level: it stands larger at once, and its level picture is fetched if the pack has one.
@@ -1249,9 +1261,12 @@ const EngineWorld = (() => {
     const T = S.T, short = T.efficiency < 1, nowM = U.nowMs();
     const load = T.produced > 0 ? T.used / T.produced : (T.used > 0 ? 2 : 0);
     let padsKey = liveryId();
+    const coins = [];   // UX-1219: the banks that would show a coin; past COINS_MAX only the fullest do (Collect all has the rest)
     for (const rec of S.cells) {
       const offline = rec.id === 'solar' && T.flare;
-      /*lv:frame*/ const lvlNow = lvlOf(rec.r, rec.c);
+      /*lv:frame*/ const up = metaUpgrade(rec.r, rec.c), lvlNow = up && up.lvl ? Math.max(1, Math.min(3, up.lvl | 0)) : 1;
+      // UX-1219: an upgrade that is open and paid for by the treasury now; its pin pulses, and a level-1 pin shows only then
+      const upOk = !!(up && up.next && !up.next.locked && !up.upgrading && !up.building && s.credits >= up.next.cost);
       if (lvlNow !== rec.lvl) levelChanged(rec, lvlNow);
       if (rec.artNext) swapLevelArt(rec);
       padsKey += '|' + rec.lvl;
@@ -1291,10 +1306,12 @@ const EngineWorld = (() => {
       rec.glow.alpha = building ? 0 : rec.glowA * (powered ? 1 : 0.35) * breathe;
       if (rec.chase) updateChase(rec, S.dockInfo.get(rec.key), S.shipsByDock.get(rec.key));
       // bank chip above the render's top edge
-      /*lv:pinShow*/ if (building && !(b && b.upgrade)) hidePin(rec); else showPin(rec);   // a building still going up has no level to show
+      /*lv:pinShow*/ if ((building && !(b && b.upgrade)) || (rec.lvl === 1 && !upOk)) hidePin(rec); else showPin(rec, upOk);   // a building still going up has no level to show; UX-1219: level 1 is the plain module, no pin unless it can go up
       const h = building ? null : metaHopper(rec.r, rec.c);
-      if (h && h.ready) showBank(rec, h); else hideBank(rec);
+      if (h && h.ready) coins.push({ rec, h, k: h.cap > 0 ? h.bank / h.cap : 1 }); else hideBank(rec);
     }
+    if (coins.length > COINS_MAX) coins.sort((a, b) => b.k - a.k);
+    coins.forEach((x, i) => { if (i < COINS_MAX) showBank(x.rec, x.h); else hideBank(x.rec); });
     if (padsKey !== S.padsKey) { S.padsKey = padsKey; drawPads(); }
     if (S.trussDirty || S.tubes.size !== S.spars.length) drawTruss();
     drawOverlay(s, dt);

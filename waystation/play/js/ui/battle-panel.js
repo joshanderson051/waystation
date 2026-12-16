@@ -852,8 +852,9 @@ const BattlePanel = (() => {
     const on = Battle.unlocked();
     syncFab(on);
     if (document.body.hasAttribute('data-battle') !== on) document.body.toggleAttribute('data-battle', on);
-    const i = MORE_PANELS.indexOf('battle');
-    if (on && i < 0) MORE_PANELS.unshift('battle'); else if (!on && i >= 0) MORE_PANELS.splice(i, 1);
+    // UX-1219: Battle has its own button on the phone's dock from its unlock (style.css), the same place in all eight games, so it is
+    // no longer a row under More
+    const i = MORE_PANELS.indexOf('battle'); if (i >= 0) MORE_PANELS.splice(i, 1);
     const b = $('.rail-btn[data-panel="battle"] .rail-badge'), v = hudBadge();
     if (b) { const txt = v.n ? String(v.n) : ''; b.className = 'rail-badge' + (v.cls ? ' ' + v.cls : ''); if (b.textContent !== txt) b.textContent = txt; b.hidden = !v.n; }
   }
