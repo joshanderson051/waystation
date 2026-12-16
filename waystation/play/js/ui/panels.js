@@ -492,6 +492,7 @@ function qolAdvice(key) {
   return out;
 }
 function qolShowInBuild(id, ctx) {
+  Panels._reveal = id;   // the Build panel opens this building's tier (the others may be folded)
   ctx.ui.openPanel('build');
   // the panel paints on the next frame: then bring the card into view and mark it for a moment
   setTimeout(() => {
@@ -533,12 +534,137 @@ function qolSheet(key, ctx) {
 }
 
 // ------------------------------------------------------------
+// 2d. Simpler panels (UX plan 1219, ux-c): the Build list's one-line cards and their detail sheet, the town readings'
+// causes with a Fix button, and the few rules of their own look (added once, like ui/liveops-panel.js; style.css untouched).
+// ------------------------------------------------------------
+function uxStyle() {
+  if (document.getElementById('uxc-style')) return;
+  const el = document.createElement('style'); el.id = 'uxc-style';
+  el.textContent = [
+    // Build: a card is one row: picture, name over one line, cost, and an info button
+    '.card.bcard.ux1{grid-template-columns:48px minmax(0,1fr) auto 44px;column-gap:10px;min-height:60px;padding:6px 4px 6px 12px;margin-bottom:5px}',
+    '.card.bcard.ux1 .plate.art-plate{width:48px;height:48px}',
+    '.card.bcard.ux1 .plate .art{width:46px;height:46px}',
+    '.card.bcard.ux1 .card-meta{display:block;font:400 13px/16px var(--font-body);color:var(--ink-2)}',
+    '.card.bcard.ux1 .card-main{min-width:0}',
+    '.card.bcard.ux1 .card-meta .bc-line{display:block;white-space:normal}',   // the whole sentence, wrapped: a cut line reads as broken
+    '.card.bcard.ux1.selected .card-meta, .card.bcard.ux1.selected .card-meta .bc-line{white-space:normal;color:var(--ink)}',
+    '.card.bcard.ux1 .card-side{gap:2px}',
+    '.bc-info{display:grid;place-items:center;width:44px;height:44px;padding:0;border:0;border-radius:50%;background:none;color:var(--ink-3);cursor:pointer}',
+    '.bc-info:hover,.bc-info:focus-visible{color:var(--ink);background:rgba(255,255,255,.06)}',
+    '#panel .shelf.chapter.tier-head{width:100%;min-height:44px;height:auto;border:0;background:none;text-align:left;font:inherit}',
+    '#panel .shelf.chapter.tier-head .shelf-label{display:inline-flex;align-items:center;gap:6px}',
+    '.bd-hero{display:flex;gap:12px;align-items:center;margin:2px 0 10px}',
+    '.bd-hero .art{width:96px;height:96px;flex:none;object-fit:contain}',
+    '.bd-hero .bd-lead{margin:0}',
+    '.bd-why{margin:8px 0 0;color:var(--warn)}',
+    // the town readings: what is behind a short or full one, and the building that fixes it
+    '.ux-causes{display:flex;flex-direction:column;gap:6px;margin:8px 0 10px}',
+    '.ux-cause{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px 10px;padding:8px 10px 8px 12px;border-radius:8px;background:color-mix(in srgb,var(--warn) 9%,rgba(0,0,0,.25));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--warn) 40%,transparent)}',
+    '.ux-cause.bad{background:color-mix(in srgb,var(--bad) 10%,rgba(0,0,0,.25));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--bad) 45%,transparent)}',
+    '.ux-cause-main{display:flex;flex-direction:column;gap:2px;min-width:0}',
+    '.ux-cause-main b{font:600 14px/18px var(--font-cond);letter-spacing:.02em;color:var(--ink)}',
+    '.ux-cause-main span{font:400 13px/17px var(--font-body);color:var(--ink-2)}',
+    '.ux-cause .btn{min-height:44px;min-width:64px;justify-content:center}',
+    // Settings: the account text takes the row and its button goes under it on a phone, never a narrow column beside it
+    '#panel .acct{flex-wrap:wrap;padding:10px 12px}',
+    '#panel .acct .acct-main{flex:1 1 220px}',
+    '#panel .acct .setting-sub{line-height:1.4}',
+    '@media (max-width: 600px){#panel .acct > .btn{flex:1 1 100%;justify-content:center;min-height:44px}}',
+    '#save-io[hidden]{display:none}',
+    '#panel .sil-card{min-height:44px}',   // the registry's cards stay a full tap tall in landscape
+    '.ux-livery-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:4px 0 8px}',
+    '.ux-livery-row .fine{flex:1 1 200px;margin:0}',
+  ].join('\n');
+  document.head.appendChild(el);
+}
+// a building's one benefit: the first sentence of its own description (each world writes its own)
+const benefitOf = d => { const t = String((d && d.desc) || ''); const m = t.match(/^.*?[.!?](?=\s|$)/); return m ? m[0] : t; };
+// a building the player can place now (its tier open and, in a game with ages, nothing left to discover)
+const canOpenMod = id => { const d = MODULES[id]; if (!d || id === 'hub' || !Sim.tierUnlocked(d.tier)) return false; return !(typeof Kit !== 'undefined' && Kit.on && Kit.moduleLock && Kit.moduleLock(id)); };
+// the detail of a Build card: the picture, the whole description, the figures that were on the long card, and Build
+function buildDetail(id, ctx) {
+  const d = MODULES[id], s = ctx.state(); if (!d || !s || typeof Overlays === 'undefined') return;
+  const T = Sim.totals(), price = Sim.costOf(id, s), poor = s.credits < price, sIdx = sectorIndex(s.sector || 'home');
+  const kit = typeof Kit !== 'undefined' && Kit.on, lock = kit && Kit.moduleLock ? Kit.moduleLock(id) : null, tierOpen = Sim.tierUnlocked(d.tier);
+  const img = Art.img('modules', id, 150, { alt: d.name, eager: true });
+  const rows = [['Cost', `${Fmt.n(price)} cr`], ['Build time', Fmt.dur(modBuildMs(id, sIdx))], ['Income', `+${Fmt.n(modRate(id))} cr / min`],
+    ['Power', d.power > 0 ? `+${d.power} made` : d.power < 0 ? `${-d.power} used` : 'None']];
+  if (d.upgrade) rows.push(['Upgrades', `L2 ${Fmt.dur(upgradeMs(id, 2, sIdx))} ${MID} L3 ${Fmt.dur(upgradeMs(id, 3, sIdx))}`]);
+  if (T.counts[id]) rows.push(['Built', `${GLYPH.times}${Fmt.n(T.counts[id])}`]);
+  const kitMeta = kit && Kit.cardMeta ? Kit.cardMeta(id) : '';
+  const why = lock ? `Needs ${lock}` : !tierOpen ? `Opens at station level ${d.tier}` : poor ? `Need ${Fmt.n(price - s.credits)} more credits` : '';
+  const html = `<div class="sheet-kicker">Tier ${d.tier} ${MID} ${esc(TIER_NAMES[d.tier] || '')}</div><h2 class="sheet-title">${esc(d.name)}</h2>` +
+    `<div class="bd-hero">${img || plate(id, 28)}<p class="sheet-lead bd-lead">${esc(d.desc)}</p></div>` +
+    (kitMeta ? `<div class="card-meta">${kitMeta}</div>` : '') +
+    `<div class="kv tight">${rows.map(([k, v]) => `<span>${esc(k)}</span><span class="num">${esc(v)}</span>`).join('')}</div>` +
+    (why ? `<p class="fine bd-why">${icon(lock || !tierOpen ? 'lock' : 'credits', 12)} ${esc(why)}</p>` : '');
+  const actions = [];
+  if (tierOpen && !lock) actions.push({ id: 'build', label: 'Build', icon: 'build', primary: !poor, fn: () => { ctx.ui.place(id); } });
+  actions.push({ id: 'close', label: 'Close', ghost: true });
+  Overlays.sheet({ id: 'build-detail', hue: 'amber', html, actions });
+}
+// The town readings that need a look (UX plan 1219): power short, residents with no home or every home full, income below
+// nothing. Each says why in one line and names the building or the panel that fixes it. Read from the simulation; the
+// words go through a world's lexicon like the rest of this file. Exported as Panels.townCauses for the HUD's town sheet.
+function townCauses(s) {
+  if (!s || typeof Sim === 'undefined') return [];
+  const T = Sim.totals(), A = Sim.amenity(T), out = [];
+  const firstOf = test => MODULE_ORDER.filter(id => test(MODULES[id]) && canOpenMod(id)).sort((a, b) => Sim.costOf(a, s) - Sim.costOf(b, s))[0] || null;
+  const homeId = () => firstOf(m => m.homes > 0), name = id => MODULES[id] ? MODULES[id].name : '';
+  if (T.used > T.produced) {
+    const id = firstOf(m => m.power > 0);
+    out.push({ key: 'power', tone: 'bad', icon: 'power', title: `Power ${Fmt.n(T.used)} / ${Fmt.n(T.produced)}`,
+      line: `Buildings need ${Fmt.n(T.used)} power and get ${Fmt.n(T.produced)}, so everything runs at ${Fmt.pct(T.efficiency)}.`,
+      fix: id ? { go: `build:${id}`, label: `Build ${name(id)}` } : null });
+  }
+  const homes = T.homes || 0, res = s.residents || 0;
+  if (!homes || res >= homes || A.score < 0.55) {
+    const id = homeId(), title = `Residents ${Fmt.n(res)} / ${Fmt.n(homes)} homes`;
+    if (!homes) out.push({ key: 'homes', tone: 'warn', icon: 'people', title, line: id ? `No homes yet: residents move in only where there are homes.` : `No homes yet: homes open at a higher station level.`, fix: id ? { go: `build:${id}`, label: `Build ${name(id)}` } : null });
+    else if (res >= homes) out.push({ key: 'homes', tone: 'warn', icon: 'people', title, line: `Every home is taken: more homes bring more residents and rent.`, fix: id ? { go: `build:${id}`, label: `Build ${name(id)}` } : null });
+    else {
+      const c = typeof Sim.condition === 'function' ? Sim.condition(s) : null, low = QOL_ROWS.map(r => r[0]).sort((a, b) => A[a] - A[b])[0];
+      out.push({ key: 'homes', tone: 'warn', icon: 'people', title, line: `Quality of life is ${Fmt.pct(A.score)}: new residents move in above 55%.`,
+        fix: c && c.fix && canOpenMod(c.fix.id) ? { go: `build:${c.fix.id}`, label: `Build ${c.fix.name}` } : { go: `qol:${low}`, label: 'What raises it' } });
+    }
+  }
+  const y = s.income ? s.income.yesterday : 0;
+  if (y < 0) {
+    const neg = Object.entries((s.income && s.income.breakdown) || {}).filter(([, v]) => v < 0).sort((a, b) => a[1] - b[1])[0];
+    const cat = neg ? neg[0] : 'upkeep', title = `Income ${Fmt.signed(y)} / day`;
+    if (cat === 'cargo bought') out.push({ key: 'income', tone: 'bad', icon: 'credits', title, line: `Buying cargo cost more than everything else brought in.`, fix: { go: 'panel:market', label: 'Market' } });
+    else {
+      const id = res >= homes ? homeId() : firstOf(m => m.docks > 0);
+      out.push({ key: 'income', tone: 'bad', icon: 'credits', title, line: cat === 'upkeep' ? `Upkeep costs more than rent and visitors bring in.` : `${Fmt.cap(cat)} cost more than everything else brought in.`,
+        fix: id ? { go: `build:${id}`, label: `Build ${name(id)}` } : null });
+    }
+  }
+  return out;
+}
+function causesHtml(list) {
+  if (!list.length) return '';
+  return `<div class="ux-causes">` + list.map(c => `<div class="ux-cause ${c.tone}" data-cause="${esc(c.key)}"><div class="ux-cause-main"><b>${esc(c.title)}</b><span>${esc(c.line)}</span></div>` +
+    (c.fix ? `<button type="button" class="btn primary" data-act="fix" data-fix="${esc(c.fix.go)}" aria-label="${esc(c.fix.label)}" title="${esc(c.fix.label)}">${icon('build', 14)}<span>Fix</span></button>` : '') + `</div>`).join('') + `</div>`;
+}
+function causeGo(go, ctx) {
+  const [kind, id] = String(go).split(':');
+  if (kind === 'build') { if (typeof ctx.ui.buildFix === 'function') ctx.ui.buildFix(id); else { Panels._reveal = id; ctx.ui.openPanel('build'); ctx.ui.place(id); } }
+  else if (kind === 'qol') qolSheet(id, ctx);
+  else if (kind === 'panel') ctx.ui.openPanel(id);
+}
+
+// ------------------------------------------------------------
 // 3. Panels
 // ------------------------------------------------------------
 const Panels = {
   // ---------------------------------------------------------- Build (5.2)
   build(host, ctx) {
+    uxStyle();
     const F = frame(host, { id: 'build', title: 'Build', sub: '' }, ctx), sig = {};
+    // UX 1219 #10: the tier the town is on stands open, the others fold to one line; the player's own folding is kept while
+    // the panel stays open. A tier with the building being placed, or one asked for (qolShowInBuild), opens too.
+    const openT = new Set(); let mine = false;
     const render = () => {
       const s = ctx.state(); if (!s) return;
       const T = Sim.totals(), placing = ctx.engine.placing();
@@ -559,34 +685,48 @@ const Panels = {
           if ([[r - 1, c], [r + 1, c], [r, c - 1], [r, c + 1]].some(([nr, nc]) => s.grid[nr] && s.grid[nr][nc])) { freeInPlot = true; break outer; }
         }
       }
-      const selCell = ctx.engine.selected(), selId = selCell && s.grid[selCell.r] && s.grid[selCell.r][selCell.c] ? s.grid[selCell.r][selCell.c].id : null;
-      for (const tier of [1, 2, 3, 4]) {
+      const tiers = [1, 2, 3, 4], cur = tiers.filter(t => Sim.tierUnlocked(t)).pop() || 1;
+      if (!mine) { openT.clear(); openT.add(cur); }
+      if (placing && MODULES[placing]) openT.add(MODULES[placing].tier);
+      if (Panels._reveal && MODULES[Panels._reveal]) { openT.add(MODULES[Panels._reveal].tier); Panels._reveal = null; }
+      for (const tier of tiers) {
         const ids = MODULE_ORDER.filter(id => MODULES[id].tier === tier);
         const unlocked = Sim.tierUnlocked(tier), th = LEVEL_THRESHOLDS.find(t => t.level === tier);
         const builtKinds = ids.filter(id => T.counts[id]).length;
         const tag = !unlocked ? `${GLYPH.sq} Locked ${MID} ${th.modules} modules ${MID} ${th.rep.toFixed(1)} rep` : !freeInPlot ? `${GLYPH.sq} Needs more plot ${MID} ${builtKinds}/${ids.length} built` : `${builtKinds}/${ids.length} built`;
-        const placingTier = placing && MODULES[placing] && MODULES[placing].tier === tier;
-        h += shelf(`Tier ${tier} ${MID} ${TIER_NAMES[tier]}`, esc(tag), { first: tier === 1, cls: 'tier-head' + (unlocked ? '' : ' locked') + (placingTier ? ' placing' : ''), tagCls: unlocked && freeInPlot ? '' : 'warn' });
+        const placingTier = placing && MODULES[placing] && MODULES[placing].tier === tier, isOpen = openT.has(tier);
+        h += `<button type="button" class="shelf chapter tier-head${tier === 1 ? ' first' : ''}${unlocked ? '' : ' locked'}${placingTier ? ' placing' : ''}${isOpen ? ' open' : ''}" data-tier="${tier}" aria-expanded="${isOpen}">` +
+          `<span class="shelf-label">${icon('chevron-right', 12, 'chev')}Tier ${tier} ${MID} ${esc(TIER_NAMES[tier])}</span><span class="shelf-tag${unlocked && freeInPlot ? '' : ' warn'}">${esc(tag)}</span></button>`;
+        if (!isOpen) continue;
         for (const id of ids) {
           const d = MODULES[id], price = Sim.costOf(id, s), poor = s.credits < price, sel = placing === id, count = T.counts[id] || 0;
-          const cls = ['card', 'bcard', sel ? 'selected' : '', !unlocked ? 'locked' : poor ? 'poor' : ''].filter(Boolean).join(' ');
-          const desc = sel ? (ctx.ui.phone ? 'Tap a bracketed cell beside the station.' : 'Click a bracketed cell. Right-click or Esc to stop.') : d.desc;
-          const r = modRate(id);
-          const meta = unlocked
-            ? `<span class="m" title="Credits banked per real minute">${icon('credits', 12)}+${r}/min</span><span class="m" title="Build time">${icon('clock', 12)}${Fmt.dur(modBuildMs(id, sIdx))}</span>` +
-              (id === selId ? `<span class="m up" title="Upgrade times">${icon('upgrade', 12)}L2 ${Fmt.dur(upgradeMs(id, 2, sIdx))} ${MID} L3 ${Fmt.dur(upgradeMs(id, 3, sIdx))}</span>` : '')
-            : `<span class="m lock">${icon('lock', 12)}Level ${tier}</span>`;
+          const cls = ['card', 'bcard', 'ux1', sel ? 'selected' : '', !unlocked ? 'locked' : poor ? 'poor' : ''].filter(Boolean).join(' ');
+          // one line under the name: the building's first sentence (its one benefit), or what to do while placing it
+          const line = sel ? (ctx.ui.phone ? 'Tap a bracketed cell beside the station.' : 'Click a bracketed cell. Right-click or Esc to stop.') : benefitOf(d);
           h += `<div class="${cls}" data-mod="${id}" data-fam="${famOf(id)}" title="${esc(d.desc)}" role="button" tabindex="0"><i class="spine"></i>${plate(id)}` +
             `<div class="card-main"><div class="name">${esc(d.name)}${sel ? ' <span class="chip ivory">Placing</span>' : count ? ` <span class="tag">${GLYPH.times}${count}</span>` : ''}</div>` +
-            `<div class="card-meta">${meta}</div><div class="desc">${esc(desc)}</div></div>` +
-            `<div class="card-side"><div class="cost">${Fmt.n(price)}</div>${pips(d.power)}${unlocked && poor ? `<div class="need">Need ${Fmt.n(price - s.credits)}</div>` : ''}</div></div>`;
+            `<div class="card-meta"><span class="m bc-line">${esc(line)}</span></div></div>` +
+            `<div class="card-side"><div class="cost">${Fmt.n(price)}</div>${unlocked && poor ? `<div class="need">Need ${Fmt.n(price - s.credits)}</div>` : ''}</div>` +
+            `<button type="button" class="bc-info" data-info="${id}" aria-label="About ${esc(d.name)}" title="About ${esc(d.name)}">${icon('info', 16)}</button></div>`;
         }
       }
-      if (typeof Battle !== 'undefined' && Battle.on && typeof BattlePanel !== 'undefined' && BattlePanel.buildShelf) h += BattlePanel.buildShelf();   /*bt:build*/ // the Defences shelf: pieces that guard against raids (ui/battle-panel.js)
+      if (typeof Battle !== 'undefined' && Battle.on && typeof BattlePanel !== 'undefined' && BattlePanel.buildShelf) {   /*bt:build*/ // the Defences shelf: pieces that guard against raids (ui/battle-panel.js)
+        // UX 1219: before battles open the shelf folds to its heading, like a locked tier; once open it stands open
+        const bs = BattlePanel.buildShelf(), m = !Battle.unlocked() && bs.match(/^<h3 class="[^"]*"[^>]*>([\s\S]*?)<\/h3>/);
+        if (!m) h += bs;
+        else {
+          const isOpen = openT.has('def');
+          h += `<button type="button" class="shelf chapter tier-head locked${isOpen ? ' open' : ''}" data-tier="def" aria-expanded="${isOpen}">${m[1].replace('<span class="shelf-label">', `<span class="shelf-label">${icon('chevron-right', 12, 'chev')}`)}</button>` + (isOpen ? bs.slice(m[0].length) : '');
+        }
+      }
       paint(F.body, h, sig, 'b');
     };
     const click = e => {
       if (typeof Battle !== 'undefined' && Battle.on && typeof BattlePanel !== 'undefined' && BattlePanel.buildClick && BattlePanel.buildClick(e)) return;   /*bt:build*/ // a defence piece's card
+      const th = e.target.closest('.tier-head[data-tier]');
+      if (th) { const t = th.dataset.tier === 'def' ? 'def' : +th.dataset.tier; mine = true; if (openT.has(t)) openT.delete(t); else openT.add(t); ctx.sound.click(); sig.b = ''; render(); return; }
+      const info = e.target.closest('[data-info]');
+      if (info) { e.stopPropagation(); ctx.sound.click(); buildDetail(info.dataset.info, ctx); return; }
       const card = e.target.closest('.card[data-mod]'); if (!card) return;
       const id = card.dataset.mod, d = MODULES[id]; if (!d) return;
       if (!Sim.tierUnlocked(d.tier)) {
@@ -606,13 +746,14 @@ const Panels = {
       ctx.ui.place(ctx.engine.placing() === id ? null : id);
     };
     F.body.addEventListener('click', click);
-    F.body.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.closest('.card[data-mod], .card[data-bdef]')) { e.preventDefault(); click(e); } });
+    F.body.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.card[data-mod], .card[data-bdef]')) { e.preventDefault(); click(e); } });
     render();
     return { update: render, destroy() { } };
   },
 
   // ---------------------------------------------------------- Station (5.2): overview or selected module
   station(host, ctx) {
+    uxStyle();
     const F = frame(host, { id: 'station', title: 'Station', sub: '' }, ctx), sig = {};
     const render = () => {
       const s = ctx.state(); if (!s) return;
@@ -636,6 +777,7 @@ const Panels = {
         `<div class="tiles col"><div class="tile"><span class="tile-lbl">Residents</span><span class="tile-val num c-sage">${s.residents} <small>/ ${T.homes} homes</small></span></div>` +
         `<div class="tile"><span class="tile-lbl">Power</span><span class="tile-val num ${T.used > T.produced ? 'c-bad' : 'c-ice'}">${T.used} <small>/ ${T.produced}</small></span></div>` +
         `<div class="tile"><span class="tile-lbl">Berths</span><span class="tile-val num c-ice">${T.docks} <small>${T.visitors} aboard</small></span></div></div></div>`;
+      h += causesHtml(townCauses(s));   // UX 1219: a short or full reading says why, with a Fix
       // each reading is a button: it opens the advice sheet for that reading (qolSheet)
       for (const [key, label] of QOL_ROWS) {
         const v = A[key], c = thr(v);
@@ -719,6 +861,7 @@ const Panels = {
       if (act === 'rename') { const inp = host.querySelector('#station-name-input'); if (inp) ctx.ui.rename(inp.value); }
       else if (act === 'collect-all') ctx.ui.collectAll(b);
       else if (act === 'qol') qolSheet(b.dataset.qol, ctx);
+      else if (act === 'fix') causeGo(b.dataset.fix, ctx);
       else if (act === 'expand') ctx.ui.plotConfirm();
       else if (act === 'skip-plot') ctx.ui.skipPlot();
       else if (act === 'back') ctx.ui.deselect();
@@ -1120,6 +1263,7 @@ const Panels = {
 
   // ---------------------------------------------------------- Registry (4.10, 5.2)
   registry(host, ctx) {
+    uxStyle();   // the cards' tap height (UX 1219)
     let tab = 'ships';
     const F = frame(host, { id: 'registry', title: 'Registry', sub: '', tabs: [{ id: 'ships', label: 'Ships' }, { id: 'species', label: 'Species' }, { id: 'artifacts', label: 'Artifacts' }], tab }, ctx), sig = {};
     const RARITY_HUE = { common: 'var(--ice)', uncommon: 'var(--sage)', rare: 'var(--amber)', epic: 'var(--rose)', legendary: 'var(--am)' };
@@ -1331,7 +1475,11 @@ const Panels = {
 
   // ---------------------------------------------------------- Settings (5.2)
   settings(host, ctx) {
-    const F = frame(host, { id: 'settings', title: 'Settings', sub: 'Livery, sound, motion, notifications, save data' }, ctx), sig = {};
+    uxStyle();
+    // UX 1219 #11: Account, Sound, Notifications, Save data first; the Livery and the motion settings after them. The
+    // liveries for sale are in the Store: here only the ones the player can put on now (owned, or for a token held)
+    const F = frame(host, { id: 'settings', title: 'Settings', sub: 'Account, sound, notifications, save data' }, ctx), sig = {};
+    let ioOpen = false;   // the save text box, shown once Export or Import is pressed
     // A3 push notifications: js/notify.js loads after this file and may be absent in previews, so every call is guarded
     const notifyApi = () => (typeof Notify !== 'undefined' && Notify && typeof Notify.state === 'function') ? Notify : null;
     const NOTIFY_CHIP = { on: ['good', 'On'], off: ['ink', 'Off'], pending: ['ice', 'Connecting'], blocked: ['warn', 'Blocked'], error: ['warn', 'Offline'], unsupported: ['ink', 'Unavailable'], unconfigured: ['ink', 'Not connected'] };
@@ -1371,15 +1519,16 @@ const Panels = {
       const slider = (id, v, label) => `<div class="setting"><div class="setting-main"><span class="setting-lbl">${esc(label)}</span></div><input type="range" class="slider" min="0" max="100" value="${Math.round(v * 100)}" data-slider="${id}" aria-label="${esc(label)}"><span class="num slider-val">${Math.round(v * 100)}</span></div>`;
       const liveryRows = () => {
         const list = ctx.meta.liveries(), tokens = ctx.meta.liveryTokens(), active = list.find(l => l.active) || list[0];
-        const cat = ctx.store.catalog(), off = ctx.store.off(), priceOf = sku => { if (off) return 'Locked'; const i = cat.find(x => x.sku === sku); return i && i.priceLabel ? i.priceLabel : 'Store'; };
+        const off = ctx.store.off(), shown = list.filter(l => l.owned || (tokens > 0 && l.id !== 'founder')), more = list.length - shown.length;
         const FAMILY_DOT = 'conic-gradient(var(--ice), var(--gold), var(--amber), var(--sage), var(--rose), var(--ice))';
         let h2 = `<div class="livery-preview">${liveryPreviewSvg(active)}<span class="livery-preview-lbl">${esc(active.name)}${active.desc ? ` ${MID} ${esc(active.desc)}` : ''}</span></div>`;
-        h2 += `<div class="livery-grid">` + list.map(l => {
-          const state = l.active ? `<span class="chip good" data-shape="up">Active</span>` : l.owned ? `<span class="chip ink">Owned</span>` : l.id === 'founder' ? `<span class="chip rose">${esc(priceOf('founder'))}</span>` : tokens > 0 ? `<span class="chip ivory">Token</span>` : `<span class="chip rose">${esc(priceOf('liveries'))}</span>`;
-          const hint = l.active ? `${l.name}: on your station now` : l.owned ? `Apply ${l.name}` : l.id === 'founder' ? (off ? `${l.name} is not available in this version` : `${l.name} comes with the Founder's Charter in the Store`) : tokens > 0 ? `Spend a livery token on ${l.name}` : off ? `${l.name}: for a livery token` : `${l.name}: in the Sector Liveries set (Store), or for a livery token`;
+        h2 += `<div class="livery-grid">` + shown.map(l => {
+          const state = l.active ? `<span class="chip good" data-shape="up">Active</span>` : l.owned ? `<span class="chip ink">Owned</span>` : `<span class="chip ivory">Token</span>`;
+          const hint = l.active ? `${l.name}: on your station now` : l.owned ? `Apply ${l.name}` : `Spend a livery token on ${l.name}`;
           return `<button type="button" class="livery-card${l.active ? ' active' : ''}${l.owned ? ' owned' : ' locked'}" data-livery="${esc(l.id)}" style="--c1:${esc((!l.strip || l.strip === 'family') ? FAMILY_DOT : l.strip)};--c2:${esc(l.seam || '#8FD3E8')};--c3:${esc(l.rim || '#F3E9D6')}" title="${esc(hint)}" aria-label="${esc(hint)}" aria-pressed="${l.active}"><i class="spine"></i><span class="livery-dots"><i class="d1"></i><i class="d2"></i><i class="d3"></i></span><span class="livery-main"><span class="livery-name">${esc(l.name)}</span>${state}</span></button>`;
         }).join('') + '</div>';
-        h2 += `<p class="fine">${icon('ship', 12)} ${tokens ? `${tokens} livery token${tokens === 1 ? '' : 's'} to spend: pick any sector livery.` : off ? 'Day 7 of the daily streak grants a livery token.' : "Day 7 of the daily streak grants a livery token. The Store sells the six sector liveries as a set, and the Founder's Charter."}</p>`;
+        const note = tokens ? `${tokens} livery token${tokens === 1 ? '' : 's'} to spend: pick any sector livery.` : more && !off ? `${more} more in the Store. Day 7 of the daily streak also grants a livery token.` : 'Day 7 of the daily streak grants a livery token.';
+        h2 += `<div class="ux-livery-row"><p class="fine">${icon('ship', 12)} ${esc(note)}</p>${more && !off ? `<button type="button" class="btn" data-act="store">${icon('store', 14)}<span>Store</span></button>` : ''}</div>`;
         return h2;
       };
       const seg = (id, val, opts, label) => `<div class="setting"><div class="setting-main"><span class="setting-lbl">${esc(label)}</span></div><div class="seg">${opts.map(([v, l]) => `<button type="button" data-seg="${id}" data-v="${v}" class="${String(val) === String(v) ? 'on' : ''}">${esc(l)}</button>`).join('')}</div></div>`;
@@ -1390,35 +1539,36 @@ const Panels = {
         ? `<p class="fine acct-off">${icon('cloud', 14)} Cloud saves are not in this app yet. Everything you build is saved on this device; export it from Save data to keep a copy.</p>`
         : `<p class="fine acct-off">${icon('cloud', 14)} Cloud saves are not connected on this build yet. Your profile is saved in this browser; export it from Save data to move it.</p>`;
       else if (!ast.signedIn && ctx.ui.signInRequired && ctx.ui.signInRequired()) h += `<div class="acct"><div class="acct-main"><span class="setting-lbl">Not signed in</span><span class="setting-sub">Sign in to reach your cloud save on any device.</span></div><button type="button" class="btn primary" data-act="signin">${icon('cloud', 14)}<span>Sign in</span></button></div>`;   // QA 2026-12-09: no guest wording where sign-in is required
-      else if (!ast.signedIn) h += `<div class="acct"><div class="acct-main"><span class="setting-lbl">Save this station to a free account</span><span class="setting-sub">Right now it is saved on this device only. An account keeps it safe, opens it on any device, and adds ${ctx.ui.ACCOUNT_BONUS} Antimatter the first time you sign in. One cloud save per account, newest wins.</span></div><button type="button" class="btn primary" data-act="signin">${icon('cloud', 14)}<span>Sign in or create</span></button></div>`;
+      else if (!ast.signedIn) h += `<div class="acct"><div class="acct-main"><span class="setting-lbl">Save this station to a free account</span><span class="setting-sub">Keep it safe and play it on any device. ${ctx.ui.ACCOUNT_BONUS} Antimatter the first time you sign in.</span></div><button type="button" class="btn primary" data-act="signin">${icon('cloud', 14)}<span>Sign in or create</span></button></div>`;
       else {
-        const when = ast.lastSyncAt ? `${Fmt.ago(Date.now() - ast.lastSyncAt)} ago` : 'not yet', line = ast.syncing ? 'Syncing…' : ast.lastError ? `Error: ${ast.lastError}` : ast.dirty ? 'Changes waiting to sync' : 'Synced';
+        const when = ast.lastSyncAt ? `${Fmt.ago(Date.now() - ast.lastSyncAt)} ago` : 'not yet', line = ast.syncing ? 'Syncing…' : ast.lastError ? `Error: ${ast.lastError}` : ast.dirty ? 'Saved here, waiting to sync to your account' : 'Saved to your account';   // sign-in is required: say where the save lives
         h += `<div class="acct signed">${ctx.ui.emblemSvg && ctx.ui.emblemSvg(44) ? `<button type="button" class="acct-emblem" data-act="emblem" aria-label="Your emblem: change it" title="Change your emblem">${ctx.ui.emblemSvg(44)}</button>` : ''}<div class="acct-main"><span class="setting-lbl">${ctx.ui.emblemSvg && ctx.ui.emblemSvg(44) ? '' : icon('user', 14) + ' '}${esc(ast.user ? ast.user.email : '')}</span><span class="setting-sub">${esc(line)} ${MID} last synced ${esc(when)}</span></div></div>` +
           `<div class="actions">${ctx.ui.emblemSvg && ctx.ui.emblemSvg(44) ? `<button type="button" class="btn" data-act="emblem">${icon('user', 14)}<span>Change emblem</span></button>` : ''}<button type="button" class="btn" data-act="sync">${icon('reroll', 14)}<span>Sync now</span></button><button type="button" class="btn ghost" data-act="signout">${icon('cloud', 14)}<span>Sign out</span></button><button type="button" class="btn ghost danger" data-act="delete-account">${icon('scrap', 14)}<span>Delete account</span></button></div>`;
         // the recovery phrase: a gentle reminder while the account has none (made under SIGNUP_PHRASE=later), else a quiet button
         h += ast.user && ast.user.noPhrase
-          ? `<div class="acct phrase-due"><div class="acct-main"><span class="setting-lbl">${icon('lock', 14)} Add a recovery phrase</span><span class="setting-sub">Ten words that open your account if you ever lose your password and your email. Takes a minute.</span></div><button type="button" class="btn primary" data-act="phrase">${icon('lock', 14)}<span>Make one</span></button></div>`
+          ? `<div class="acct phrase-due"><div class="acct-main"><span class="setting-lbl">${icon('lock', 14)} Save a recovery phrase</span><span class="setting-sub">Ten words that open your account if you lose your password and your email.</span></div><button type="button" class="btn primary" data-act="phrase">${icon('lock', 14)}<span>Save a phrase</span></button></div>`
           : `<div class="actions"><button type="button" class="btn ghost" data-act="phrase">${icon('lock', 14)}<span>New recovery phrase</span></button></div>`;
       }
       // M3: players from the old address (before portsolace.com) bring their station over; only where the game now lives
       if (ctx.ui.canMoveStation && ctx.ui.canMoveStation()) h += '<div class="actions"><button type="button" class="btn ghost" data-act="move-station">' + icon('import', 14) + '<span>Bring your station from the old address</span></button></div>' +
         '<p class="fine">Played before the move to portsolace.com? A station saved in this browser at the old github.io address comes over in one step.</p>';
-      // A5 livery shelf: the preview strip, swatch cards (click applies, spends a token, or points at the Store) and the token hint
-      h += shelf('Livery', esc(ctx.meta.livery().name), { hue: 'var(--rose)', attrs: ' id="livery-shelf"' });
-      h += liveryRows();
       h += shelf('Sound', null, { hue: 'var(--ice)' });
       h += sw('sfx', snd.sfx, 'Interface sounds', 'Clicks, collects, chimes') + slider('sfxVol', snd.sfxVol, 'Effects volume');
       h += sw('music', snd.music, 'Bridge ambience', 'A low hum and a slow pad') + slider('musicVol', snd.musicVol, 'Ambience volume');
-      h += shelf('Motion and performance', null, { hue: 'var(--ice)' });
-      h += seg('motion', st.motion || 'auto', [['auto', 'System'], ['reduced', 'Reduced'], ['full', 'Full']], 'Motion');
-      h += seg('perf', st.perf == null ? 'auto' : st.perf, [['auto', 'Auto'], ['2', 'High'], ['1', 'Medium'], ['0', 'Low']], 'Effects tier').replace('Effects tier</span>', 'Effects tier<span data-fps></span></span>');   /*qa:H3fps*/ // the frame rate has its own element (fps() below): printed in the HTML it rebuilt the whole panel whenever it changed
-      h += sw('perfTag', !!st.perfTag, 'Show performance readout', 'fps and tier in the context bar');
       h += shelf('Notifications', null, { hue: 'var(--ice)' });
       h += notifyRows() + offersRow();
       /*op*/ if (typeof OfferPop !== 'undefined' && OfferPop.available()) h += sw('offerPop', !OfferPop.isOff(), 'Store offers', 'A notice about one Store offer at a level-up or a new region, or a one-time offer, at most once a day');
       h += shelf('Save data', null, { hue: 'var(--amber)' });
       h += `<div class="actions"><button type="button" class="btn" data-act="export">${icon('export', 14)}<span>Export save</span></button><button type="button" class="btn" data-act="import">${icon('import', 14)}<span>Import save</span></button><button type="button" class="btn" data-act="restore">${icon('reroll', 14)}<span>Restore purchases</span></button></div>`;
-      h += `<textarea id="save-io" class="input io" rows="3" placeholder="Export writes your profile here. Paste a profile and press Import to load it." aria-label="Save data" spellcheck="false"></textarea>`;
+      // the text box only once Export or Import is pressed (UX 1219: a shorter Settings)
+      h += `<textarea id="save-io" class="input io"${ioOpen ? '' : ' hidden'} rows="3" placeholder="Export writes your profile here. Paste a profile and press Import to load it." aria-label="Save data" spellcheck="false"></textarea>`;
+      // A5 livery shelf: the preview strip, swatch cards (click applies, spends a token, or points at the Store) and the token hint
+      h += shelf('Livery', esc(ctx.meta.livery().name), { hue: 'var(--rose)', attrs: ' id="livery-shelf"' });
+      h += liveryRows();
+      h += shelf('Motion and performance', null, { hue: 'var(--ice)' });
+      h += seg('motion', st.motion || 'auto', [['auto', 'System'], ['reduced', 'Reduced'], ['full', 'Full']], 'Motion');
+      h += seg('perf', st.perf == null ? 'auto' : st.perf, [['auto', 'Auto'], ['2', 'High'], ['1', 'Medium'], ['0', 'Low']], 'Effects tier').replace('Effects tier</span>', 'Effects tier<span data-fps></span></span>');   /*qa:H3fps*/ // the frame rate has its own element (fps() below): printed in the HTML it rebuilt the whole panel whenever it changed
+      h += sw('perfTag', !!st.perfTag, 'Show performance readout', 'fps and tier in the context bar');
       h += shelf('Danger', null, { hue: 'var(--bad)' });
       h += `<div class="actions"><button type="button" class="btn danger" data-act="scrap-station">${icon('scrap', 14)}<span>Scrap this station</span></button><button type="button" class="btn danger" data-act="reset-profile">${icon('bad', 14)}<span>Reset profile</span></button></div>` +
         `<p class="fine">Scrapping starts a new station in this sector; your rank, Antimatter and other sectors stay. Resetting the profile erases everything.</p>`;
@@ -1438,8 +1588,8 @@ const Panels = {
       h += shelf('About', null, { hue: 'var(--ink-3)' });
       h += `<div class="actions"><button type="button" class="btn" data-act="replay-tour">${icon('play', 14)}<span>Replay the tour</span></button>${typeof Store !== 'undefined' && Store && Store.shell === 'ios' ? '' : `<a class="btn" href="../manual/" target="_blank" rel="noopener">${icon('registry', 14)}<span>Open the manual</span></a>`}${typeof HUB_URL !== 'undefined' && HUB_URL ? `<a class="btn" href="${esc(HUB_URL)}">${hubMark(14)}<span>All games</span></a>` : ''}</div>`;
       { // inside a store app it is a game, not a browser game made of web pages
-        const about = `Port Solace v2 ${MID} a browser space-station builder. Hand-written HTML, CSS and JavaScript with PixiJS for the world. Procedural audio, no trackers, saves on your device. ${MID} Licence: all original work; PixiJS under MIT.`;
-        h += `<p class="fine">${IN_STORE_APP() ? about.replace('a browser ', 'a ').replace('Hand-written HTML, CSS and JavaScript with PixiJS for the world. ', '') : about}</p>`; }
+        const about = `Port Solace v2 ${MID} a browser space-station builder. All original work; PixiJS under MIT.`;   // UX 1219: one line
+        h += `<p class="fine">${IN_STORE_APP() ? about.replace('a browser ', 'a ') : about}</p>`; }
       paint(F.body, h, sig, 'st'); fps();   /*qa:H3fpsPaint*/
     };
     const click = e => {
@@ -1467,10 +1617,13 @@ const Panels = {
       const lc = e.target.closest('[data-livery]');
       if (lc) { ctx.ui.chooseLivery(lc.dataset.livery); sig.st = ''; render(); return; }
       const b = e.target.closest('button[data-act]'); if (!b) return;
-      const io = host.querySelector('#save-io'), act = b.dataset.act;
+      const act = b.dataset.act;
+      if ((act === 'export' || act === 'import') && !ioOpen) { ioOpen = true; sig.st = ''; render(); }
+      const io = host.querySelector('#save-io');
+      if (act === 'import' && io && !io.value.trim()) { io.focus(); ctx.ui.toast('Paste a profile in the box, then press Import save', 'info'); return; }
       if (act === 'export') { const txt = ctx.meta.exportSave(); if (io) { io.value = txt || ''; io.focus(); io.select(); } ctx.ui.toast(txt ? 'Profile exported. Copy the text to keep it safe.' : 'Nothing to export yet', txt ? 'good' : 'warn'); }
       else if (act === 'import') { const txt = io ? io.value.trim() : ''; if (!txt) { ctx.ui.toast('Paste a profile first', 'warn'); return; } ctx.ui.confirm('Import this profile?', IN_STORE_APP() ? 'The current profile on this device will be replaced.' : 'The current profile in this browser will be replaced.', () => { /*qa:M3import*/ const res = ctx.meta.importSave(txt), ok = !!res && res.ok !== false; ctx.ui.toast(ok ? 'Profile imported' : (res && res.why) || 'That does not look like a Port Solace profile', ok ? 'good' : 'bad'); if (ok) ctx.ui.refresh(); }, { yes: 'Import', danger: true }); }
-      else if (act === 'restore') ctx.ui.openPanel('store');
+      else if (act === 'restore' || act === 'store') ctx.ui.openPanel('store');
       else if (act === 'notify-test') { const N = notifyApi(); if (N) N.test().then(ok => ctx.ui.toast(ok ? 'A test notification is on its way. It can take up to a minute.' : 'The test could not be sent. Check the notification service.', ok ? 'good' : 'warn')); }
       else if (act === 'scrap-station') ctx.ui.scrapStation();
       else if (act === 'reset-profile') ctx.ui.resetProfile();
@@ -1496,3 +1649,6 @@ const Panels = {
     return { update() { /*qa:H3fpsTick*/ fps(); if (host.contains(document.activeElement) && document.activeElement.matches('input,textarea')) return; render(); }, destroy() { host.removeEventListener('click', click); host.removeEventListener('input', input); } };
   },
 };
+// UX 1219: not panels (their names start with "_"): a tier to open in Build, and the town readings' causes for the HUD
+Panels._reveal = null;
+Panels._townCauses = townCauses;
