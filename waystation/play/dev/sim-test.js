@@ -2642,12 +2642,164 @@ function testColoniesV2() {
   check('saved and loaded: the won colony, its stamp and the counters', y2 && y2.won === x.won && W2.Meta.profile.colonies.stats.taken === 1 && W2.Meta.profile.colonies.stats.attacks === 3);
 }
 
+// ============================================================ leagues of towns, the game's side (js/leagues.js, LEAGUES.md)
+const LEAGUES_SRC = { f: 'leagues.js', code: fs.readFileSync(path.join(ROOT, 'leagues.js'), 'utf8') };
+async function testLeagues() {
+  sec('leagues: weekly counting in the save, the Monday reset, old and newer saves, the off state');
+  const MON0 = Date.UTC(2026, 11, 14, 0, 0, 0);                    // a Monday 00:00 UTC
+  const lw = makeWorld({ start: MON0 + 3 * DAY + 5 * HOUR, extra: [LEAGUES_SRC] });
+  const Lg = lw.G('Leagues');
+  check('the week id is the Monday, as the server counts it', Lg.weekOf(MON0 + 3 * DAY) === '2026-12-14' && Lg.weekOf(MON0 - 1) === '2026-12-07' && Lg.weekOf(MON0) === '2026-12-14' && Lg.weekOf(MON0 + 7 * DAY - 1) === '2026-12-14');
+  check('the week starts at Monday 00:00 UTC', Lg.weekStart(MON0 + 2 * DAY + 123) === MON0);
+  check('no window: nothing is asked and nothing shows', Lg.status === 'unknown' && Lg.visible() === false);
+
+  // an old save, made before leagues: it loads unchanged and counting starts from that moment
+  const old = makeWorld({ start: MON0 + 3 * DAY });
+  old.Meta.init(); old.Meta.profile.stats.buildsDone = 7; old.Meta.profile.stats.collects = 30; old.Meta.save();
+  const before = old.storage.getItem('portsolace.profile.v2');
+  const clock = { now: MON0 + 3 * DAY + HOUR };
+  const W1 = makeWorld({ storage: old.storage, clock, extra: [LEAGUES_SRC] }); W1.Meta.init();
+  const L1 = W1.G('Leagues'), P1 = () => W1.Meta.profile;
+  check('an old save loads with its own counters untouched', P1().stats.buildsDone === 7 && P1().stats.collects === 30 && JSON.parse(before).league === undefined);
+  let c = L1.counts(clock.now);
+  check('an old save starts the week at zero (nothing from before is counted)', c && c.week === '2026-12-14' && c.counts.build === 0 && c.counts.collect === 0 && c.counts.voyage === 0 && c.counts.colony === 0, c);
+  check('nothing in the counts is a battle', c && Object.keys(c.counts).join() === 'build,collect,voyage,colony');
+  // play: two builds (one an upgrade), five collections, one expedition
+  P1().stats.buildsDone += 1; P1().stats.upgrades = (P1().stats.upgrades | 0) + 1; P1().stats.collects += 5; P1().stats.expeditionsLaunched = (P1().stats.expeditionsLaunched | 0) + 1;
+  c = L1.counts(clock.now);
+  check('builds and upgrades, collections and expeditions are counted', c.counts.build === 2 && c.counts.collect === 5 && c.counts.voyage === 1, c.counts);
+  W1.Meta.save();
+  // reload: the same totals, not twice
+  const W2 = makeWorld({ storage: old.storage, clock, extra: [LEAGUES_SRC] }); W2.Meta.init();
+  const c2 = W2.G('Leagues').counts(clock.now);
+  check('a reload counts nothing twice', c2.counts.build === 2 && c2.counts.collect === 5 && c2.counts.voyage === 1, c2.counts);
+  // offline catch-up: the game shut for hours; whatever settled while away is counted once, and a second load adds nothing
+  clock.now += 5 * HOUR; W2.Meta.tick(clock.now); W2.Meta.profile.stats.buildsDone += 1; W2.Meta.save();
+  const W3 = makeWorld({ storage: old.storage, clock, extra: [LEAGUES_SRC] }); W3.Meta.init();
+  const c3 = W3.G('Leagues').counts(clock.now), c3b = W3.G('Leagues').counts(clock.now);
+  check('offline catch-up counts a finished build once, and asking again adds nothing', c3.counts.build === 3 && c3b.counts.build === 3, c3.counts);
+  // the week and its base, in the save
+  const W3P = W3.Meta.profile, was = W3P.stats.collects;
+  check('the save keeps the week and its base', W3P.league && W3P.league.v === 1 && W3P.league.week === '2026-12-14' && W3P.league.base.build === 7);
+  // the Monday reset
+  clock.now = MON0 + 7 * DAY + 60e3;
+  const c4 = W3.G('Leagues').counts(clock.now);
+  check('the UTC Monday starts a new week at zero', c4.week === '2026-12-21' && c4.counts.build === 0 && c4.counts.collect === 0, c4);
+  W3P.stats.collects = was + 2;
+  check('and counts on from there', W3.G('Leagues').counts(clock.now).counts.collect === 2);
+  // a counter that went down (an older save brought back from the cloud) never counts below zero and restarts from there
+  W3P.stats.collects = 0;
+  const c5 = W3.G('Leagues').counts(clock.now);
+  check('a counter that went down counts zero, never negative', c5.counts.collect === 0);
+  W3P.stats.collects = 3;
+  check('...and counts again from there', W3.G('Leagues').counts(clock.now).counts.collect === 3);
+
+  // a save from a newer game: its league record is left exactly as it is and nothing is counted or sent
+  const nw = makeWorld({ storage: old.storage, clock, extra: [LEAGUES_SRC] }); nw.Meta.init();
+  nw.Meta.profile.league = { v: 2, week: '2026-12-21', base: { build: 1 }, extra: { keep: true } };
+  const snap = JSON.stringify(nw.Meta.profile.league);
+  check('a newer league record is not counted', nw.G('Leagues').counts(clock.now) === null);
+  check('...and is not changed', JSON.stringify(nw.Meta.profile.league) === snap);
+  nw.Meta.profile.league = 'something else';
+  check('a league field this game does not understand is left alone', nw.G('Leagues').counts(clock.now) === null && nw.Meta.profile.league === 'something else');
+  nw.Meta.profile.league = { v: 1, week: '2026-12-21', base: { build: 0, collect: 0, voyage: 0, colony: 0 }, later: 'kept' };
+  nw.G('Leagues').counts(clock.now);
+  check('fields added by a newer game of the same version are kept', nw.Meta.profile.league.later === 'kept');
+  // an older game (no leagues.js) loads a save with a league record and saves it back untouched
+  const og = makeWorld({ storage: old.storage, clock }); og.Meta.init();
+  og.Meta.profile.league = { v: 1, week: '2026-12-21', base: { build: 3, collect: 0, voyage: 0, colony: 0 } }; og.Meta.save();
+  const og2 = makeWorld({ storage: old.storage, clock }); og2.Meta.init();
+  check('an older game keeps the league record it does not know', og2.Meta.profile.league && og2.Meta.profile.league.base.build === 3);
+
+  // ---- the service: off, unreachable, signed out, reporting
+  const ACC = (answers, o = {}) => {
+    const calls = [];
+    const acc = {
+      available: o.available !== false, state: { signedIn: !!o.signedIn },
+      leagues: async (p, opts) => { calls.push({ p, body: opts && opts.body }); const a = answers[p]; return typeof a === 'function' ? a(opts) : a || { ok: false, code: 'offline', status: 0 }; },
+      leaguesProbe: async () => { calls.push({ p: 'probe' }); const a = answers.probe; return a || { ok: false, code: 'offline', status: 0 }; },
+      on() { return acc; },
+    };
+    return { acc, calls };
+  };
+  const mk = (answers, o) => {
+    const w = makeWorld({ storage: old.storage, clock, extra: [LEAGUES_SRC] }); w.Meta.init();
+    const a = ACC(answers, o); w.ctx.Account = a.acc;
+    if (o && o.session) w.ctx.sessionStorage = o.session;
+    return { w, L: w.G('Leagues'), calls: a.calls };
+  };
+  const OFF = { ok: false, code: 'leagues-off', status: 404, error: 'leagues-off' }, P_OFF = { ok: true, leagues: 'off' }, P_ON = { ok: true, leagues: 'on' };
+  const memSession = () => { const m = new Map(); return { getItem: k => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: k => m.delete(k) }; };
+  const sess = memSession();
+  let t = mk({ probe: P_OFF, me: OFF }, { signedIn: true, session: sess });
+  await t.L.probe(); await t.L.probe(); await t.L.report(true); await t.L.refresh();
+  check('leagues-off: one plain request (GET /health), then nothing is asked again', t.calls.length === 1 && t.calls[0].p === 'probe', t.calls);
+  check('leagues-off: no menu row', t.L.visible() === false && t.L.status === 'off' && t.L.menuMeta() === '');
+  t = mk({ probe: P_OFF, me: OFF }, { signedIn: true, session: sess });
+  await t.L.probe();
+  check('leagues-off is remembered for the session: the next page asks nothing', t.calls.length === 0 && t.L.visible() === false);
+  t = mk({ probe: P_OFF }, { signedIn: false });
+  await t.L.probe();
+  check('signed out and leagues-off: the same one request and no row', t.calls.length === 1 && t.calls[0].p === 'probe' && !t.L.visible());
+  t = mk({}, { signedIn: true, session: memSession() });
+  await t.L.probe(); await t.L.probe(); await t.L.report(true);
+  check('unreachable the first time: one request, no row, no retry', t.calls.length === 1 && !t.L.visible() && t.L.status === 'off');
+  t = mk({}, { signedIn: true, available: false });
+  await t.L.probe();
+  check('no account service in this build: nothing is asked', t.calls.length === 0 && !t.L.visible());
+  t = mk({ probe: P_ON }, { signedIn: false });
+  await t.L.probe();
+  check('signed out while leagues are on: the row shows (it offers to sign in)', t.L.visible() === true && t.calls.length === 1);
+
+  // reporting: signed in, in a league, only when a total changed, at most once a minute, never battles
+  const ME = { ok: true, week: { id: '2026-12-21', startsAt: MON0 + 7 * DAY, endsAt: MON0 + 14 * DAY }, league: { id: 'lg_x', name: 'Amber Harbour', emblem: 3, size: 2, max: 20, members: [], board: [], completed: 0, chests: [], signals: [] }, you: {}, rejoinAt: 0 };
+  let sent = [];
+  t = mk({ probe: P_ON, me: ME, report: o => { sent.push(o.body); return { ok: true, credited: {}, done: 0 }; } }, { signedIn: true, session: memSession() });
+  await t.L.probe();
+  check('leagues on and in a league: the row shows', t.L.visible() === true);
+  t.w.Meta.profile.league = undefined;
+  t.L.counts(clock.now);                                            // the week starts here
+  let r = await t.L.report();
+  check('nothing done yet: nothing is sent', r === null && sent.length === 0);
+  t.w.Meta.profile.stats.collects += 4;
+  r = await t.L.report();
+  check('a change is sent with the week id and the four kinds only', sent.length === 1 && sent[0].week === '2026-12-21' && sent[0].counts.collect === 4 && !('battle' in sent[0].counts) && typeof sent[0].playerId === 'string', sent[0]);
+  t.w.Meta.profile.stats.collects += 1;
+  await t.L.report();
+  check('within a minute: nothing more is sent', sent.length === 1);
+  clock.now += 62e3;
+  await t.L.report();
+  check('after a minute the new total is sent', sent.length === 2 && sent[1].counts.collect === 5);
+  clock.now += 62e3;
+  await t.L.report();
+  check('no change: nothing is sent', sent.length === 2);
+  check('the last total sent is kept in the save, so a reload does not send it again', t.w.Meta.profile.league.sent && t.w.Meta.profile.league.sent.counts.collect === 5);
+  // refusals
+  const tr = mk({ probe: P_ON, me: ME, report: { ok: false, code: 'city-too-small', status: 409, need: 3 } }, { signedIn: true, session: memSession() });
+  await tr.L.probe(); tr.w.Meta.profile.league = undefined; tr.L.counts(clock.now); tr.w.Meta.profile.stats.collects += 2;
+  await tr.L.report(); const n1 = tr.calls.length; clock.now += 62e3; await tr.L.report();
+  check('city-too-small: no new report for half an hour', tr.calls.length === n1 && tr.L._state.note && tr.L._state.note.need === 3);
+  const tq = mk({ probe: P_ON, me: ME, report: { ok: false, code: 'too-new', status: 409, readyAt: clock.now + 5 * HOUR } }, { signedIn: true, session: memSession() });
+  await tq.L.probe(); tq.w.Meta.profile.league = undefined; tq.L.counts(clock.now); tq.w.Meta.profile.stats.collects += 2;
+  await tq.L.report(); const n2 = tq.calls.length; clock.now += 2 * HOUR; await tq.L.report();
+  check('too-new: no new report until the account is old enough', tq.calls.length === n2);
+  const tl = mk({ probe: P_ON, me: ME, report: OFF }, { signedIn: true, session: memSession() });
+  await tl.L.probe(); tl.w.Meta.profile.league = undefined; tl.L.counts(clock.now); tl.w.Meta.profile.stats.collects += 2;
+  await tl.L.report(true);
+  check('leagues switched off later: the row goes and reporting stops', !tl.L.visible() && tl.L.status === 'off');
+  const ts = mk({ probe: P_ON, me: ME }, { signedIn: false, session: memSession() });
+  ts.L._state.status = 'on'; ts.L._state.me = ME; ts.w.Meta.profile.stats.collects += 2;
+  await ts.L.report(true);
+  check('signed out: nothing is sent', ts.calls.length === 0);
+}
+
 (async function main() {
   console.log(`Port Solace v2 sim-test  (${FILES.join(', ')})`);
   const tests = [testNewProfileAndTutorial, testHoppers, testOffline, testExpeditions, testMissions, testDaily, testRanks, testSectors, testExportImportAndReset, testMigration, testV1Sim, testStore, testConvoyAndMisc, testShippedPreset, testPlots, testAchievements, testLiveries, testMigrateScript, testImportPage, testGifts, testTreasuryStore, testRecovery, testBattleModes, testFort];
   tests.push(testColonies, testColonyDay, testColonyReview);
   tests.push(testPuzzle, testPuzzleCap, testColoniesV2);   // realms-1218: js/puzzle.js, colonies v2
   tests.push(testLiveOpsCalendar, testLiveOpsDays, testLiveOpsWeeks, testLiveOpsSeason, testLiveOpsCaps, testSeasonPass, testMedalShop, testLiveOpsSprint);   // js/liveops.js
+  tests.push(testLeagues);   // js/leagues.js (LEAGUES.md)
   for (const t of tests) {
     try { await t(); } catch (e) { results.fail++; results.failures.push(`${t.name}: threw ${e && e.stack}`); console.log(`  THREW ${e && e.stack}`); }
   }
