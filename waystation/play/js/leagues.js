@@ -46,15 +46,24 @@ const Leagues = (() => {
     const p = M.profile;
     if (p.league !== undefined && !isObj(p.league)) return null;              // not ours to understand: leave it alone
     if (isObj(p.league) && typeof p.league.v === 'number' && p.league.v > V) return null;
-    const week = weekOf(now), life = lifetime(p);
+    const week = curWeek(now), life = lifetime(p), w = wins(p);
     let r = p.league;
-    if (!isObj(r)) { r = p.league = { v: V, week, base: life }; return r; }
+    if (!isObj(r)) { r = p.league = { v: V, week, base: life, wins: w }; return r; }
     if (typeof r.v !== 'number') r.v = V;
-    if (typeof r.week !== 'string' || r.week < week || !isObj(r.base)) { r.week = week; r.base = life; delete r.sent; return r; }
-    // a counter that went down (a save from another device brought back) starts again from where it is now
-    for (const k of KINDS) if (!Number.isFinite(r.base[k]) || r.base[k] > life[k]) r.base[k] = Math.min(int(r.base[k]), life[k]);
+    // Another week than this one, in either direction, starts again from the counters as they are now: a week in the
+    // future (a device clock that was once ahead) is dropped without counting what was done since as one week.
+    if (typeof r.week !== 'string' || r.week !== week || !isObj(r.base)) { r.week = week; r.base = life; r.wins = w; delete r.sent; return r; }
+    // a base that is not a number counts from now (never the whole lifetime as one week); a counter that went down (a save
+    // from another device brought back) starts again from where it is now
+    for (const k of KINDS) if (typeof r.base[k] !== 'number' || !Number.isFinite(r.base[k]) || r.base[k] < 0 || r.base[k] > life[k]) r.base[k] = life[k];
+    if (typeof r.wins !== 'number' || !Number.isFinite(r.wins) || r.wins > w) r.wins = w;
     return r;
   }
+  // The week: the server's (from /leagues/me or a week-changed answer) once it has said; the device's clock until then.
+  const WEEK_RE = /^\d{4}-\d{2}-\d{2}$/;
+  function curWeek(now) { return L.wk && WEEK_RE.test(L.wk) ? L.wk : weekOf(now); }
+  // battle wins: never sent (the server counts its own from its battle log), but a new win is a reason to report
+  function wins(p) { const b = p && isObj(p.battle) ? p.battle : null; return b ? int(b.wins) : 0; }
   // -> {week, counts:{build, collect, voyage, colony}} this week's running totals, or null
   function counts(now) {
     const r = record(now); if (!r) return null;
@@ -64,7 +73,8 @@ const Leagues = (() => {
   }
 
   // ---------------------------------------------------------------- the service
-  const L = { status: 'unknown', me: null, list: null, err: null, busy: false, nextAt: 0, timer: null, asked: false, note: null, ui: null, open: false, confirm: false };
+  // busy: a player's own action is on its way (its buttons wait); reporting: a background report is (it blocks nothing)
+  const L = { status: 'unknown', me: null, list: null, err: null, busy: false, reporting: false, nextAt: 0, timer: null, asked: false, note: null, ui: null, open: false, confirm: false, wk: null, flash: null, sigFlash: null };
   const acct = () => (typeof Account !== 'undefined' && Account && typeof Account.leagues === 'function' ? Account : null);
   const signedIn = () => { const A = acct(); try { return !!(A && A.state && A.state.signedIn); } catch (e) { return false; } };
   const nowMs = () => Date.now();
@@ -87,11 +97,12 @@ const Leagues = (() => {
     if (!r || !r.ok) { setOff(false); return; }                          // unreachable or odd the first time: no trace, no retry
     if (r.leagues !== 'on') { setOff(true); return; }
     L.status = 'on';
+    if (signedIn()) {
+      const m = await net('me');
+      if (isOff(m)) { setOff(true); return; }
+      if (m && m.ok) { L.me = m; afterMe(); } else L.err = (m && m.code) || 'offline';
+    }
     record(nowMs());                                                      // this week's counting starts now (only once leagues are on)
-    if (!signedIn()) return;                                              // on, and this player is signed out: the panel offers to sign in
-    const m = await net('me');
-    if (isOff(m)) { setOff(true); return; }
-    if (m && m.ok) { L.me = m; afterMe(); } else L.err = (m && m.code) || 'offline';
   }
   async function refresh() {
     if (L.status !== 'on' || !signedIn()) return;
@@ -100,30 +111,51 @@ const Leagues = (() => {
     if (r && r.ok) { L.me = r; L.err = null; afterMe(); } else L.err = (r && r.code) || 'offline';
     render();
   }
-  function afterMe() { if (L.me && L.me.league) startTimer(); else stopTimer(); }
+  function afterMe() {
+    const w = L.me && isObj(L.me.week) ? L.me.week.id : null;
+    if (typeof w === 'string' && WEEK_RE.test(w)) { L.wk = w; record(nowMs()); }
+    if (L.me && L.me.league) startTimer(); else stopTimer();
+  }
+  // The server's rule for a chest: the account added at least one point to any league of this game this week
+  // (/leagues/me you.done is that account's weekly total per kind, the same rows the claim checks).
+  function helped() { const d = L.me && isObj(L.me.you) && isObj(L.me.you.done) ? L.me.you.done : {}; return Object.keys(d).some(k => int(d[k]) > 0); }
+  // A new account on this page (or none) starts with nothing from the last one.
+  function resetAccount() { L.me = null; L.nextAt = 0; L.note = null; L.list = null; L.err = null; L.flash = null; L.sigFlash = null; L.confirm = false; L.wk = null; stopTimer(); }
   function startTimer() { if (!L.timer && typeof setInterval === 'function') L.timer = setInterval(() => { report(); }, TICK_MS); }
   function stopTimer() { if (L.timer) { clearInterval(L.timer); L.timer = null; } }
 
-  // One report when signed in, in a league, the week's totals changed and the last was over a minute ago.
+  // One report when signed in, in a league, the last was over a minute ago, and the week's totals changed or a battle was
+  // won since the last report (the server counts this week's wins as the attacker from its own log, inside /report).
   async function report(force) {
-    if (L.status !== 'on' || !L.me || !L.me.league || !signedIn() || L.busy) return null;
+    if (L.status !== 'on' || !L.me || !L.me.league || !signedIn() || L.reporting) return null;
     const now = nowMs(); if (!force && now < L.nextAt) return null;
     const c = counts(now), M = meta(); if (!c || !M) return null;
-    const r = M.profile.league, sent = isObj(r.sent) && r.sent.week === c.week ? r.sent.counts : null;
-    if (sent && KINDS.every(k => int(sent[k]) === c.counts[k])) return null;
-    if (!KINDS.some(k => c.counts[k] > 0)) return null;                  // nothing done yet this week
-    L.busy = true; L.nextAt = now + REPORT_EVERY_MS;
+    const r = M.profile.league, w = wins(M.profile), sent = isObj(r.sent) && r.sent.week === c.week ? r.sent.counts : null;
+    const won = w > int(r.wins);
+    if (!won && sent && KINDS.every(k => int(sent[k]) === c.counts[k])) return null;
+    if (!won && !KINDS.some(k => c.counts[k] > 0)) return null;          // nothing done yet this week
+    L.reporting = true; L.nextAt = now + REPORT_EVERY_MS;
     const res = await net('report', { method: 'POST', body: { playerId: M.profile.playerId, week: c.week, counts: c.counts } });
-    L.busy = false;
-    if (res && res.ok) { r.sent = { week: c.week, counts: c.counts }; L.note = null; if (typeof Meta._dirty === 'function') try { Meta._dirty(); } catch (e) { /* saved next time */ } if (L.open) refresh(); return res; }
-    if (isOff(res)) { setOff(true); return res; }
+    L.reporting = false;
+    if (res && res.ok) {
+      r.sent = { week: c.week, counts: c.counts }; r.wins = w; L.note = null;
+      if (L.me && isObj(res.done)) L.me.you = Object.assign({}, isObj(L.me.you) ? L.me.you : {}, { done: res.done });
+      if (typeof Meta._dirty === 'function') try { Meta._dirty(); } catch (e) { /* saved next time */ }
+      if (L.open) refresh();
+      return res;
+    }
+    if (isOff(res)) { setOff(true); render(); return res; }
     const code = res && res.code, t = nowMs();
-    if (code === 'week-changed') { L.nextAt = t + 10 * MIN_MS; L.note = null; refresh(); }
+    if (code === 'week-changed') {                                        // the server's week wins: count afresh from it
+      if (typeof res.week === 'string' && WEEK_RE.test(res.week)) { L.wk = res.week; record(t); }
+      L.nextAt = t + 10 * MIN_MS; L.note = null; refresh();
+    }
     else if (code === 'too-new') { const at = int(res.readyAt); L.nextAt = Math.max(t + 10 * MIN_MS, at); L.note = { kind: 'too-new', at }; }
     else if (code === 'city-too-small') { L.nextAt = t + 30 * MIN_MS; L.note = { kind: 'small', need: int(res.need) || 3 }; }
     else if (code === 'no-league') { L.me.league = null; stopTimer(); }
     else if (res && res.status === 429) L.nextAt = t + Math.max(REPORT_EVERY_MS, int(res.retryAfter) * 1000);
     else L.nextAt = t + 5 * MIN_MS;                                       // offline or another failure: quietly later
+    render();
     return res;
   }
 
@@ -132,11 +164,16 @@ const Leagues = (() => {
     const go = () => setTimeout(() => { probe().then(() => { if (L.open) render(); }); }, PROBE_DELAY_MS);
     if (document.readyState === 'complete') go(); else window.addEventListener('load', go, { once: true });
     const A = acct();
-    if (A && typeof A.on === 'function') {
-      let was = signedIn();
-      A.on('state', () => { const now = signedIn(); if (now === was) return; was = now; if (!now) { L.me = null; stopTimer(); } else if (L.status === 'on') refresh(); if (L.open) render(); });
-    }
+    if (A && typeof A.on === 'function') { L.was = signedIn(); A.on('state', onAccount); }
     if (typeof document.addEventListener === 'function') document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') report(); });
+  }
+
+  // Signed in or out (or another account): nothing of the last account's league, waits or notes is kept.
+  function onAccount() {
+    const now = signedIn(); if (now === L.was) return; L.was = now;
+    resetAccount();
+    if (now && L.status === 'on') refresh();
+    if (L.open) render();
   }
 
   // ---------------------------------------------------------------- words
@@ -229,6 +266,7 @@ const Leagues = (() => {
       '.lg-yn{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}',
       '.lg-yn .btn{justify-content:center}',
       '.lg-emb{flex:0 0 auto;display:block}',
+      '.lg-sigmsg{margin-top:8px}',
       '@media (min-width:700px){.lg-sigs{grid-template-columns:repeat(3,1fr)}}',
     ].join('\n');
     document.head.appendChild(el);
@@ -248,26 +286,29 @@ const Leagues = (() => {
     h += btn('find', 'Find a league', 'primary lg-big', wait || L.busy ? ' disabled' : '');
     h += `<div class="lg-h">Or choose one</div>`;
     if (L.list === null) h += `<p class="lg-fine">Looking for leagues with room…</p>`;
+    else if (L.list === 'error') h += `<p class="lg-fine">The list of leagues could not be loaded.</p>${btn('list', 'Try again', '')}`;
     else if (!L.list.length) h += `<p class="lg-fine">No league has room right now. Find a league starts a new one for you.</p>`;
     else h += L.list.map(l => `<div class="lg-row">${emblem(l.emblem, 32)}<div class="lg-x">${esc(l.name)}<small>${int(l.size)} of ${int(l.max) || 20} players ${GLYPH_MID} ${int(l.completed)} of 12 tasks done</small></div>${btn('join:' + l.id, 'Join', '', wait || L.busy ? ' disabled' : '')}</div>`).join('');
     return h;
   }
   const GLYPH_MID = '·';
   function viewLeague(me) {
-    const g = me.league, wk = isObj(me.week) ? me.week : {}, ends = int(wk.endsAt);
+    const g = me.league, wk = isObj(me.week) ? me.week : {}, ends = int(wk.endsAt), help = helped();
     let h = `<div class="lg-head">${emblem(g.emblem, 48)}<div><div class="lg-t">${esc(g.name)}</div><div class="lg-s">${int(g.size)} of ${int(g.max) || 20} players ${GLYPH_MID} ${int(g.completed)} of 12 tasks done${ends ? ` ${GLYPH_MID} week ends in ${esc(left(ends - nowMs()))}` : ''}</div></div></div>`;
     if (L.note && L.note.kind === 'too-new') h += `<p class="lg-msg">Your help starts counting once your account is a day old${L.note.at > nowMs() ? ` (in ${esc(left(L.note.at - nowMs()))})` : ''}.</p>`;
     if (L.note && L.note.kind === 'small') h += `<p class="lg-msg">Your help starts counting once your station reaches level ${int(L.note.need)}.</p>`;
     h += `<div class="lg-h">Chests</div><div class="lg-chests">` + (Array.isArray(g.chests) ? g.chests : []).filter(isObj).map(c => {
       const hrs = int(c.hours), what = `${hrs} ${hrs === 1 ? 'hour' : 'hours'} of income`;
-      const act = c.claimed ? `<span>Claimed</span>` : c.reached ? btn('claim:' + int(c.tier), 'Claim', 'primary', L.busy ? ' disabled' : '') : `<span>${int(c.tasks)} tasks</span>`;
-      return `<div class="lg-chest${c.reached && !c.claimed ? ' ready' : ''}"><b>Chest ${int(c.tier)}</b><span>${esc(what)}</span>${act}</div>`;
+      const can = c.reached && !c.claimed && help;          // the server's rule: help with one task this week first
+      const act = c.claimed ? `<span>Claimed</span>` : can ? btn('claim:' + int(c.tier), 'Claim', 'primary', L.busy ? ' disabled' : '') : c.reached ? `<span>Help with one task first</span>` : `<span>${int(c.tasks)} tasks</span>`;
+      return `<div class="lg-chest${can ? ' ready' : ''}"><b>Chest ${int(c.tier)}</b><span>${esc(what)}</span>${act}</div>`;
     }).join('') + `</div>`;
     h += `<div class="lg-h">This week's tasks</div>` + (Array.isArray(g.board) ? g.board : []).filter(isObj).map(t => {
       const tg = Math.max(1, int(t.target)), d = Math.min(tg, int(t.done)), f = TASK[t.kind] || (n => `${n} tasks`);
       return `<div class="lg-task${d >= tg ? ' done' : ''}"><div class="lg-tl"><span>${esc(f(tg))}</span><span class="lg-n">${d} / ${tg}</span></div><div class="lg-bar"><i style="--p:${Math.round(d / tg * 100)}%"></i></div></div>`;
     }).join('');
     h += `<div class="lg-h">Signals</div><div class="lg-sigs">` + Object.keys(SIGNAL).map(k => btn('signal:' + k, SIGNAL[k], 'ghost', L.busy ? ' disabled' : '')).join('') + `</div>`;
+    if (L.sigFlash) h += `<p class="lg-msg lg-sigmsg" role="status">${esc(L.sigFlash)}</p>`;   // beside the buttons, where a phone is looking
     const members = (Array.isArray(g.members) ? g.members : []).filter(isObj), bySeat = new Map(members.map(m => [int(m.seat), m]));
     const who = seat => { const m = bySeat.get(int(seat)); return m ? (m.you ? 'You' : m.name ? String(m.name) : 'A station') : 'A former player'; };
     const sigs = (Array.isArray(g.signals) ? g.signals : []).filter(s => isObj(s) && SIGNAL[s.signal]).slice(0, 6);
@@ -286,20 +327,26 @@ const Leagues = (() => {
     else if (!L.me) h = `<p class="lg-fine">Loading your league…</p>`;
     else h = L.me.league ? viewLeague(L.me) : viewFind(L.me);
     if (L.flash) h = `<p class="lg-msg" role="status">${esc(L.flash)}</p>` + h;
-    if (w._h !== h) { w._h = h; w.innerHTML = h; }
+    if (w._h === h) return;
+    // the redraw keeps the keyboard where it was: the same button, if it is still there
+    const fa = typeof document !== 'undefined' && document.activeElement && w.contains(document.activeElement) && document.activeElement.dataset ? document.activeElement.dataset.lg : null;
+    w._h = h; w.innerHTML = h;
+    const back = L.focus || fa; L.focus = null;
+    if (back) { const el = [...w.querySelectorAll('[data-lg]')].find(x => x.dataset.lg === back); if (el && typeof el.focus === 'function') el.focus({ preventScroll: true }); }
   }
   async function loadList() {
-    const r = await net('open'); L.list = r && r.ok && Array.isArray(r.leagues) ? r.leagues.filter(isObj).slice(0, 10) : [];
+    const r = await net('open'); L.list = r && r.ok && Array.isArray(r.leagues) ? r.leagues.filter(isObj).slice(0, 10) : 'error';
     render();
   }
   async function act(a) {
     if (L.busy) return;
     const M = meta(), pid = M && M.profile.playerId;
     if (a === 'signin') { if (typeof Overlays !== 'undefined') Overlays.closeSheet(); if (L.ui && typeof L.ui.openAccountSettings === 'function') L.ui.openAccountSettings(); return; }
-    if (a === 'retry') { L.err = null; render(); await refresh(); return; }
+    if (a === 'retry') { L.err = null; render(); await refresh(); if (L.me && !L.me.league) { L.list = null; render(); loadList(); } return; }
+    if (a === 'list') { L.list = null; render(); loadList(); return; }
     // Leave asks first, inside the panel (a confirmation box would open behind the sheet), and says what it costs
-    if (a === 'leave') { L.confirm = true; render(); const c = document.querySelector('#sheet .lg-confirm'); if (c && c.scrollIntoView) c.scrollIntoView({ block: 'nearest' }); return; }
-    if (a === 'leave-no') { L.confirm = false; render(); return; }
+    if (a === 'leave') { L.confirm = true; L.focus = 'leave-no'; render(); const c = document.querySelector('#sheet .lg-confirm'); if (c && c.scrollIntoView) c.scrollIntoView({ block: 'nearest' }); return; }   // Stay takes the focus
+    if (a === 'leave-no') { L.confirm = false; L.focus = 'leave'; render(); return; }
     if (a === 'leave-yes') { L.confirm = false; return run('leave', {}); }
     if (a === 'find') return run('join', { playerId: pid });
     const [k, v] = a.split(':');
@@ -308,7 +355,7 @@ const Leagues = (() => {
     if (k === 'signal') return run('signal', { signal: v });
   }
   async function run(path, body) {
-    L.busy = true; L.flash = null; render();
+    L.busy = true; L.flash = null; L.sigFlash = null; render();
     const r = await net(path, { method: 'POST', body });
     L.busy = false;
     if (isOff(r)) { setOff(true); render(); return; }
@@ -316,7 +363,8 @@ const Leagues = (() => {
       if (path === 'claim') L.flash = r.duplicate ? 'You have already claimed this chest.' : `Chest opened: ${int(r.hours)} ${int(r.hours) === 1 ? 'hour' : 'hours'} of income is on its way as a gift.`;
       else if (path === 'join') { L.flash = 'Welcome to your league!'; setTimeout(() => report(true), 1500); }
       else if (path === 'leave') { L.flash = 'You have left the league.'; L.list = null; }
-    } else {
+    } else if (path === 'signal') L.sigFlash = errText(r);
+    else {
       L.flash = errText(r);
       if (r && (r.code === 'no-such-league' || r.code === 'league-full')) L.list = null;
     }
@@ -325,7 +373,7 @@ const Leagues = (() => {
   }
   function open(ui) {
     if (L.status !== 'on' || typeof Overlays === 'undefined') return;
-    L.ui = ui || L.ui; L.flash = null; L.confirm = false; style();
+    L.ui = ui || L.ui; L.flash = null; L.sigFlash = null; L.confirm = false; style();
     Overlays.sheet({ id: 'league', hue: 'amber', html: `<div class="sheet-kicker">Together</div><h2 class="sheet-title">League</h2><div class="lg-wrap"></div>`, actions: [], onClose: () => { L.open = false; } });
     L.open = true;
     const w = wrap();
@@ -337,7 +385,7 @@ const Leagues = (() => {
   function menuMeta() {
     const g = L.me && L.me.league;
     if (!signedIn() || !g) return '';
-    const ready = (Array.isArray(g.chests) ? g.chests : []).some(c => isObj(c) && c.reached && !c.claimed);
+    const ready = helped() && (Array.isArray(g.chests) ? g.chests : []).some(c => isObj(c) && c.reached && !c.claimed);
     return ready ? '<span class="chip amber" data-shape="up">Chest ready</span>' : esc(g.name);
   }
   const visible = () => L.status === 'on';
@@ -346,6 +394,7 @@ const Leagues = (() => {
   return {
     V, KINDS, weekOf, weekStart, counts, record, report, probe, refresh, open, menuMeta, visible, emblem,
     get status() { return L.status; }, get me() { return L.me; },
-    _state: L,
+    _state: L, _onAccount: onAccount, _helped: helped,
+    _view: me => (me && me.league ? viewLeague(me) : viewFind(me || {})),   // the panel's markup, for the tests
   };
 })();
