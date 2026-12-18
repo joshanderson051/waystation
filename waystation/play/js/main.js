@@ -252,6 +252,9 @@
       } catch (e) { /* play continues locally */ }
     }
 
+    // a station that wears a theme pack gets the packs at once, while the engine starts, so Resume never shows it plain
+    // for a moment (every other player gets them after the title is up: loadPacks below)
+    try { if (Meta.profile && Meta.profile.settings && Meta.profile.settings.pack) loadPacks(true); } catch (e) { /* later, then */ }
     const host = $('#world') || body;
     try { await Engine.init(host); }
     catch (e) { console.error('Engine failed to start', e); showEngineFailure(e); return; }
