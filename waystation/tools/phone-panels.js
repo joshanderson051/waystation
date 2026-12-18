@@ -102,6 +102,8 @@ function auditScreen(minTap, scope) {
       // the Battle panel opens from station level 3; a fresh station is opened to it here (as a player who has seen it) so its
       // tabs are audited too
       await page.evaluate(() => { if (typeof Battle !== 'undefined' && Battle.on && !Battle.unlocked() && Meta.profile.battle) Meta.profile.battle.seen = true; });
+      // theme packs come after the title is up (main.js loadPacks): their Collection joins the panels when they are in
+      await page.waitForFunction(() => PANEL_DEFS.some(p => p.id === 'collection'), { timeout: 20000, polling: 100 }).catch(() => problems.push('the Collection (theme packs) did not load'));
       const defs = await page.evaluate(() => PANEL_DEFS.map(p => p.id));
       for (const id of defs) {
         await page.evaluate(id => UI.openPanel(id), id); await sleep(450);
@@ -121,6 +123,34 @@ function auditScreen(minTap, scope) {
             if (key === 'food') await shot('advice-food');
             await audit(`advice ${key}`, '#sheet.open');
             await page.evaluate(() => { Overlays.closeSheet && Overlays.closeSheet(); }); await sleep(300);
+          }
+        }
+        if (id === 'collection') {
+          // theme packs: a pack tried on drops the sheet to its strip (name, buy, Back), Back shows the bar with the buy
+          // button, and an owned pack's bar has Apply to all and Apply to this module; each passes the same audit
+          const sel = '#panel .pk-card.locked[data-pack]';
+          if (!await page.$(sel)) problems.push('collection: no pack to try on');
+          else {
+            await page.evaluate(() => Meta.addAM(1000, 'phone-panels'));
+            // a pack sold for Antimatter, so the bar has a buy button (a reward or event pack says how it is come by instead)
+            const pid = await page.evaluate(sel => { const el = [...document.querySelectorAll(sel)].find(e => Packs.byId(e.dataset.pack).source === 'store'); el.scrollIntoView({ block: 'center' }); return el.dataset.pack; }, sel); await sleep(200);
+            await tap(`#panel .pk-card[data-pack="${pid}"]`); await sleep(500);
+            const strip = await page.$eval('#panel .pk-strip', el => !el.hidden && getComputedStyle(el).display !== 'none').catch(() => false);
+            if (!strip) problems.push('collection: the try-on strip did not show');
+            else {
+              const fit = await page.$eval('#panel .pk-strip-name', el => [el, ...el.children].every(e => e.scrollWidth <= e.clientWidth + 1 || getComputedStyle(e).textOverflow === 'ellipsis'));
+              if (!fit) problems.push('collection strip: the name or its line is cut off');
+              await shot('collection-strip'); await audit('collection try-on strip', '#panel');
+              await tap('#panel .pk-strip [data-pk="back"]'); await sleep(400);
+            }
+            await page.$eval('#panel .pk-bar', el => el.scrollIntoView({ block: 'nearest' })).catch(() => {}); await sleep(200);
+            if (!await page.$('#panel .pk-bar [data-pk="buy"]')) problems.push('collection: no buy button in the bar');
+            await shot('collection-buy'); await audit('collection buy bar');
+            await page.$eval('#panel .pk-bar [data-pk="buy"]', b => b.click()).catch(() => {}); await sleep(500);
+            if (!await page.$('#panel .pk-bar [data-pk="all"]')) problems.push('collection: no Apply to all after buying');
+            await page.evaluate(() => UI.setPeek && UI.setPeek(false)); await sleep(250);
+            await shot('collection-apply'); await audit('collection apply bar');
+            await page.evaluate(() => { if (typeof Packs !== 'undefined') Packs.preview(null); });
           }
         }
         const tabs = await page.$$eval('#panel .ptab', els => els.map(e => e.dataset.tab));

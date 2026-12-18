@@ -4054,3 +4054,56 @@ body[data-tour] #goal { display: none !important; }
   body[data-collect] #fort-fab .fort-fab-lbl { display: none; }
   body[data-collect] #fort-fab { padding: 0 10px; }
 }
+
+/* ---------------------------------------------------------------- the Collection (theme packs, ui/collection.js; the same rules as the worlds' platform/game.css) */
+.pk-bar { position: relative; margin: 0 0 10px; padding: 12px 14px; background: var(--glass-2); border: 1px solid var(--edge); border-radius: 3px; }
+.pk-bar-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 4px; }
+.pk-bar-name { font-family: var(--font-display, inherit); font-size: 18px; letter-spacing: .04em; color: var(--ink); }
+.pk-bar .body { margin: 0 0 8px; }
+.pk-bar .fine { margin: 6px 0 0; }
+.pk-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.pk-acts .btn { flex: 1 1 150px; justify-content: center; min-height: 44px; }
+.pk-off { margin: 0 0 10px; }
+.mod-look + .mod-look { margin-top: -4px; }
+.pk-off .btn { min-height: 44px; }
+.pk-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
+.pk-card { position: relative; display: flex; flex-direction: column; align-items: stretch; gap: 6px; min-width: 0; min-height: 132px; padding: 8px; background: var(--glass-2); border: 1px solid var(--edge); border-radius: 4px; color: var(--ink); text-align: left; cursor: pointer; }
+.pk-card:hover { background: var(--glass-3); border-color: var(--edge-2); }
+.pk-card.chosen { border-color: var(--amber); box-shadow: 0 0 0 1px var(--amber) inset; }
+.pk-card.locked .pk-sw, .pk-card.locked .pk-pic { filter: saturate(.75) brightness(.9); }
+.pk-card.r-rare { border-top: 2px solid #6FA8DC; } .pk-card.r-epic { border-top: 2px solid #B07CE8; } .pk-card.r-legendary { border-top: 2px solid #F0C040; } .pk-card.r-common { border-top: 2px solid #9AA39A; }
+.pk-pic, .pk-sw { display: block; width: 100%; height: 64px; border-radius: 3px; object-fit: cover; }
+.pk-sw { position: relative; overflow: hidden; background: linear-gradient(#E9DFC8, #CFC2A4); }
+.pk-sw .pk-roof { position: absolute; left: 0; right: 0; top: 0; height: 58%; background: repeating-linear-gradient(90deg, rgba(0,0,0,.16) 0 2px, transparent 2px 11px), linear-gradient(rgba(255,255,255,.22), rgba(0,0,0,.2)), var(--roof); clip-path: polygon(0 100%, 50% 0, 100% 100%); }
+.pk-sw .pk-wall { position: absolute; left: 12%; right: 12%; bottom: 0; height: 42%; background: linear-gradient(rgba(0,0,0,.18), rgba(0,0,0,0) 30%), #EFE6D2; border-top: 4px solid var(--trim); }
+.pk-sw .pk-door { position: absolute; left: 44%; width: 12%; bottom: 0; height: 28%; background: var(--trim); }
+.pk-main { display: flex; flex-direction: column; min-width: 0; }
+.pk-name { font-size: 14px; font-weight: 600; line-height: 1.2; overflow-wrap: anywhere; }
+.pk-rar { font-size: 12px; color: var(--ink-2); }
+.pk-card .chip { align-self: flex-start; }
+/* the Collection on a phone while a pack is tried on: the sheet's peek is a strip with the pack's name and its buttons */
+.pk-strip { display: none; }
+@media (max-width: 760px), ((pointer: coarse) and (max-width: 1023px)) {
+  body[data-pk-try] { --peek-h: 96px; }   /* room for a name on two lines and its rarity under it */
+  #panel.pk-trying .panel-title, #panel.pk-trying .panel-sub { display: none; }
+  /* the sheet down to its strip: nothing of the list may show between the strip and the dock */
+  #panel-host[data-peek] #panel.pk-trying .panel-body { visibility: hidden; }
+  #panel.pk-trying .pk-strip:not([hidden]) { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .pk-strip-name { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; font-family: var(--font-display, inherit); font-size: 17px; letter-spacing: .03em; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pk-strip-name small { font-family: var(--font-body, inherit); font-size: 12px; letter-spacing: 0; color: var(--ink-2); }
+  /* the name and its line are blocks of their own: an ellipsis works on them, not on the flex column around them */
+  .pk-strip-name b, .pk-strip-name small { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: inherit; }
+  /* a long name takes two lines (the sheet's peek holds them), and the panel's crest gives the strip its room while a pack is tried on */
+  .pk-strip-name b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; font-size: 15px; line-height: 1.15; }
+  #panel.pk-trying .panel-crest { display: none; }
+  #panel:not(.bt-panel).pk-trying .panel-head-main { padding-left: 0; }
+  .pk-strip .btn { padding-left: 10px; padding-right: 10px; }
+  .pk-strip .btn { flex: none; min-height: 44px; min-width: 64px; justify-content: center; }
+}
+/* the smallest phones: while a pack is tried on, Back (beside it) leads out and the close button gives the name its room */
+@media (max-width: 359px) {
+  #panel.pk-trying .panel-close { display: none; }
+}
+@media ((pointer: coarse) and (max-width: 1023px) and (max-height: 500px) and (orientation: landscape)), ((max-width: 760px) and (max-height: 500px) and (orientation: landscape)) {
+  body[data-pk-try] { --peek-h: 72px; }
+}

@@ -154,7 +154,17 @@
 
   let last = performance.now();
   let startedAt = 0;   // release 1219: when the town came on screen (a deep link waits for the tour, which starts a second later)
+  // Theme packs (js/packs.js, engine/dress.js, ui/collection.js): four more scripts in the page's own list cost the phone's
+  // start about 0.8 s, so they come after the title is up instead, in order, when the browser is idle (or at once when the
+  // station is started first). A worn pack shows as soon as they are in: world.js and engine/index.js look for them each
+  // frame, and collection.js adds its panel to a HUD that is already built.
+  let packsAdded = false;
+  function loadPacks(now) {
+    const go = () => { if (packsAdded) return; packsAdded = true; for (const f of ['js/packs-data.js', 'js/packs.js', 'js/engine/dress.js', 'js/ui/collection.js']) { const s = document.createElement('script'); s.src = f; s.async = false; document.body.appendChild(s); } };
+    if (now || typeof requestIdleCallback !== 'function') go(); else requestIdleCallback(go, { timeout: 1500 });
+  }
   function startGame(fresh) {
+    loadPacks(true);
     startedAt = Date.now();
     hideTitle();
     T.booted = true;
@@ -278,6 +288,7 @@
     if (takeMovedFlag()) setTimeout(() => call(UI, 'toast', 'Station moved to portsolace.com', 'good'), 900);   // M5: back from play/import.html
 
     requestAnimationFrame(frame);
+    loadPacks(false);
     // A9 Port Authority: presence check-ins and gifts; after Meta, Store, Account and the HUD (its modal waits for the title to close)
     if (typeof Gifts !== 'undefined') { try { call(Gifts, 'init'); } catch (e) { /* presence never disturbs play */ } }
     if (has(Store, 'resume')) Store.resume().catch(() => {});

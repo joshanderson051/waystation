@@ -1,6 +1,7 @@
 // The integrated journey: the real game (play/index.html) in the system Chrome or Edge through puppeteer-core, a fresh
 // profile from the title screen to a dressed station, with zero console errors as the gate. Steps: commission -> skip the
-// tour -> place a Docking Bay by clicking the world -> open every panel -> a day-7 daily reward (livery token) -> spend the
+// tour -> place a Docking Bay by clicking the world -> open every panel -> the Collection: try on, buy and apply a theme
+// pack (the modules dyed), then take it off -> a day-7 daily reward (livery token) -> spend the
 // token in Settings > Livery -> buy the Sector Liveries and the Founder's Charter in the sandbox store -> apply a livery and
 // check the engine rebaked -> reload -> the resume card names the livery and the station comes back dressed.
 //   start the server:  MSYS_NO_PATHCONV=1 node waystation/serve.js --port 8792 --base waystation
@@ -72,6 +73,27 @@ function step(name, ok, detail) { steps.push({ name, ok: !!ok, detail }); consol
     step(`panel ${id}`, await ev(id => UI.panel === id && !!document.querySelector('#panel .panel-body'), id));
   }
   await ev(() => UI.closePanel()); await settle(300);
+
+  // 3b. the Collection (theme packs): every pack listed with its card, a pack tried on (nothing saved), bought with this
+  // game's Antimatter, put on the whole station, the module pictures dyed; then taken off again for the livery steps
+  await page.waitForFunction(() => typeof Packs !== 'undefined' && PANEL_DEFS.some(p => p.id === 'collection'), { timeout: 20000 }).catch(() => {});   // loaded after the title (main.js loadPacks)
+  await ev(() => UI.openPanel('collection')); await settle(450);
+  const col = await ev(() => ({ panel: UI.panel, cards: document.querySelectorAll('#panel .pk-card').length, pics: document.querySelectorAll('#panel .pk-card img.pk-pic').length, packs: PACKS.length }));
+  step('Collection opens with every pack and its card picture', col.panel === 'collection' && col.cards === col.packs && col.pics === col.packs && col.packs === 27, col);
+  await page.$eval('#panel .pk-card[data-pack="ocean"]', b => { b.scrollIntoView({ block: 'center' }); b.click(); }); await settle(500);
+  step('a pack tried on: the station shows it, nothing is saved', await ev(() => Packs.trying && Packs.trying.id === 'ocean' && Meta.profile.settings.pack === '' && !Packs.owned('ocean')));
+  await ev(() => Meta.addAM(200, 'journey')); await settle(300);
+  const am0 = await ev(() => Meta.profile.am);
+  await page.$eval('#panel .pk-bar [data-pk="buy"]', b => b.click()); await settle(500);
+  const bought = await ev(() => ({ owned: Packs.owned('ocean'), am: Meta.profile.am, sync: Meta.profile.entitlements.packSync.map(x => x.id + ':' + x.pay) }));
+  step('bought for 120 Antimatter in the Collection, owned, queued for the account', bought.owned && am0 - bought.am === 120 && bought.sync.includes('ocean:world'), { spent: am0 - bought.am, sync: bought.sync });
+  await page.$eval('#panel .pk-bar [data-pk="all"]', b => b.click()); await settle(400);
+  step('applied to the whole station and saved', await ev(() => Meta.profile.settings.pack === 'ocean' && Packs.town() === 'ocean'));
+  await ev(() => UI.closePanel()); await settle(2500);
+  step('the module pictures are dyed in the pack', await ev(() => EngineDress.debug().bakes > 0 && EngineDress.debug().scene === 'ocean|' + (Sim.state.sector || 'home')), await ev(() => EngineDress.debug()));
+  await shot('collection-ocean');
+  step('no money offer for a pack in the Specials (Port Solace sells packs for Antimatter only)', await ev(() => typeof PACK_SALE !== 'undefined' && PACK_SALE === false && Packs.offers([{ id: 'pack_ocean', content: { items: ['pack_ocean'] } }, { id: 'packs_colours', content: { items: ['pack_rose'] } }, { id: 'weekly_x', content: { items: [] } }]).map(o => o.id).join() === 'weekly_x'));
+  await ev(() => Packs.applyTown('')); await settle(300);
 
   // 4. the standard livery: engine default; Settings shows only what is owned (UX 1219), the rest is in the Store
   await ev(() => UI.openPanel('settings')); await settle(400);

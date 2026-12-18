@@ -808,8 +808,10 @@ function economyTable() {
 // All UTC: the instants below are UTC, and one check runs the calendar in other time zones in child processes.
 const LIVEOPS_SRC = { f: 'liveops.js', code: fs.readFileSync(path.join(ROOT, 'liveops.js'), 'utf8') };
 const MON = Date.UTC(2026, 11, 14, 12, 0, 0);               // Monday 14 December 2026, 12:00 UTC (a weekly-specials week)
+// The theme packs (packs-data.js, packs.js), loaded as the game loads them since Port Solace has packs; noPacks: a game without
+const PACKS_SRC = ['packs-data.js', 'packs.js'].map(f => ({ f, code: fs.readFileSync(path.join(ROOT, f), 'utf8') }));
 function liveWorld(o = {}) {
-  const W = makeWorld(Object.assign({}, o, { seed: 77, start: o.start || MON, extra: [LIVEOPS_SRC].concat(o.extra || []) }));
+  const W = makeWorld(Object.assign({}, o, { seed: 77, start: o.start || MON, extra: (o.noPacks ? [] : PACKS_SRC).concat([LIVEOPS_SRC], o.extra || []) }));
   const M = W.Meta; M.init();
   W.L = W.G('LiveOps');
   if (o.rank !== 1) { M.profile.rank.xp = 300; M.profile.rank.level = 2; }
@@ -997,7 +999,15 @@ function testMedalShop() {
   const W = liveWorld({ extra: [STUB_BATTLE] }), L = W.L, M = W.Meta, p = M.profile, B = W.G('Battle');
   let m = L.medalShop();
   check('four items: a trial, a Livery, hours of income and a drive', m.open && m.items.map(x => x.kind).join() === 'trial,livery,income,drive', m.items.map(x => x.kind));
-  check('Port Solace (no packs) tries a Livery for three days', m.items[0].what === 'livery' && !!m.items[0].id, m.items[0]);
+  const Pk = W.G('Packs');
+  check('Port Solace (with packs) tries a theme pack it does not own for three days', m.items[0].what === 'pack' && !!Pk.byId(m.items[0].id) && !Pk.owned(m.items[0].id) && /pack, 3 days$/.test(m.items[0].name), m.items[0]);
+  const W0 = liveWorld({ extra: [STUB_BATTLE], noPacks: true }), m0 = W0.L.medalShop();
+  check('a game without packs tries a Livery for three days instead', m0.items[0].what === 'livery' && !!m0.items[0].id, m0.items[0]);
+  W0.G('Battle').medals = 500;
+  const t0 = W0.L.buyShop(0), lid = m0.items[0].id;
+  check('...a Livery trial worn while it lasts', t0.ok && W0.L.trialLivery() === lid && W0.Meta.ownsLivery(lid));
+  W0.clock.now += 3 * 86400e3 + 1000;
+  check('...and gone after three days', W0.L.trialLivery() === '' && !W0.Meta.ownsLivery(lid) && W0.Meta.livery().id !== lid);
   const next = L.shopItems(W.clock.now + 7 * 86400e3);
   check('the items turn over with the UTC week', next[1].id !== m.items[1].id && next[2].hours !== m.items[2].hours);
   check('nothing to buy without the medals', !L.buyShop(1).ok && !p.liveops.shop.bought[1]);
@@ -1009,9 +1019,10 @@ function testMedalShop() {
   const r3 = L.buyShop(3);
   check('a drive, kept for later', r3.ok && p.liveops.drives === 1);
   const r0 = L.buyShop(0), tid = m.items[0].id;
-  check('a three-day trial: worn while it lasts', r0.ok && L.trialLivery() === tid && M.ownsLivery(tid));
+  check('a three-day trial: the pack is wearable while it lasts, never owned', r0.ok && L.trialPack() === tid && Pk.wearable(tid) && !Pk.owned(tid) && !M.hasEntitlement('pack_' + tid), { r0, tid });
+  check('...and the station can wear it', Pk.applyTown(tid).ok && Pk.town() === tid);
   W.clock.now += 3 * 86400e3 + 1000;
-  check('...and gone after three days', L.trialLivery() === '' && !M.ownsLivery(tid) && M.livery().id !== tid);
+  check('...and gone after three days (the station is bare again)', L.trialPack() === '' && !Pk.wearable(tid) && Pk.town() === '' && !Pk.owned(tid));
   // a clock set back: the shop stays shut, nothing bought twice
   const W2 = liveWorld({ extra: [STUB_BATTLE] }); W2.G('Battle').medals = 500; W2.L.buyShop(3);
   W2.clock.now -= 8 * 86400e3;
@@ -1020,6 +1031,31 @@ function testMedalShop() {
   W2.clock.now += 16 * 86400e3;
   check('the next week opens afresh', W2.L.medalShop().open && W2.L.buyShop(3).ok && W2.Meta.profile.liveops.drives === 2);
   check('a trial clock set before it began ends it', (() => { W2.G('Battle').medals = 500; W2.L.buyShop(0); W2.clock.now -= 86400e3; return W2.L.trialLivery() === ''; })());
+}
+// ------------------------------------------------------------ theme packs in Port Solace (packs.js, liveops.js /*ps*/)
+function testPacks() {
+  sec('LiveOps 7b. Theme packs: the pass keeps its Antimatter, the calendar gives a pack, an old save gets its fields');
+  // the paid season pass's last step pays exactly what it paid before Port Solace had packs: its 30 Antimatter, no pack
+  const W = liveWorld({ start: Date.UTC(2026, 11, 16, 12), extra: [STUB_BATTLE] }), L = W.L, M = W.Meta, p = M.profile, Pk = W.G('Packs');
+  check('packs are on in the harness as in the game (27 packs)', Pk.on() && Pk.list().length === 27, Pk.list().length);
+  check('the pass\'s last step is still Antimatter (30) and names no pack', JSON.stringify(L.passReward(30, '2026-12')) === JSON.stringify({ passPack: true, am: 30 }) && L.season().pass.packName === null && L.PAID_LANE.am === 120);
+  M.grantEntitlement('pass_2026_12', { mode: 'test' });
+  p.liveops.month.pts = 30 * L.STEP_PTS; W.clock.now += 5000; W.tickL();
+  const am0 = M.am, pk = L.seasonPack('2026-12'), g = L.claimPass(30);
+  check('claiming it pays 30 Antimatter, no pack, nothing queued for the account', !!g && g.am === 30 && !g.pack && M.am - am0 === 30 && !Pk.owned(pk) && p.entitlements.packSync.length === 0 && p.liveops.month.ppaid.am === 30, { g, am: M.am - am0, pk });
+  // the calendar: milestone 5 gives a pack the player could earn anyway (the first reward pack not owned), not its 5 Antimatter
+  const W2 = liveWorld(), L2 = W2.L, M2 = W2.Meta, P2 = W2.G('Packs');
+  M2.profile.liveops.week.prog = 10000;   // the week's points past its last milestone (a tick would recount them from play)
+  const want = P2.list().find(x => x.source === 'reward' && x.earn && !P2.owned(x.id)), am2 = M2.am, g5 = L2.claimMilestone(4);
+  check('milestone 5 gives a theme pack instead of its 5 Antimatter', !!g5 && g5.pack === want.name && g5.am === 0 && M2.am === am2 && P2.owned(want.id), { g5, want: want && want.id });
+  check('...told to the account at the next sign-in (packSync, pay reward)', M2.profile.entitlements.packSync.some(x => x.id === want.id && x.pay === 'reward'));
+  // an old save (from before packs) loads and gets its pack fields; a pack it owned stays owned
+  const W3 = liveWorld({ noPacks: true }), M3 = W3.Meta;
+  M3.grantEntitlement('pack_ocean', { mode: 'keepsake', keepsake: true });
+  const old = JSON.parse(M3.export()); delete old.settings.pack; delete old.entitlements.packSync;
+  const W4 = liveWorld(), M4 = W4.Meta, P4 = W4.G('Packs'), imp = M4.import(JSON.stringify(old));
+  check('an old save loads and gets its pack fields', imp.ok && M4.profile.settings.pack === '' && Array.isArray(M4.profile.entitlements.packSync) && M4.profile.entitlements.packSync.length === 0, imp);
+  check('...a pack it already owned is still owned and can be worn', P4.owned('ocean') && P4.applyTown('ocean').ok && M4.profile.settings.pack === 'ocean');
 }
 function testLiveOpsCaps() {
   sec('LiveOps 5. Caps, a clock set back, and the save (fix-up, import, other devices)');
@@ -2894,7 +2930,7 @@ async function testLeaguesReview() {
   const tests = [testNewProfileAndTutorial, testHoppers, testOffline, testExpeditions, testMissions, testDaily, testRanks, testSectors, testExportImportAndReset, testMigration, testV1Sim, testStore, testConvoyAndMisc, testShippedPreset, testPlots, testAchievements, testLiveries, testMigrateScript, testImportPage, testGifts, testTreasuryStore, testRecovery, testBattleModes, testFort];
   tests.push(testColonies, testColonyDay, testColonyReview);
   tests.push(testPuzzle, testPuzzleCap, testColoniesV2);   // realms-1218: js/puzzle.js, colonies v2
-  tests.push(testLiveOpsCalendar, testLiveOpsDays, testLiveOpsWeeks, testLiveOpsSeason, testLiveOpsCaps, testSeasonPass, testMedalShop, testLiveOpsSprint);   // js/liveops.js
+  tests.push(testLiveOpsCalendar, testLiveOpsDays, testLiveOpsWeeks, testLiveOpsSeason, testLiveOpsCaps, testSeasonPass, testMedalShop, testPacks, testLiveOpsSprint);   // js/liveops.js
   tests.push(testLeagues, testLeaguesReview);   // js/leagues.js (LEAGUES.md)
   for (const t of tests) {
     try { await t(); } catch (e) { results.fail++; results.failures.push(`${t.name}: threw ${e && e.stack}`); console.log(`  THREW ${e && e.stack}`); }
