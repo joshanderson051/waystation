@@ -2197,9 +2197,9 @@ const UI = {
       sh.offers.busy = true;
       StoreAdapter.offers(!!o.force).then(r => {
         sh.offers.busy = false;
-        // Theme packs (ids pack_* and packs_*) are sold by the shared store for the Build the Ages worlds. Port Solace has no
-        // way to show or wear one yet, so its shop leaves them out rather than sell what cannot be used here.
-        if (r && r.ok) { sh.offers.list = (r.offers || []).filter(x => !/^packs?_/.test(x.id)); sh.offers.why = null; } else { sh.offers.why = (r && r.why) || 'error'; if (r && r.why === 'no-backend') sh.offers.on = false; }
+        // Theme packs (ids pack_* and packs_*): Packs.offers keeps the ones this build may sell and the player can still use
+        // (packs.js); without packs.js the shop leaves them all out, as it did before a station could wear one.
+        if (r && r.ok) { sh.offers.list = (typeof Packs !== 'undefined' && Packs.offers ? Packs.offers(r.offers || []) : (r.offers || []).filter(x => !/^packs?_/.test(x.id))); sh.offers.why = null; }   /*pk*/ else { sh.offers.why = (r && r.why) || 'error'; if (r && r.why === 'no-backend') sh.offers.on = false; }
         redraw();
       });
     }

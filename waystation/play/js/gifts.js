@@ -288,6 +288,7 @@ const Gifts = (() => {
   const ITEM_NAMES = { sector_pass: 'Sector Pass', founder: 'Founder\'s Charter', liveries: 'Sector Liveries' };
   function itemName(id) {
     try { if (typeof Store !== 'undefined' && Store && typeof Store.item === 'function') { const e = Store.item(id); if (e && e.title) return String(e.title); } } catch (e) { /* the table */ }
+    if (typeof Packs !== 'undefined' && Packs.itemName && Packs.itemName(id)) return Packs.itemName(id);   // a theme pack
     return ITEM_NAMES[id] || id;
   }
   const moneyOf = g => int(g.money != null ? g.money : g.credits, MAX_CREDITS * 100);

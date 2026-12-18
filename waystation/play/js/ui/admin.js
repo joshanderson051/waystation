@@ -135,6 +135,7 @@ const Admin = (() => {
       row('Timers', [['finish', 'Finish builds and clearings'], ['exp', 'Return expeditions']]) +
       row('Banks', [['fill', 'Fill every bank']]) +
       row('Progress', [['xp:300', '+300 XP'], ['rep:1', '+1 reputation'], ['sectors', 'Unlock all sectors'], ['daily', 'Daily claimable']]) +
+      (typeof Packs !== 'undefined' && Packs && has(Packs, 'adminUnlockAll') ? row('Theme packs', [['packs', 'Unlock all packs']]) : '') +
       row('Store', [['store:sandbox', 'Force test mode'], ['store:stripe', 'Force live mode'], ['store:clear', 'Page setting']]) +
       row('Session', [['lock', 'Lock admin', 'danger']]) +
       `<p class="fine" id="adm-status">${statusLine()}</p>`;
@@ -176,6 +177,7 @@ const Admin = (() => {
         if (has(Meta, 'tick')) Meta.tick(now);
         toast(k ? `${k} timer${k === 1 ? '' : 's'} finished` : 'Nothing was building', k ? 'good' : 'info'); break;
       }
+      case 'packs': { const k = typeof Packs !== 'undefined' && has(Packs, 'adminUnlockAll') ? Packs.adminUnlockAll() : 0; toast(k ? `${k} theme pack${k === 1 ? '' : 's'} unlocked (this game only). Open the Collection to see them` : 'Every pack is already unlocked', k ? 'good' : 'info'); break; }
       case 'exp': {
         const L = (p.expeditions && p.expeditions.list) || []; let k = 0;
         for (const e of L) if (e.status === 'out') { e.endsAt = now - 1; k++; }

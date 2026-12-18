@@ -277,7 +277,9 @@ const LiveOps = (() => {
     let wantAM = reward.am || 0;
     if (reward.passPack) {
       const id = seasonPack(M.key);
-      if (packsOn()) { try { const pk = Packs.byId(id); if (pk && !Packs.owned(id) && Packs.grantPass(id, true)) { out.pack = pk.name || id; wantAM = 0; } } catch (e) { /* the Antimatter instead */ } }
+      // /*ps*/ Port Solace's pass was sold with this step paying its Antimatter (PASS_PACK_AM) while it had no packs. It keeps
+      // paying exactly that, packs or not, so a pass already bought gives what it was sold with (boss, 2026-12-18).
+      if (packsOn() && !IS_PS) { try { const pk = Packs.byId(id); if (pk && !Packs.owned(id) && Packs.grantPass(id, true)) { out.pack = pk.name || id; wantAM = 0; } } catch (e) { /* the Antimatter instead */ } }
     }
     if (reward.livery) { const d = LIVERIES.find(l => l.id === reward.livery); if (d && giveLivery(d.id, 'pass')) out.livery = d.name; else wantAM = 5; }   // already had it: a little Antimatter instead
     if (reward.drives) { L.drives = Math.min(99, (L.drives | 0) + reward.drives); out.drives = reward.drives; led.drives += reward.drives; }
@@ -307,7 +309,7 @@ const LiveOps = (() => {
   // For players who never pay: what battles earn (Battle.medals) buys a theme pack to try for three days, a Livery for good,
   // hours of income and a Muster drive. The items turn over with the UTC week (weekNo); each can be bought once a week. Its
   // week key only moves forward, as the calendar's do: a clock set back keeps the shop shut until it catches up, so a week
-  // never opens twice. Port Solace has no theme packs: its first item is a Livery to try for three days instead.
+  // never opens twice. A game without theme packs tries a Livery for three days instead (Port Solace before it had packs).
   const TRIAL_MS = 3 * DAY;
   const SHOP_PRICE = { trial: 15, livery: 60, drive: 12 };   // income: 6 + 6 per hour
   const INCOME_HOURS = [2, 3, 4];
@@ -773,7 +775,7 @@ const LiveOps = (() => {
       pass: { owned, plus: !!M.plus, plusOwned: ent(passItem(M.key, true)), item: passItem(M.key), pack: seasonPack(M.key), packName: passPackName(M.key), liveries: PASS_LIVERY_STEPS.map(s => passLiveryFor(M.key, s).name), paid: Object.assign({}, M.ppaid), drives: (L.drives | 0), driveName: DRIVE() } };
   }
   function passPackName(key) {
-    if (!packsOn()) return null;
+    if (!packsOn() || IS_PS) return null;   /*ps*/ // the pass's last step stays its Antimatter in Port Solace (payPass)
     try { const p = Packs.byId(seasonPack(key)); return p && !Packs.owned(p.id) ? p.name : null; } catch (e) { return null; }
   }
 

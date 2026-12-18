@@ -46,6 +46,9 @@ const Engine = (() => {
       ST.onFrame(dt => EngineSpace.update(dt));
       ST.onFrame(dt => EngineWorld.update(dt));
       ST.onFrame(dt => EngineTraffic.update(dt));
+      // theme packs: engine/dress.js arrives after the title is up (main.js loadPacks), so it is looked for each frame
+      let dressUp = false;
+      ST.onFrame(dt => { if (typeof EngineDress === 'undefined') return; if (!dressUp) { dressUp = true; EngineDress.init(); } EngineDress.update(dt); });
       ST.onFrame(dt => EngineFX.update(dt));
       ST.onFrame(dt => EnginePost.update(dt));
       ST.onFrame(dt => EngineInput.update(dt));

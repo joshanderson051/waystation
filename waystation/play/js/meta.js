@@ -49,8 +49,8 @@ const Meta = {
       daily: { streak: 0, lastClaimAt: 0, lastClaimKey: null },
       expeditions: { list: [], nextId: 1, charts: {}, runs: {} },
       achievements: { completed: {}, claimed: {} },           // A1.3: id -> tiers reached / tiers claimed (0..3)
-      entitlements: { owned: {}, history: [], liveries: [], titles: [], tokens: { livery: 0 }, sectorPass: false, redeemed: [] },   // redeemed: sector liveries bought with a livery token (A5)
-      settings: { sound: true, music: true, sfxVolume: 0.8, musicVolume: 0.5, reducedMotion: null, perf: null, livery: 'default' },
+      entitlements: { owned: {}, history: [], liveries: [], titles: [], tokens: { livery: 0 }, sectorPass: false, redeemed: [], packSync: [] },   /*pk*/ // packSync: theme packs won or bought here that the account has not been told of yet (packs.js)   // redeemed: sector liveries bought with a livery token (A5)
+      settings: { sound: true, music: true, sfxVolume: 0.8, musicVolume: 0.5, reducedMotion: null, perf: null, livery: 'default', pack: '' },   /*pk*/ // pack: the theme pack on the whole station, '' for none
       stats: { collects: 0, collectedCredits: 0, transmissions: 0, expeditionsLaunched: 0, expeditionsClaimed: 0, discoveries: 0,
         buildsPlaced: 0, buildsDone: 0, upgrades: 0, skips: 0, amEarned: 0, amSpent: 0, amBought: 0, convoyServed: 0, servedTotal: 0,
         instantBuilds: 0, sectorsUnlocked: 0, dailyClaims: 0, missionsClaimed: 0,
@@ -92,6 +92,9 @@ const Meta = {
     // FEEL-1215 review: when the last welcome-back gift was given; a save from before it (or a broken value) has had none
     if (!(typeof p.welcomeAt === 'number' && Number.isFinite(p.welcomeAt) && p.welcomeAt >= 0)) p.welcomeAt = 0;
     if (typeof p.settings.livery !== 'string' || !p.settings.livery) p.settings.livery = 'default';
+    /*pk*/ // theme packs (packs.js): a save from before them wears none; a module's own pack is cells[r,c].pack, absent until set
+    if (typeof p.settings.pack !== 'string') p.settings.pack = '';
+    if (!Array.isArray(p.entitlements.packSync)) p.entitlements.packSync = [];
     for (const id in p.sectors) { const st = Sim.sanitize(p.sectors[id]); if (!st) delete p.sectors[id]; else st.sector = SECTORS[id] ? id : st.sector; }
     if (!p.sectors[p.activeSector]) p.activeSector = p.sectors.home ? 'home' : Object.keys(p.sectors)[0];
     if (!p.activeSector) { p.sectors.home = Sim.makeState('home'); p.activeSector = 'home'; }

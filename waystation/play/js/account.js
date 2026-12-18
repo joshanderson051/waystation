@@ -814,6 +814,7 @@ const Account = (() => {
     treasury: () => treasuryCall('/treasury'),                                   // -> {ok, gold, hours, items, log}
     deposit: body => treasuryCall('/treasury/deposit', body),                    // {game, playerId, sessionId | sandbox} -> {ok, deposited, treasury, duplicate?}
     withdraw: body => treasuryCall('/treasury/withdraw', body),                  // {game, playerId, gold, hours} -> {ok, giftId, treasury}
+    pack: body => treasuryCall('/treasury/pack', body),                          // {game, playerId, pack, pay} -> {ok, item, treasury, duplicate?}   /*pk*/ theme packs (packs.js)
     battleMe: () => battleCall('/battle/me'),                                     // -> {ok, trophies, best, league, wins, losses, shieldUntil, season, rewards, log}   /*bt:account*/
     battleBase: body => battleCall('/battle/base', { method: 'PUT', body }),      // {playerId, name, base}
     battleMatch: body => battleCall('/battle/match', { method: 'POST', body }),   // {playerId, skip} -> {ok, matchId, seed, core, opponent, base, win, lose, expiresAt}
