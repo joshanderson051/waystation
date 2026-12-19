@@ -1366,6 +1366,7 @@ const UI = {
     h += `<div class="menu-rows">`;
     h += row('daily', 'calendar', 'Daily reward', daily ? (daily.claimable ? '<span class="chip amber" data-shape="up">Ready</span>' : 'Claimed today') : '');
     if (typeof LiveOpsPanel !== 'undefined') h += LiveOpsPanel.menuRow(row);   /*lo:menu*/
+    if (typeof Leagues !== 'undefined' && Leagues.visible()) h += row('league', 'people', 'League', Leagues.menuMeta());   /*lg:menu*/ // leagues of towns (leagues.js): only once the service says they are on
     h += row('pause', s.speed ? 'pause' : 'play', s.speed ? 'Pause the station' : 'Resume the station', s.speed ? '' : '<span class="chip warn" data-shape="sq">Paused</span>');
     if (cloud && !cloud.hidden) { const CLOUD_WORD = { 'signed-out': this.signInRequired() ? 'Sign in' : `Sign up +${this.ACCOUNT_BONUS}`, synced: 'Saved to your account', dirty: 'Pending', syncing: 'Syncing', offline: 'Offline', error: 'Error' }; h += row('cloud', 'cloud', 'Cloud save', esc(CLOUD_WORD[cloud.dataset.state] || '')); }
     if (has(Sim, 'recruitInfo')) { const r = Sim.recruitInfo(); if (r && r.why !== 'nobody') h += row('recruit', 'people', esc(this.recruitLabels().short), r.ok ? `<span class="chip good" data-shape="up">Ready</span>` : r.why === 'cooldown' ? `${Fmt.n(Math.ceil(r.wait))} d` : r.why === 'full' ? 'Homes full' : ''); }
@@ -1387,7 +1388,7 @@ const UI = {
       const r = e.target.closest('[data-go]'); if (!r) return;
       const go = r.dataset.go;
       Overlays.closeSheet();
-      if (go === 'pause') this.togglePause(); else if (go === 'cloud') this.openAccountSettings(); else this.nextUpGo(go);
+      if (go === 'pause') this.togglePause(); else if (go === 'cloud') this.openAccountSettings(); else if (go === 'league' && typeof Leagues !== 'undefined') Leagues.open(this); else this.nextUpGo(go);
     });
   },
   // the menu's readouts and countdowns follow the status bar while it is open (called from tick)
@@ -2196,9 +2197,9 @@ const UI = {
       sh.offers.busy = true;
       StoreAdapter.offers(!!o.force).then(r => {
         sh.offers.busy = false;
-        // Theme packs (ids pack_* and packs_*) are sold by the shared store for the Build the Ages worlds. Port Solace has no
-        // way to show or wear one yet, so its shop leaves them out rather than sell what cannot be used here.
-        if (r && r.ok) { sh.offers.list = (r.offers || []).filter(x => !/^packs?_/.test(x.id)); sh.offers.why = null; } else { sh.offers.why = (r && r.why) || 'error'; if (r && r.why === 'no-backend') sh.offers.on = false; }
+        // Theme packs (ids pack_* and packs_*): Packs.offers keeps the ones this build may sell and the player can still use
+        // (packs.js); without packs.js the shop leaves them all out, as it did before a station could wear one.
+        if (r && r.ok) { sh.offers.list = (typeof Packs !== 'undefined' && Packs.offers ? Packs.offers(r.offers || []) : (r.offers || []).filter(x => !/^packs?_/.test(x.id))); sh.offers.why = null; }   /*pk*/ else { sh.offers.why = (r && r.why) || 'error'; if (r && r.why === 'no-backend') sh.offers.on = false; }
         redraw();
       });
     }

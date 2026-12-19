@@ -808,8 +808,10 @@ function economyTable() {
 // All UTC: the instants below are UTC, and one check runs the calendar in other time zones in child processes.
 const LIVEOPS_SRC = { f: 'liveops.js', code: fs.readFileSync(path.join(ROOT, 'liveops.js'), 'utf8') };
 const MON = Date.UTC(2026, 11, 14, 12, 0, 0);               // Monday 14 December 2026, 12:00 UTC (a weekly-specials week)
+// The theme packs (packs-data.js, packs.js), loaded as the game loads them since Port Solace has packs; noPacks: a game without
+const PACKS_SRC = ['packs-data.js', 'packs.js'].map(f => ({ f, code: fs.readFileSync(path.join(ROOT, f), 'utf8') }));
 function liveWorld(o = {}) {
-  const W = makeWorld(Object.assign({}, o, { seed: 77, start: o.start || MON, extra: [LIVEOPS_SRC].concat(o.extra || []) }));
+  const W = makeWorld(Object.assign({}, o, { seed: 77, start: o.start || MON, extra: (o.noPacks ? [] : PACKS_SRC).concat([LIVEOPS_SRC], o.extra || []) }));
   const M = W.Meta; M.init();
   W.L = W.G('LiveOps');
   if (o.rank !== 1) { M.profile.rank.xp = 300; M.profile.rank.level = 2; }
@@ -997,7 +999,15 @@ function testMedalShop() {
   const W = liveWorld({ extra: [STUB_BATTLE] }), L = W.L, M = W.Meta, p = M.profile, B = W.G('Battle');
   let m = L.medalShop();
   check('four items: a trial, a Livery, hours of income and a drive', m.open && m.items.map(x => x.kind).join() === 'trial,livery,income,drive', m.items.map(x => x.kind));
-  check('Port Solace (no packs) tries a Livery for three days', m.items[0].what === 'livery' && !!m.items[0].id, m.items[0]);
+  const Pk = W.G('Packs');
+  check('Port Solace (with packs) tries a theme pack it does not own for three days', m.items[0].what === 'pack' && !!Pk.byId(m.items[0].id) && !Pk.owned(m.items[0].id) && /pack, 3 days$/.test(m.items[0].name), m.items[0]);
+  const W0 = liveWorld({ extra: [STUB_BATTLE], noPacks: true }), m0 = W0.L.medalShop();
+  check('a game without packs tries a Livery for three days instead', m0.items[0].what === 'livery' && !!m0.items[0].id, m0.items[0]);
+  W0.G('Battle').medals = 500;
+  const t0 = W0.L.buyShop(0), lid = m0.items[0].id;
+  check('...a Livery trial worn while it lasts', t0.ok && W0.L.trialLivery() === lid && W0.Meta.ownsLivery(lid));
+  W0.clock.now += 3 * 86400e3 + 1000;
+  check('...and gone after three days', W0.L.trialLivery() === '' && !W0.Meta.ownsLivery(lid) && W0.Meta.livery().id !== lid);
   const next = L.shopItems(W.clock.now + 7 * 86400e3);
   check('the items turn over with the UTC week', next[1].id !== m.items[1].id && next[2].hours !== m.items[2].hours);
   check('nothing to buy without the medals', !L.buyShop(1).ok && !p.liveops.shop.bought[1]);
@@ -1009,9 +1019,10 @@ function testMedalShop() {
   const r3 = L.buyShop(3);
   check('a drive, kept for later', r3.ok && p.liveops.drives === 1);
   const r0 = L.buyShop(0), tid = m.items[0].id;
-  check('a three-day trial: worn while it lasts', r0.ok && L.trialLivery() === tid && M.ownsLivery(tid));
+  check('a three-day trial: the pack is wearable while it lasts, never owned', r0.ok && L.trialPack() === tid && Pk.wearable(tid) && !Pk.owned(tid) && !M.hasEntitlement('pack_' + tid), { r0, tid });
+  check('...and the station can wear it', Pk.applyTown(tid).ok && Pk.town() === tid);
   W.clock.now += 3 * 86400e3 + 1000;
-  check('...and gone after three days', L.trialLivery() === '' && !M.ownsLivery(tid) && M.livery().id !== tid);
+  check('...and gone after three days (the station is bare again)', L.trialPack() === '' && !Pk.wearable(tid) && Pk.town() === '' && !Pk.owned(tid));
   // a clock set back: the shop stays shut, nothing bought twice
   const W2 = liveWorld({ extra: [STUB_BATTLE] }); W2.G('Battle').medals = 500; W2.L.buyShop(3);
   W2.clock.now -= 8 * 86400e3;
@@ -1020,6 +1031,31 @@ function testMedalShop() {
   W2.clock.now += 16 * 86400e3;
   check('the next week opens afresh', W2.L.medalShop().open && W2.L.buyShop(3).ok && W2.Meta.profile.liveops.drives === 2);
   check('a trial clock set before it began ends it', (() => { W2.G('Battle').medals = 500; W2.L.buyShop(0); W2.clock.now -= 86400e3; return W2.L.trialLivery() === ''; })());
+}
+// ------------------------------------------------------------ theme packs in Port Solace (packs.js, liveops.js /*ps*/)
+function testPacks() {
+  sec('LiveOps 7b. Theme packs: the pass keeps its Antimatter, the calendar gives a pack, an old save gets its fields');
+  // the paid season pass's last step pays exactly what it paid before Port Solace had packs: its 30 Antimatter, no pack
+  const W = liveWorld({ start: Date.UTC(2026, 11, 16, 12), extra: [STUB_BATTLE] }), L = W.L, M = W.Meta, p = M.profile, Pk = W.G('Packs');
+  check('packs are on in the harness as in the game (27 packs)', Pk.on() && Pk.list().length === 27, Pk.list().length);
+  check('the pass\'s last step is still Antimatter (30) and names no pack', JSON.stringify(L.passReward(30, '2026-12')) === JSON.stringify({ passPack: true, am: 30 }) && L.season().pass.packName === null && L.PAID_LANE.am === 120);
+  M.grantEntitlement('pass_2026_12', { mode: 'test' });
+  p.liveops.month.pts = 30 * L.STEP_PTS; W.clock.now += 5000; W.tickL();
+  const am0 = M.am, pk = L.seasonPack('2026-12'), g = L.claimPass(30);
+  check('claiming it pays 30 Antimatter, no pack, nothing queued for the account', !!g && g.am === 30 && !g.pack && M.am - am0 === 30 && !Pk.owned(pk) && p.entitlements.packSync.length === 0 && p.liveops.month.ppaid.am === 30, { g, am: M.am - am0, pk });
+  // the calendar: milestone 5 gives a pack the player could earn anyway (the first reward pack not owned), not its 5 Antimatter
+  const W2 = liveWorld(), L2 = W2.L, M2 = W2.Meta, P2 = W2.G('Packs');
+  M2.profile.liveops.week.prog = 10000;   // the week's points past its last milestone (a tick would recount them from play)
+  const want = P2.list().find(x => x.source === 'reward' && x.earn && !P2.owned(x.id)), am2 = M2.am, g5 = L2.claimMilestone(4);
+  check('milestone 5 gives a theme pack instead of its 5 Antimatter', !!g5 && g5.pack === want.name && g5.am === 0 && M2.am === am2 && P2.owned(want.id), { g5, want: want && want.id });
+  check('...told to the account at the next sign-in (packSync, pay reward)', M2.profile.entitlements.packSync.some(x => x.id === want.id && x.pay === 'reward'));
+  // an old save (from before packs) loads and gets its pack fields; a pack it owned stays owned
+  const W3 = liveWorld({ noPacks: true }), M3 = W3.Meta;
+  M3.grantEntitlement('pack_ocean', { mode: 'keepsake', keepsake: true });
+  const old = JSON.parse(M3.export()); delete old.settings.pack; delete old.entitlements.packSync;
+  const W4 = liveWorld(), M4 = W4.Meta, P4 = W4.G('Packs'), imp = M4.import(JSON.stringify(old));
+  check('an old save loads and gets its pack fields', imp.ok && M4.profile.settings.pack === '' && Array.isArray(M4.profile.entitlements.packSync) && M4.profile.entitlements.packSync.length === 0, imp);
+  check('...a pack it already owned is still owned and can be worn', P4.owned('ocean') && P4.applyTown('ocean').ok && M4.profile.settings.pack === 'ocean');
 }
 function testLiveOpsCaps() {
   sec('LiveOps 5. Caps, a clock set back, and the save (fix-up, import, other devices)');
@@ -2642,12 +2678,260 @@ function testColoniesV2() {
   check('saved and loaded: the won colony, its stamp and the counters', y2 && y2.won === x.won && W2.Meta.profile.colonies.stats.taken === 1 && W2.Meta.profile.colonies.stats.attacks === 3);
 }
 
+// ============================================================ leagues of towns, the game's side (js/leagues.js, LEAGUES.md)
+const LEAGUES_SRC = { f: 'leagues.js', code: fs.readFileSync(path.join(ROOT, 'leagues.js'), 'utf8') };
+async function testLeagues() {
+  sec('leagues: weekly counting in the save, the Monday reset, old and newer saves, the off state');
+  const MON0 = Date.UTC(2026, 11, 14, 0, 0, 0);                    // a Monday 00:00 UTC
+  const lw = makeWorld({ start: MON0 + 3 * DAY + 5 * HOUR, extra: [LEAGUES_SRC] });
+  const Lg = lw.G('Leagues');
+  check('the week id is the Monday, as the server counts it', Lg.weekOf(MON0 + 3 * DAY) === '2026-12-14' && Lg.weekOf(MON0 - 1) === '2026-12-07' && Lg.weekOf(MON0) === '2026-12-14' && Lg.weekOf(MON0 + 7 * DAY - 1) === '2026-12-14');
+  check('the week starts at Monday 00:00 UTC', Lg.weekStart(MON0 + 2 * DAY + 123) === MON0);
+  check('no window: nothing is asked and nothing shows', Lg.status === 'unknown' && Lg.visible() === false);
+
+  // an old save, made before leagues: it loads unchanged and counting starts from that moment
+  const old = makeWorld({ start: MON0 + 3 * DAY });
+  old.Meta.init(); old.Meta.profile.stats.buildsDone = 7; old.Meta.profile.stats.collects = 30; old.Meta.save();
+  const before = old.storage.getItem('portsolace.profile.v2');
+  const clock = { now: MON0 + 3 * DAY + HOUR };
+  const W1 = makeWorld({ storage: old.storage, clock, extra: [LEAGUES_SRC] }); W1.Meta.init();
+  const L1 = W1.G('Leagues'), P1 = () => W1.Meta.profile;
+  check('an old save loads with its own counters untouched', P1().stats.buildsDone === 7 && P1().stats.collects === 30 && JSON.parse(before).league === undefined);
+  let c = L1.counts(clock.now);
+  check('an old save starts the week at zero (nothing from before is counted)', c && c.week === '2026-12-14' && c.counts.build === 0 && c.counts.collect === 0 && c.counts.voyage === 0 && c.counts.colony === 0, c);
+  check('nothing in the counts is a battle', c && Object.keys(c.counts).join() === 'build,collect,voyage,colony');
+  // play: two builds (one an upgrade), five collections, one expedition
+  P1().stats.buildsDone += 1; P1().stats.upgrades = (P1().stats.upgrades | 0) + 1; P1().stats.collects += 5; P1().stats.expeditionsLaunched = (P1().stats.expeditionsLaunched | 0) + 1;
+  c = L1.counts(clock.now);
+  check('builds and upgrades, collections and expeditions are counted', c.counts.build === 2 && c.counts.collect === 5 && c.counts.voyage === 1, c.counts);
+  W1.Meta.save();
+  // reload: the same totals, not twice
+  const W2 = makeWorld({ storage: old.storage, clock, extra: [LEAGUES_SRC] }); W2.Meta.init();
+  const c2 = W2.G('Leagues').counts(clock.now);
+  check('a reload counts nothing twice', c2.counts.build === 2 && c2.counts.collect === 5 && c2.counts.voyage === 1, c2.counts);
+  // offline catch-up: the game shut for hours; whatever settled while away is counted once, and a second load adds nothing
+  clock.now += 5 * HOUR; W2.Meta.tick(clock.now); W2.Meta.profile.stats.buildsDone += 1; W2.Meta.save();
+  const W3 = makeWorld({ storage: old.storage, clock, extra: [LEAGUES_SRC] }); W3.Meta.init();
+  const c3 = W3.G('Leagues').counts(clock.now), c3b = W3.G('Leagues').counts(clock.now);
+  check('offline catch-up counts a finished build once, and asking again adds nothing', c3.counts.build === 3 && c3b.counts.build === 3, c3.counts);
+  // the week and its base, in the save
+  const W3P = W3.Meta.profile, was = W3P.stats.collects;
+  check('the save keeps the week and its base', W3P.league && W3P.league.v === 1 && W3P.league.week === '2026-12-14' && W3P.league.base.build === 7);
+  // the Monday reset
+  clock.now = MON0 + 7 * DAY + 60e3;
+  const c4 = W3.G('Leagues').counts(clock.now);
+  check('the UTC Monday starts a new week at zero', c4.week === '2026-12-21' && c4.counts.build === 0 && c4.counts.collect === 0, c4);
+  W3P.stats.collects = was + 2;
+  check('and counts on from there', W3.G('Leagues').counts(clock.now).counts.collect === 2);
+  // a counter that went down (an older save brought back from the cloud) never counts below zero and restarts from there
+  W3P.stats.collects = 0;
+  const c5 = W3.G('Leagues').counts(clock.now);
+  check('a counter that went down counts zero, never negative', c5.counts.collect === 0);
+  W3P.stats.collects = 3;
+  check('...and counts again from there', W3.G('Leagues').counts(clock.now).counts.collect === 3);
+
+  // a save from a newer game: its league record is left exactly as it is and nothing is counted or sent
+  const nw = makeWorld({ storage: old.storage, clock, extra: [LEAGUES_SRC] }); nw.Meta.init();
+  nw.Meta.profile.league = { v: 2, week: '2026-12-21', base: { build: 1 }, extra: { keep: true } };
+  const snap = JSON.stringify(nw.Meta.profile.league);
+  check('a newer league record is not counted', nw.G('Leagues').counts(clock.now) === null);
+  check('...and is not changed', JSON.stringify(nw.Meta.profile.league) === snap);
+  nw.Meta.profile.league = 'something else';
+  check('a league field this game does not understand is left alone', nw.G('Leagues').counts(clock.now) === null && nw.Meta.profile.league === 'something else');
+  nw.Meta.profile.league = { v: 1, week: '2026-12-21', base: { build: 0, collect: 0, voyage: 0, colony: 0 }, later: 'kept' };
+  nw.G('Leagues').counts(clock.now);
+  check('fields added by a newer game of the same version are kept', nw.Meta.profile.league.later === 'kept');
+  // an older game (no leagues.js) loads a save with a league record and saves it back untouched
+  const og = makeWorld({ storage: old.storage, clock }); og.Meta.init();
+  og.Meta.profile.league = { v: 1, week: '2026-12-21', base: { build: 3, collect: 0, voyage: 0, colony: 0 } }; og.Meta.save();
+  const og2 = makeWorld({ storage: old.storage, clock }); og2.Meta.init();
+  check('an older game keeps the league record it does not know', og2.Meta.profile.league && og2.Meta.profile.league.base.build === 3);
+
+  // ---- the service: off, unreachable, signed out, reporting
+  const ACC = (answers, o = {}) => {
+    const calls = [];
+    const acc = {
+      available: o.available !== false, state: { signedIn: !!o.signedIn },
+      leagues: async (p, opts) => { calls.push({ p, body: opts && opts.body }); const a = answers[p]; return typeof a === 'function' ? a(opts) : a || { ok: false, code: 'offline', status: 0 }; },
+      leaguesProbe: async () => { calls.push({ p: 'probe' }); const a = answers.probe; return a || { ok: false, code: 'offline', status: 0 }; },
+      on() { return acc; },
+    };
+    return { acc, calls };
+  };
+  const mk = (answers, o) => {
+    const w = makeWorld({ storage: old.storage, clock, extra: [LEAGUES_SRC] }); w.Meta.init();
+    const a = ACC(answers, o); w.ctx.Account = a.acc;
+    if (o && o.session) w.ctx.sessionStorage = o.session;
+    return { w, L: w.G('Leagues'), calls: a.calls };
+  };
+  const OFF = { ok: false, code: 'leagues-off', status: 404, error: 'leagues-off' }, P_OFF = { ok: true, leagues: 'off' }, P_ON = { ok: true, leagues: 'on' };
+  const memSession = () => { const m = new Map(); return { getItem: k => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: k => m.delete(k) }; };
+  const sess = memSession();
+  let t = mk({ probe: P_OFF, me: OFF }, { signedIn: true, session: sess });
+  await t.L.probe(); await t.L.probe(); await t.L.report(true); await t.L.refresh();
+  check('leagues-off: one plain request (GET /health), then nothing is asked again', t.calls.length === 1 && t.calls[0].p === 'probe', t.calls);
+  check('leagues-off: no menu row', t.L.visible() === false && t.L.status === 'off' && t.L.menuMeta() === '');
+  t = mk({ probe: P_OFF, me: OFF }, { signedIn: true, session: sess });
+  await t.L.probe();
+  check('leagues-off is remembered for the session: the next page asks nothing', t.calls.length === 0 && t.L.visible() === false);
+  t = mk({ probe: P_OFF }, { signedIn: false });
+  await t.L.probe();
+  check('signed out and leagues-off: the same one request and no row', t.calls.length === 1 && t.calls[0].p === 'probe' && !t.L.visible());
+  t = mk({}, { signedIn: true, session: memSession() });
+  await t.L.probe(); await t.L.probe(); await t.L.report(true);
+  check('unreachable the first time: one request, no row, no retry', t.calls.length === 1 && !t.L.visible() && t.L.status === 'off');
+  t = mk({}, { signedIn: true, available: false });
+  await t.L.probe();
+  check('no account service in this build: nothing is asked', t.calls.length === 0 && !t.L.visible());
+  t = mk({ probe: P_ON }, { signedIn: false });
+  await t.L.probe();
+  check('signed out while leagues are on: the row shows (it offers to sign in)', t.L.visible() === true && t.calls.length === 1);
+
+  // reporting: signed in, in a league, only when a total changed, at most once a minute, never battles
+  const ME = { ok: true, week: { id: '2026-12-21', startsAt: MON0 + 7 * DAY, endsAt: MON0 + 14 * DAY }, league: { id: 'lg_x', name: 'Amber Harbour', emblem: 3, size: 2, max: 20, members: [], board: [], completed: 0, chests: [], signals: [] }, you: {}, rejoinAt: 0 };
+  let sent = [];
+  t = mk({ probe: P_ON, me: ME, report: o => { sent.push(o.body); return { ok: true, credited: {}, done: 0 }; } }, { signedIn: true, session: memSession() });
+  await t.L.probe();
+  check('leagues on and in a league: the row shows', t.L.visible() === true);
+  t.w.Meta.profile.league = undefined;
+  t.L.counts(clock.now);                                            // the week starts here
+  let r = await t.L.report();
+  check('nothing done yet: nothing is sent', r === null && sent.length === 0);
+  t.w.Meta.profile.stats.collects += 4;
+  r = await t.L.report();
+  check('a change is sent with the week id and the four kinds only', sent.length === 1 && sent[0].week === '2026-12-21' && sent[0].counts.collect === 4 && !('battle' in sent[0].counts) && typeof sent[0].playerId === 'string', sent[0]);
+  t.w.Meta.profile.stats.collects += 1;
+  await t.L.report();
+  check('within a minute: nothing more is sent', sent.length === 1);
+  clock.now += 62e3;
+  await t.L.report();
+  check('after a minute the new total is sent', sent.length === 2 && sent[1].counts.collect === 5);
+  clock.now += 62e3;
+  await t.L.report();
+  check('no change: nothing is sent', sent.length === 2);
+  check('the last total sent is kept in the save, so a reload does not send it again', t.w.Meta.profile.league.sent && t.w.Meta.profile.league.sent.counts.collect === 5);
+  // refusals
+  const tr = mk({ probe: P_ON, me: ME, report: { ok: false, code: 'city-too-small', status: 409, need: 3 } }, { signedIn: true, session: memSession() });
+  await tr.L.probe(); tr.w.Meta.profile.league = undefined; tr.L.counts(clock.now); tr.w.Meta.profile.stats.collects += 2;
+  await tr.L.report(); const n1 = tr.calls.length; clock.now += 62e3; await tr.L.report();
+  check('city-too-small: no new report for half an hour', tr.calls.length === n1 && tr.L._state.note && tr.L._state.note.need === 3);
+  const tq = mk({ probe: P_ON, me: ME, report: { ok: false, code: 'too-new', status: 409, readyAt: clock.now + 5 * HOUR } }, { signedIn: true, session: memSession() });
+  await tq.L.probe(); tq.w.Meta.profile.league = undefined; tq.L.counts(clock.now); tq.w.Meta.profile.stats.collects += 2;
+  await tq.L.report(); const n2 = tq.calls.length; clock.now += 2 * HOUR; await tq.L.report();
+  check('too-new: no new report until the account is old enough', tq.calls.length === n2);
+  const tl = mk({ probe: P_ON, me: ME, report: OFF }, { signedIn: true, session: memSession() });
+  await tl.L.probe(); tl.w.Meta.profile.league = undefined; tl.L.counts(clock.now); tl.w.Meta.profile.stats.collects += 2;
+  await tl.L.report(true);
+  check('leagues switched off later: the row goes and reporting stops', !tl.L.visible() && tl.L.status === 'off');
+  const ts = mk({ probe: P_ON, me: ME }, { signedIn: false, session: memSession() });
+  ts.L._state.status = 'on'; ts.L._state.me = ME; ts.w.Meta.profile.stats.collects += 2;
+  await ts.L.report(true);
+  check('signed out: nothing is sent', ts.calls.length === 0);
+}
+
+// leagues, review round: the server's week, a future week, a bad base, battle-only reports, the waits, the help rule,
+// escaping, the refusal notes, a failed list and a change of account
+async function testLeaguesReview() {
+  sec('leagues (review): the server week, a future week, bad bases, battles, the waits, help, escaping, notes, sign-out');
+  const MON0 = Date.UTC(2026, 11, 14, 0, 0, 0), clock = { now: MON0 + 2 * DAY + 3 * HOUR };
+  const base = makeWorld({ clock }); base.Meta.init(); base.Meta.profile.stats.buildsDone = 7; base.Meta.profile.stats.collects = 40; base.Meta.save();
+  const P_ON = { ok: true, leagues: 'on' };
+  const meOf = (week, extra) => Object.assign({ ok: true, week: { id: week, startsAt: Date.parse(week + 'T00:00:00Z'), endsAt: Date.parse(week + 'T00:00:00Z') + 7 * DAY },
+    league: { id: 'lg_x', name: 'Amber Harbour', emblem: 3, size: 2, max: 20, members: [{ seat: 1, name: 'Hill', points: 3 }, { seat: 2, name: null, points: 0, you: true }], board: [], completed: 4,
+      chests: [{ tier: 1, tasks: 4, hours: 1, reached: true, claimed: false }, { tier: 2, tasks: 8, hours: 2, reached: false, claimed: false }, { tier: 3, tasks: 12, hours: 4, reached: false, claimed: false }], signals: [] },
+    you: { done: {}, caps: {} }, rejoinAt: 0 }, extra || {});
+  const mk = (answers, signedIn = true) => {
+    const w = makeWorld({ storage: base.storage, clock, extra: [LEAGUES_SRC] }); w.Meta.init();
+    const calls = [];
+    w.ctx.Account = { available: true, state: { signedIn }, on() { return this; },
+      leagues: async (p, o) => { calls.push({ p, body: o && o.body, at: clock.now }); const a = answers[p]; return typeof a === 'function' ? a(o) : a || { ok: false, code: 'offline', status: 0 }; },
+      leaguesProbe: async () => { calls.push({ p: 'probe' }); return P_ON; } };
+    return { w, L: w.G('Leagues'), calls, P: () => w.Meta.profile, sent: () => calls.filter(c => c.p === 'report') };
+  };
+
+  // 1. the server's week is trusted once known; a future week in the save is dropped without a backlog
+  let t = mk({ me: meOf('2026-12-21') });
+  await t.L.probe();
+  check('the server\'s week id is used once /leagues/me has said it', t.L.counts(clock.now).week === '2026-12-21');
+  t = mk({ me: meOf('2026-12-14') });
+  t.P().league = { v: 1, week: '2027-01-04', base: { build: 0, collect: 0, voyage: 0, colony: 0 }, wins: 0 };
+  await t.L.probe();
+  const fut = t.L.counts(clock.now);
+  check('a future week in the save (a clock once ahead) is dropped, and nothing done before counts as one week', fut.week === '2026-12-14' && fut.counts.build === 0 && fut.counts.collect === 0, fut);
+  // 3. a missing or broken base counts from now, never the lifetime
+  t.P().league = { v: 1, week: '2026-12-14', base: { build: 'x', collect: null, voyage: -4 }, wins: 0 };
+  const bad = t.L.counts(clock.now);
+  check('a base that is not a number counts from now, not the whole lifetime', bad.counts.build === 0 && bad.counts.collect === 0 && bad.counts.voyage === 0, bad.counts);
+  t.P().stats.collects += 2;
+  check('...and counts on from there', t.L.counts(clock.now).counts.collect === 2);
+
+  // 2. a battle win alone is reported (without a battle count), still at most once a minute
+  t = mk({ me: meOf('2026-12-14'), report: { ok: true, credited: {}, done: { battle: 1 } } });
+  await t.L.probe();
+  t.P().battle = Object.assign(t.P().battle || {}, { wins: ((t.P().battle || {}).wins | 0) });
+  t.L.counts(clock.now);
+  check('nothing new: nothing sent', (await t.L.report()) === null && t.sent().length === 0);
+  t.P().battle.wins += 1;
+  await t.L.report();
+  check('a battle win alone is reported, with no battle count in it', t.sent().length === 1 && !('battle' in t.sent()[0].body.counts), t.sent());
+  t.P().battle.wins += 1;
+  await t.L.report();
+  check('a second win within the minute waits', t.sent().length === 1);
+  clock.now += 62e3; await t.L.report();
+  check('...and goes after it', t.sent().length === 2);
+  check('the server\'s weekly total from the report becomes the help shown', t.L._helped() === true);
+
+  // the waits after a refusal
+  const waits = async (answer, after, label, me) => {
+    const x = mk({ me: me || meOf('2026-12-14'), report: answer }); await x.L.probe(); x.L.counts(clock.now); x.P().stats.collects += 1;
+    await x.L.report(); const n = x.sent().length;
+    clock.now += after[0]; x.P().stats.collects += 1; await x.L.report();
+    const held = x.sent().length === n;
+    clock.now += after[1]; await x.L.report();
+    check(label, n === 1 && held && x.sent().length === 2, x.sent().length);
+    return x;
+  };
+  await waits({ ok: false, status: 429, code: 'http-429', retryAfter: 150 }, [100e3, 60e3], '429: no report before the time the server asked for, then one');
+  await waits({ ok: false, code: 'offline', status: 0 }, [4 * 60e3, 62e3], 'offline: the next report waits five minutes');
+  let srvWeek = '2026-12-14';   // the server moves to the next week; its /leagues/me then says so too
+  const wc = await waits(() => { srvWeek = '2026-12-21'; return { ok: false, status: 409, code: 'week-changed', week: srvWeek }; }, [9 * 60e3, 62e3], 'week-changed: reports wait ten minutes', () => meOf(srvWeek));
+  check('week-changed: the server\'s week is taken and counting starts afresh in it', wc.L.counts(clock.now).week === '2026-12-21');
+
+  // the refusal notes and the help rule, in the panel's markup
+  const small = mk({ me: meOf('2026-12-14'), report: { ok: false, status: 409, code: 'city-too-small', need: 3 } }); await small.L.probe(); small.L.counts(clock.now); small.P().stats.collects += 1; await small.L.report();
+  const smallMe = small.L.me;
+  check('city-too-small: the panel says the level needed', /reaches level 3/.test(small.L._view(smallMe)));
+  const young = mk({ me: meOf('2026-12-14'), report: { ok: false, status: 409, code: 'too-new', readyAt: clock.now + 5 * HOUR } }); await young.L.probe(); young.L.counts(clock.now); young.P().stats.collects += 1; await young.L.report();
+  check('too-new: the panel says the account must be a day old', /a day old/.test(young.L._view(young.L.me)));
+  const noHelp = small.L._view(smallMe);
+  check('a chest that is open but this account has not helped: "Help with one task first", no Claim', /Help with one task first/.test(noHelp) && !/data-lg="claim:1"/.test(noHelp));
+  check('...and no "Chest ready" in the menu', !/Chest ready/.test(small.L.menuMeta()));
+  smallMe.you.done = { battle: 1 };
+  check('help in any league this week (you.done) shows Claim and "Chest ready"', /data-lg="claim:1"/.test(small.L._view(smallMe)) && /Chest ready/.test(small.L.menuMeta()));
+  // escaping
+  const evil = '<img src=x onerror=alert(1)>';
+  const em = meOf('2026-12-14'); em.league.name = evil; em.league.members[0].name = evil; em.league.signals = [{ seat: 1, signal: 'hello' }];
+  const ev = small.L._view(em);
+  check('names from the server are escaped in the league view', !ev.includes('<img') && ev.includes('&lt;img'));
+  small.L._state.list = [{ id: '"><script>x</script>', name: evil, emblem: 99, size: 1, max: 20, completed: 0 }];
+  const fv = small.L._view({ league: null, rejoinAt: 0 });
+  check('names and ids in the list are escaped', !fv.includes('<img') && !fv.includes('<script>') && fv.includes('&lt;img'));
+  small.L._state.list = 'error';
+  const lf = small.L._view({ league: null, rejoinAt: 0 });
+  check('a list that could not be loaded says so, with Try again (not "no league has room")', /could not be loaded/.test(lf) && /data-lg="list"/.test(lf) && !/has room right now/.test(lf));
+  // 7. a change of account keeps nothing
+  const so = small.L._state; so.note = { kind: 'small', need: 3 }; so.nextAt = clock.now + HOUR; so.list = []; so.wk = '2026-12-14';
+  small.w.ctx.Account.state.signedIn = false; small.L._onAccount();
+  check('signing out clears the league, the waits, the notes, the list and the server week', so.me === null && so.note === null && so.nextAt === 0 && so.list === null && so.wk === null);
+}
+
 (async function main() {
   console.log(`Port Solace v2 sim-test  (${FILES.join(', ')})`);
   const tests = [testNewProfileAndTutorial, testHoppers, testOffline, testExpeditions, testMissions, testDaily, testRanks, testSectors, testExportImportAndReset, testMigration, testV1Sim, testStore, testConvoyAndMisc, testShippedPreset, testPlots, testAchievements, testLiveries, testMigrateScript, testImportPage, testGifts, testTreasuryStore, testRecovery, testBattleModes, testFort];
   tests.push(testColonies, testColonyDay, testColonyReview);
   tests.push(testPuzzle, testPuzzleCap, testColoniesV2);   // realms-1218: js/puzzle.js, colonies v2
-  tests.push(testLiveOpsCalendar, testLiveOpsDays, testLiveOpsWeeks, testLiveOpsSeason, testLiveOpsCaps, testSeasonPass, testMedalShop, testLiveOpsSprint);   // js/liveops.js
+  tests.push(testLiveOpsCalendar, testLiveOpsDays, testLiveOpsWeeks, testLiveOpsSeason, testLiveOpsCaps, testSeasonPass, testMedalShop, testPacks, testLiveOpsSprint);   // js/liveops.js
+  tests.push(testLeagues, testLeaguesReview);   // js/leagues.js (LEAGUES.md)
   for (const t of tests) {
     try { await t(); } catch (e) { results.fail++; results.failures.push(`${t.name}: threw ${e && e.stack}`); console.log(`  THREW ${e && e.stack}`); }
   }

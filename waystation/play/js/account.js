@@ -814,6 +814,7 @@ const Account = (() => {
     treasury: () => treasuryCall('/treasury'),                                   // -> {ok, gold, hours, items, log}
     deposit: body => treasuryCall('/treasury/deposit', body),                    // {game, playerId, sessionId | sandbox} -> {ok, deposited, treasury, duplicate?}
     withdraw: body => treasuryCall('/treasury/withdraw', body),                  // {game, playerId, gold, hours} -> {ok, giftId, treasury}
+    pack: body => treasuryCall('/treasury/pack', body),                          // {game, playerId, pack, pay} -> {ok, item, treasury, duplicate?}   /*pk*/ theme packs (packs.js)
     battleMe: () => battleCall('/battle/me'),                                     // -> {ok, trophies, best, league, wins, losses, shieldUntil, season, rewards, log}   /*bt:account*/
     battleBase: body => battleCall('/battle/base', { method: 'PUT', body }),      // {playerId, name, base}
     battleMatch: body => battleCall('/battle/match', { method: 'POST', body }),   // {playerId, skip} -> {ok, matchId, seed, core, opponent, base, win, lose, expiresAt}
@@ -828,6 +829,10 @@ const Account = (() => {
     pushRegister: body => battleCall('/push/register', { method: 'POST', body }),                                // {kind: 'web', subscription} | {kind: 'apns', token, env}, tz, offers?
     pushUnregister: address => battleCall('/push/unregister', { method: 'POST', body: { address } }),
     battleReport: body => battleCall('/battle/report', { method: 'POST', body }), battleAdminLeague: body => battleCall('/battle/admin-league', { method: 'POST', body }),   /* the owner's own trophies: ui/admin-base.js, BATTLES.md section 16 */ // {matchId} | {battleId} | {name, trophies}: a station name another player should not see -> {ok}
+    // leagues of towns (leagues.js, LEAGUES.md): signed in only, like battles. leaguesProbe asks once, without the sign-in,
+    // whether the service has leagues at all: GET /health without the sign-in (a plain GET, no preflight) carries leagues: 'on' | 'off'
+    leagues: (path, o) => (/^(me|open|join|leave|report|claim|signal)$/.test(path) ? battleCall('/leagues/' + path, o) : Promise.resolve(fail('Unknown route', { code: 'bad-route' }))),
+    leaguesProbe: async () => { if (!state.available) return unavailable(); try { const d = await call('/health', { auth: false }); return { ok: true, leagues: d && d.leagues === 'on' ? 'on' : 'off' }; } catch (err) { return netFail(err); } },
     pull: () => runPull(),
     // "Keep this browser's": overwrite the newest cloud version we know of (state.cloud is never behind the marker)
     push: () => runPush({ force: true, baseVersion: state.cloud ? state.cloud.version : marker() ? marker().version : 0 }),
