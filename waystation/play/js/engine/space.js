@@ -783,6 +783,9 @@ const EngineSpace = (() => {
     THEMES,
     init, setTheme, setStation, update,
     comet: spawnComet,
+    // Colonies v3: is a screen point (CSS px) on the planet's disc? engine/input.js asks it for the tap that opens the star map
+    planetSpot() { const p = S.planet; if (!p || !p.root || p.root.destroyed || !p.r) return null; for (let c = p.root; c; c = c.parent) if (!c.visible) return null; const g = p.root.getGlobalPosition(), k = Math.hypot(p.root.worldTransform.a, p.root.worldTransform.b) || 1; return { x: g.x, y: g.y, r: p.r * k }; },
+    planetAt(x, y) { const o = this.planetSpot(); return !!o && Math.hypot(x - o.x, y - o.y) <= o.r; },
     get theme() { return S.theme; },
     // for the screenshot tools: which painted art is showing
     debug() { const p = S.planet; return { sector: S.theme && S.theme.id, planetPainted: !!(p && p.painted), planetAlpha: p && p.paint ? +p.paint.alpha.toFixed(2) : null, fading: S.paintFade.length, nebulaSprites: S.nebulaRoot ? S.nebulaRoot.children.length : 0, paintedNebula: S.nebulaRoot ? S.nebulaRoot.children.filter(c => c.texture && c.texture.width >= 900).map(c => ({ a: +c.alpha.toFixed(2), v: c.visible, sx: +c.scale.x.toFixed(2), x: Math.round(c.x), y: Math.round(c.y), w: c.texture.width })) : null }; },

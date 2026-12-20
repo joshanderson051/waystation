@@ -305,6 +305,7 @@ const UI = {
     // rail, status bar, context bar handlers
     $('#rail').addEventListener('click', e => {
       if (e.target.closest('.rail-btn[data-more]')) { this.openMore(); return; }
+      if (e.target.closest('.rail-btn[data-colonies]')) { if (typeof ColonyPanel !== 'undefined') ColonyPanel.show(); return; }   /*col:rail*/
       const b = e.target.closest('.rail-btn[data-panel]'); if (!b) return;
       // A4: on a phone the active dock button lifts a peeking sheet before it closes anything
       if (this.phone && this.panel === b.dataset.panel && this._peek) { this.setPeek(false); return; }
@@ -390,6 +391,7 @@ const UI = {
     EngineAdapter.on('context', () => { if (EngineAdapter.placing()) this.place(null); else this.deselect(); });
     EngineAdapter.on('cell-hover', d => this.onCellHover(d));
     EngineAdapter.on('plot-click', d => d && this.plotConfirm(d.ring));
+    EngineAdapter.on('planet-click', () => { if (typeof ColonyPanel !== 'undefined') ColonyPanel.show(); });   /*col:planet*/ // Port Solace: the planet behind the station
     EngineAdapter.on('ship-hover', d => this.onShipHover(d));
     EngineAdapter.on('camera', () => { if (this._hoverTip) this.onCellHover(this._hoverTip); });
 
@@ -471,8 +473,11 @@ const UI = {
   },
   buildRail() {
     const el = $('#rail'); if (!el) return;
+    // Colonies v3: a rail button of its own after Expeditions (desktop only; shown once colonies open, refreshBadges)
+    const colT = typeof Colonies !== 'undefined' && Colonies.on ? (Colonies.words.title || 'Colonies') : '';
+    const colBtn = colT ? `<button type="button" class="rail-btn col-rail" data-colonies="1" data-tip="${esc(colT)}" aria-label="${esc(colT)}" aria-pressed="false"><i class="spine"></i><span class="rail-ic">${icon('planet', 22)}</span><span class="rail-lbl">${esc(colT)}</span><span class="rail-badge" hidden></span></button>` : '';   /*col:rail*/
     el.innerHTML = PANEL_DEFS.map(p =>
-      `<button type="button" class="rail-btn${p.pinned ? ' pinned' : ''}" data-panel="${p.id}" data-tip="${esc(p.label)}${p.key ? ` ${MID2} ${p.key}` : ''}" aria-label="${esc(p.label)}" aria-pressed="false"><i class="spine"></i><span class="rail-ic">${icon(p.icon, 22)}</span><span class="rail-lbl">${esc(p.label)}</span><span class="rail-badge" hidden></span></button>`).join('') +
+      `<button type="button" class="rail-btn${p.pinned ? ' pinned' : ''}" data-panel="${p.id}" data-tip="${esc(p.label)}${p.key ? ` ${MID2} ${p.key}` : ''}" aria-label="${esc(p.label)}" aria-pressed="false"><i class="spine"></i><span class="rail-ic">${icon(p.icon, 22)}</span><span class="rail-lbl">${esc(p.label)}</span><span class="rail-badge" hidden></span></button>` + (p.id === 'expeditions' ? colBtn : '')).join('') +
       // A4 phone: the dock shows Build, Station, Map and Missions; More opens the rest as a sheet
       `<button type="button" class="rail-btn phone-only" data-more="1" aria-label="More panels" aria-pressed="false" aria-haspopup="dialog"><i class="spine"></i><span class="rail-ic">${icon('more', 22)}</span><span class="rail-lbl">More</span><span class="rail-badge" hidden></span></button>`;
   },
@@ -993,6 +998,9 @@ const UI = {
     const set = (b, { n, cls }) => { if (!b) return; const txt = n === true ? '' : String(n); b.className = 'rail-badge' + (cls ? ' ' + cls : '') + (n === true ? ' dot' : ''); if (b.textContent !== txt) b.textContent = txt; b.hidden = !n; };
     for (const id of ['missions', 'expeditions', 'store', 'station', 'build']) set($(`.rail-btn[data-panel="${id}"] .rail-badge`), this.badgeFor(id));
     set($('.rail-btn[data-more] .rail-badge'), this.badgeFor('more'));
+    const cr = $('.rail-btn[data-colonies]');   /*col:rail*/
+    if (cr) { const op = typeof ColonyPanel !== 'undefined' && ColonyPanel.entry ? ColonyPanel.entry() : null; cr.classList.toggle('on', !!op); cr.style.display = op && !this.phone ? '' : 'none';   // never in the phone dock, whether or not the colony CSS has loaded
+      if (op) set(cr.querySelector('.rail-badge'), { n: op.n, cls: 'ice' }); }
     // A4: the menu button carries a dot when the daily reward is ready or the cloud glyph wants attention
     const md = $('#sb-menu .dot');
     if (md) { const d = MetaAdapter.daily(), cd = $('#btn-cloud .dot'), cb = $('#btn-cloud'); md.hidden = !((d && d.claimable) || (cb && !cb.hidden && cd && !cd.hidden)); }
@@ -1340,13 +1348,16 @@ const UI = {
   },
   // the dock's More button: the panels without a dock button, as a sheet of rows
   openMore() {
-    const rows = PANEL_DEFS.filter(p => MORE_PANELS.includes(p.id)).map(p => {
+    // Colonies v3: once colonies open, a row of their own at the top that opens straight to the map   /*col:more*/
+    const ce = typeof ColonyPanel !== 'undefined' && ColonyPanel.entry ? ColonyPanel.entry() : null;
+    const colRow = ce ? `<button type="button" class="more-row" data-colonies="1" style="--hue:var(--ice)"><span class="more-ic">${icon('planet', 22)}</span><span class="more-lbl">${esc(ce.label)}</span>${ce.n ? `<span class="rail-badge ice${ce.n === true ? ' dot' : ''}">${ce.n === true ? '' : ce.n}</span>` : ''}<span class="more-chev">${icon('chevron-right', 16)}</span></button>` : '';
+    const rows = colRow + PANEL_DEFS.filter(p => MORE_PANELS.includes(p.id)).map(p => {
       const b = this.badgeFor(p.id), badge = b.n ? `<span class="rail-badge ${b.cls}${b.n === true ? ' dot' : ''}">${b.n === true ? '' : b.n}</span>` : '';
       return `<button type="button" class="more-row${this.panel === p.id ? ' active' : ''}" data-go="${p.id}" style="--hue:var(--${p.hue})"><span class="more-ic">${icon(p.icon, 22)}</span><span class="more-lbl">${esc(p.label)}</span>${badge}<span class="more-chev">${icon('chevron-right', 16)}</span></button>`;
     }).join('');
     Overlays.sheet({ id: 'more', hue: 'amber', html: `<div class="sheet-kicker">Bridge</div><h2 class="sheet-title">More</h2><div class="more-grid">${rows}</div>`, actions: [] });
     const grid = $('#sheet .more-grid');
-    if (grid) grid.addEventListener('click', e => { const b = e.target.closest('[data-go]'); if (!b) return; Overlays.closeSheet(); this.openPanel(b.dataset.go); });
+    if (grid) grid.addEventListener('click', e => { if (e.target.closest('[data-colonies]')) { Overlays.closeSheet(); if (typeof ColonyPanel !== 'undefined') ColonyPanel.show(); return; } const b = e.target.closest('[data-go]'); if (!b) return; Overlays.closeSheet(); this.openPanel(b.dataset.go); });
   },
   // the status-bar menu: station and sector, the readouts the compact bar hides, daily reward, pause, cloud save, the manual, Next up
   openMenu() {

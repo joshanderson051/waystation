@@ -113,6 +113,8 @@ const ColonyPanel = (() => {
 .col-scene-cap .col-name { color: #fff; text-shadow: 0 1px 3px rgba(0,0,0,.8); }
 .col-scene-cap .col-kind { color: rgba(255,255,255,.85); width: 100%; }
 @media (max-width: 420px) { .col-card:not(.detail) { grid-template-columns: 52px 1fr; } .col-card:not(.detail) .col-art { width: 52px; height: 52px; } }`;
+    // v3: the desktop rail button shows once colonies open; on a phone the dock stays as it is (the row sits under More)
+    st.textContent += `\n.rail-btn.col-rail { display: none; } .rail-btn.col-rail.on { display: flex; }\n@media (max-width: 760px), ((pointer: coarse) and (max-width: 1023px)) { .rail-btn.col-rail, .rail-btn.col-rail.on { display: none; } }`;
     document.head.appendChild(st);
   }
 
@@ -440,5 +442,9 @@ const ColonyPanel = (() => {
     else if (d.kind === 'supplied' && site) later(() => UI.toast(`${name}: ${W.thriving}`, 'good', { icon: 'check', chip: W.title }));
   });
 
-  return { tabs, badge, render, click, show, go: (view, id) => go(view, id), nav: () => Object.assign({}, nav) };
+  // v3 entry points (ui/hud.js, engine/input.js): null until colonies open, then the label and the badge (a count or a dot)
+  function entry() { if (!on() || !Colonies.open || !Colonies.open()) return null; const n = Colonies.badge() || (Colonies.isNew && Colonies.isNew() ? true : 0); return { label: Colonies.words.title || 'Colonies', n }; }
+  const planetTap = () => !!entry() && !(typeof Tutorial !== 'undefined' && Tutorial && Tutorial.active);
+
+  return { tabs, badge, render, click, show, go: (view, id) => go(view, id), nav: () => Object.assign({}, nav), entry, planetTap };
 })();
