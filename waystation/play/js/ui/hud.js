@@ -993,9 +993,9 @@ const UI = {
     const set = (b, { n, cls }) => { if (!b) return; const txt = n === true ? '' : String(n); b.className = 'rail-badge' + (cls ? ' ' + cls : '') + (n === true ? ' dot' : ''); if (b.textContent !== txt) b.textContent = txt; b.hidden = !n; };
     for (const id of ['missions', 'expeditions', 'store', 'station', 'build']) set($(`.rail-btn[data-panel="${id}"] .rail-badge`), this.badgeFor(id));
     set($('.rail-btn[data-more] .rail-badge'), this.badgeFor('more'));
-    // A4: the menu button carries a dot when the daily reward is ready or the cloud glyph wants attention
+    // A4: the menu button carries a dot when the daily reward is ready, the cloud glyph wants attention or leagues are new
     const md = $('#sb-menu .dot');
-    if (md) { const d = MetaAdapter.daily(), cd = $('#btn-cloud .dot'), cb = $('#btn-cloud'); md.hidden = !((d && d.claimable) || (cb && !cb.hidden && cd && !cd.hidden)); }
+    if (md) { const d = MetaAdapter.daily(), cd = $('#btn-cloud .dot'), cb = $('#btn-cloud'); md.hidden = !((d && d.claimable) || (cb && !cb.hidden && cd && !cd.hidden) || (typeof Leagues !== 'undefined' && Leagues.isNew && Leagues.isNew())); }   // leagues: a dot until the league sheet is first opened
   },
 
   // ---------------------------------------------------------- Next up (2.4)

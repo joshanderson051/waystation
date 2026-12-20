@@ -2785,12 +2785,18 @@ async function testLeagues() {
   check('no account service in this build: nothing is asked', t.calls.length === 0 && !t.L.visible());
   t = mk({ probe: P_ON }, { signedIn: false });
   await t.L.probe();
+  check('pacing (1221): below level 5 leagues stay hidden even while on', t.L.visible() === false && t.L.unlocked() === false && t.L.menuMeta() === '');
+  t.w.Meta.bestLevel = () => t.L.UNLOCK_LEVEL;
   check('signed out while leagues are on: the row shows (it offers to sign in)', t.L.visible() === true && t.calls.length === 1);
+  check('pacing (1221): at level 5 the row is marked New until the sheet is opened', t.L.isNew() === true && /New/.test(t.L.menuMeta()));
+  t.w.Meta.profile.leagueIntro = { at: 1, seen: 2 };
+  check('pacing (1221): once opened, no New mark', t.L.isNew() === false && !/New/.test(t.L.menuMeta()));
 
   // reporting: signed in, in a league, only when a total changed, at most once a minute, never battles
   const ME = { ok: true, week: { id: '2026-12-21', startsAt: MON0 + 7 * DAY, endsAt: MON0 + 14 * DAY }, league: { id: 'lg_x', name: 'Amber Harbour', emblem: 3, size: 2, max: 20, members: [], board: [], completed: 0, chests: [], signals: [] }, you: {}, rejoinAt: 0 };
   let sent = [];
   t = mk({ probe: P_ON, me: ME, report: o => { sent.push(o.body); return { ok: true, credited: {}, done: 0 }; } }, { signedIn: true, session: memSession() });
+  t.w.Meta.bestLevel = () => t.L.UNLOCK_LEVEL;
   await t.L.probe();
   check('leagues on and in a league: the row shows', t.L.visible() === true);
   t.w.Meta.profile.league = undefined;
