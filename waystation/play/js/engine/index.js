@@ -45,6 +45,7 @@ const Engine = (() => {
       ST.onFrame(dt => CAM.update(dt));
       ST.onFrame(dt => EngineSpace.update(dt));
       ST.onFrame(dt => EngineWorld.update(dt));
+      if (typeof EngineResort !== 'undefined') { EngineResort.init(); ST.onFrame(dt => EngineResort.update(dt)); }   /*rs:wing*/ // the resort wing (engine/resort.js)
       ST.onFrame(dt => EngineTraffic.update(dt));
       ST.onFrame(dt => EngineFX.update(dt));
       ST.onFrame(dt => EnginePost.update(dt));

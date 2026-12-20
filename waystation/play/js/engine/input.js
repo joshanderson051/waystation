@@ -77,6 +77,7 @@ const EngineInput = (() => {
     }
     if (cell) {
       // unclaimed space (A1.2): the ring that cell belongs to, so the HUD can offer to clear it
+      if (typeof EngineResort !== 'undefined' && EngineResort.hit(w.x, w.y)) { S.emit('resort-click', {}); return; }   /*rs:tap*/
       if (!EngineWorld.inPlot(cell.r, cell.c)) { S.emit('plot-click', { r: cell.r, c: cell.c, ring: EngineWorld.ringOf(cell.r, cell.c) }); return; }
       if (EngineWorld.isScaffold(cell.r, cell.c)) { S.emit('scaffold-click', { r: cell.r, c: cell.c }); return; }
       const occupied = EngineWorld.occupied(cell.r, cell.c);

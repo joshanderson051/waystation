@@ -106,6 +106,7 @@ const Meta = {
     if (typeof Colonies !== 'undefined' && Colonies.on) Colonies.fixup(p, now);   /*col:fixup*/ // colonies (colonies.js): profile.colonies, defaults only
     if (typeof LiveOps !== 'undefined' && LiveOps.on) LiveOps.fixup(p, now);   /*lo:fixup*/ // the live-ops calendar (liveops.js): profile.liveops, defaults only
     if (typeof Puzzle !== 'undefined' && Puzzle.on) Puzzle.fixup(p, now);   /*pz:fixup*/ // the landmark puzzle (puzzle.js): profile.puzzle, defaults only
+    if (typeof Tourism !== 'undefined' && Tourism.on) Tourism.fixup(p, now);   /*rs:fixup*/ // the resort (tourism.js): profile.tourism, defaults only
     return p;
   },
 
@@ -1480,6 +1481,7 @@ const Meta = {
     if (typeof Colonies !== 'undefined' && Colonies.on) Colonies.tick(now);   /*col:tick*/ // founding voyages, levels, tribute, decisions (colonies.js)
     if (typeof Battle !== 'undefined' && Battle.on) Battle.tick(now);   /*bt:tick*/ // training, the season, results still to send
     if (typeof LiveOps !== 'undefined' && LiveOps.on) LiveOps.tick(now);   /*lo:tick*/ // the themed day, the weekly event, the season track (liveops.js)
+    if (typeof Tourism !== 'undefined' && Tourism.on) Tourism.tick(now);   /*rs:tick*/ // attractions, liners, guest fees (tourism.js)
     if (typeof Puzzle !== 'undefined' && Puzzle.on) Puzzle.tick(now);   /*pz:tick*/ // the picture of the week: pieces from play (puzzle.js)
     if (now - a.lastSave >= TIMERS.AUTOSAVE_MS) this.save(now);
   },
