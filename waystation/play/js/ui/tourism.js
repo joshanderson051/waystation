@@ -201,7 +201,15 @@ const ResortPanel = (() => {
     if (typeof document !== 'undefined') { css(); setInterval(() => { install(); sync(); }, 2000); }
     // a page that loads this file after the HUD is built (main.js, after the title): the rail takes the button now
     if (typeof UI !== 'undefined' && UI && UI.ctx && typeof UI.buildRail === 'function') {
-      try { UI.buildRail(); for (const b of document.querySelectorAll('.rail-btn[data-panel]')) { const a = b.dataset.panel === UI.panel; b.classList.toggle('active', a); b.setAttribute('aria-pressed', String(a)); } sync(); } catch (e) { /* the next sync */ }
+      try {
+        // the rail is rebuilt from PANEL_DEFS; marks other files put on its buttons after the HUD was built (kit.js data-kit-panel,
+        // which keeps a world's own panels out of the phone's dock) are carried over
+        const keep = {}; for (const x of document.querySelectorAll('#rail .rail-btn[data-panel]')) keep[x.dataset.panel] = Object.assign({}, x.dataset);
+        UI.buildRail();
+        for (const x of document.querySelectorAll('#rail .rail-btn[data-panel]')) { const k = keep[x.dataset.panel]; if (k) for (const n in k) if (!(n in x.dataset)) x.dataset[n] = k[n]; const a = x.dataset.panel === UI.panel; x.classList.toggle('active', a); x.setAttribute('aria-pressed', String(a)); }
+        if (typeof UI.refreshBadges === 'function') UI.refreshBadges();
+        sync();
+      } catch (e) { /* the next sync */ }
     }
   }
 
