@@ -29,7 +29,9 @@ const EngineResort = (() => {
     S.on = true;
     S.deck = new PIXI.Graphics(); S.deck.eventMode = 'none'; S.deck.visible = false;
     ST.layers.world.groundTop.addChild(S.deck);
-    S.glow = ST.sprite(ST.glowTexture('#FFB8CF', 32), { blend: 'add', alpha: 0 });
+    S.side = new PIXI.Graphics(); S.side.eventMode = 'none'; S.side.visible = false;
+    ST.layers.world.truss.addChild(S.side);
+    S.glow = ST.sprite(ST.glowTexture('#FFD9A0', 32), { blend: 'add', alpha: 0 });
     ST.layers.world.emissive.addChild(S.glow);
   }
 
@@ -45,7 +47,9 @@ const EngineResort = (() => {
     for (const r of S.recs) r.sp.destroy();
     S.recs = []; S.cells.clear(); S.bridge = null; S.anchor = null;
     if (S.deck) { S.deck.clear(); S.deck.visible = false; }
-    if (S.sign) { S.sign.destroy(); S.sign = null; }
+    if (S.sign) { S.sign.destroy({ children: true }); S.sign = null; }
+    if (S.side) { S.side.clear(); S.side.visible = false; }
+    S.walk = null;
     if (S.glow) S.glow.alpha = 0;
   }
 
@@ -53,30 +57,67 @@ const EngineResort = (() => {
     clear();
     const a = anchorOf(s); if (!a) return;
     S.anchor = a; S.look = w.look || {};
-    const deck = color(S.look.deck, 0x2B2236), rim = color(S.look.rim, 0xFF9DBB), bridge = color(S.look.bridge, 0x8FD3E8);
+    // the station's own plating (engine/world.js drawPads): a dark base, a lighter inset panel per cell, dark seams, a
+    // lit outer rim and a slab dropping on the two camera-facing sides, so the wing reads as part of the same platform
+    const L = S.look, deck = color(L.deck, 0x141922), panel = color(L.panel, 0x1D232D), rim = color(L.rim, 0x3A4458), side = color(L.side, 0x0E1117), walk = color(L.bridge, panel);
     const g = S.deck; g.visible = true;
-    const cellRect = (r, c, inset, fill, alpha, line) => {
-      const x = c * CELL + inset, y = r * CELL + inset, sz = CELL - inset * 2;
-      g.rect(x, y, sz, sz).fill({ color: fill, alpha });
-      if (line) g.rect(x, y, sz, sz).stroke({ width: 2, color: line, alpha: 0.85 });
-    };
-    // the bridge: a narrow walk from the plot's edge across the free ring to the landing
-    const bx = a.bridge.c * CELL - CELL * 0.1, by = a.bridge.r * CELL + CELL * 0.34;
-    g.rect(bx, by, CELL * 1.2, CELL * 0.32).fill({ color: bridge, alpha: 0.9 });
-    g.rect(bx, by, CELL * 1.2, CELL * 0.32).stroke({ width: 1.5, color: rim, alpha: 0.7 });
-    S.bridge = a.bridge;
+    const all = [LANDING].concat(SLOTS), cells = new Set(all.map(([dr, dc]) => `${a.r + dr},${a.c + dc}`)), has = (r, c) => cells.has(`${r},${c}`);
+    for (const k of cells) S.cells.add(k);
+    // the bridge: a covered walk from the nearest module on the core's row to the landing, in the same plating
+    const occ = (r, c) => !!(s.grid[r] && s.grid[r][c]);
+    let from = a.edge.c; for (let c = a.c - 1; c >= 0; c--) if (occ(a.r, c)) { from = c; break; }
+    const x0 = (from + 1) * CELL - 2, x1 = a.c * CELL + 2, bw = CELL * 0.36, y0 = (a.r + 0.5) * CELL - bw / 2;
+    g.rect(x0, y0, x1 - x0, bw).fill({ color: deck, alpha: 0.95 });
+    g.rect(x0 + 2, y0 + 3, x1 - x0 - 4, bw - 6).fill({ color: walk, alpha: 0.95 });
+    for (let x = x0 + CELL / 2; x < x1 - 4; x += CELL / 2) g.moveTo(x, y0 + 3).lineTo(x, y0 + bw - 3);
+    g.stroke({ width: 1, color: side, alpha: 0.6 });
+    g.moveTo(x0, y0).lineTo(x1, y0).moveTo(x0, y0 + bw).lineTo(x1, y0 + bw).stroke({ width: 1.4, color: rim, alpha: 0.8 });
+    S.bridge = a.bridge; S.walk = { r: a.r, c0: from + 1, c1: a.c - 1 };
     // the deck: the landing and the five pads
-    const all = [LANDING].concat(SLOTS);
-    for (const [dr, dc] of all) { const r = a.r + dr, c = a.c + dc; S.cells.add(`${r},${c}`); cellRect(r, c, 0, deck, 0.92, null); }
-    for (const [dr, dc] of all) cellRect(a.r + dr, a.c + dc, CELL * 0.06, deck, 0, rim);
-    // the landing's light ring
-    g.circle((a.c + 0.5) * CELL, (a.r + 0.5) * CELL, CELL * 0.3).stroke({ width: 3, color: rim, alpha: 0.9 });
-    // empty pads: a small plus where an attraction will stand (drawn on the diagonals: the projection turns it upright)
+    for (const k of cells) { const [r, c] = k.split(',').map(Number); g.rect(c * CELL, r * CELL, CELL, CELL); }
+    g.fill({ color: deck, alpha: 0.95 });
+    for (const k of cells) { const [r, c] = k.split(',').map(Number); g.roundRect(c * CELL + 3, r * CELL + 3, CELL - 6, CELL - 6, 4); }
+    g.fill({ color: panel, alpha: 0.95 });
+    for (const k of cells) {
+      const [r, c] = k.split(',').map(Number), x = c * CELL, y = r * CELL;
+      if (has(r, c + 1)) g.moveTo(x + CELL, y + 4).lineTo(x + CELL, y + CELL - 4);
+      if (has(r + 1, c)) g.moveTo(x + 4, y + CELL).lineTo(x + CELL - 4, y + CELL);
+    }
+    g.stroke({ width: 1.2, color: side, alpha: 0.7 });
+    for (const k of cells) {
+      const [r, c] = k.split(',').map(Number), x = c * CELL, y = r * CELL;
+      if (!has(r - 1, c)) g.moveTo(x, y).lineTo(x + CELL, y);
+      if (!has(r + 1, c)) g.moveTo(x, y + CELL).lineTo(x + CELL, y + CELL);
+      if (!has(r, c - 1)) g.moveTo(x, y).lineTo(x, y + CELL);
+      if (!has(r, c + 1)) g.moveTo(x + CELL, y).lineTo(x + CELL, y + CELL);
+    }
+    g.stroke({ width: 1.6, color: rim, alpha: 0.8 });
+    // the landing: a quiet ring of deck lights
+    const lx = (a.c + 0.5) * CELL, ly = (a.r + 0.5) * CELL;
+    g.circle(lx, ly, CELL * 0.3).stroke({ width: 1.5, color: rim, alpha: 0.9 });
+    for (let k = 0; k < 8; k++) { const t = k * Math.PI / 4; g.circle(lx + Math.cos(t) * CELL * 0.3, ly + Math.sin(t) * CELL * 0.3, 1.6); }
+    g.fill({ color: color(L.glow, 0xFFD9A0), alpha: 0.55 });
+    // the slab under the deck and the walk (world coordinates, under the renders)
+    const sg = S.side; sg.clear();
+    const I = ST.ISO, T = 6, edges = [];
+    const face = (p, q, col) => { sg.poly([p.x, p.y, q.x, q.y, q.x, q.y + T, p.x, p.y + T]).fill({ color: col, alpha: 0.95 }); edges.push([p, q]); };
+    for (const k of cells) {
+      const [r, c] = k.split(',').map(Number);
+      if (!has(r + 1, c)) face(I.toWorld(c, r + 1), I.toWorld(c + 1, r + 1), side);
+      if (!has(r, c + 1)) face(I.toWorld(c + 1, r), I.toWorld(c + 1, r + 1), 0x000000 | Math.round((side >> 16) * 0.7) << 16 | Math.round(((side >> 8) & 255) * 0.7) << 8 | Math.round((side & 255) * 0.7));
+    }
+    face(I.toWorld(x0 / CELL, (y0 + bw) / CELL), I.toWorld(x1 / CELL, (y0 + bw) / CELL), side);
+    for (const [p, q] of edges) sg.moveTo(p.x, p.y + 0.5).lineTo(q.x, q.y + 0.5);
+    sg.stroke({ width: 1, color: rim, alpha: 0.5 });
+    sg.visible = true;
+    // empty pads: a recessed plate with four bolts, waiting for an attraction
     w.slots.forEach((sl, i) => {
       const [dr, dc] = SLOTS[i] || SLOTS[0], r = a.r + dr, c = a.c + dc;
       if (sl.lvl < 1 && !sl.building) {
-        const cx = (c + 0.5) * CELL, cy = (r + 0.5) * CELL, k = CELL * 0.12;
-        g.moveTo(cx - k, cy - k).lineTo(cx + k, cy + k).moveTo(cx + k, cy - k).lineTo(cx - k, cy + k).stroke({ width: 2, color: rim, alpha: 0.55 });
+        const x = c * CELL + 9, y = r * CELL + 9, w = CELL - 18;
+        g.roundRect(x, y, w, w, 3).fill({ color: deck, alpha: 0.55 }).stroke({ width: 1, color: rim, alpha: 0.45 });
+        for (const [bx, by] of [[x + 4, y + 4], [x + w - 4, y + 4], [x + 4, y + w - 4], [x + w - 4, y + w - 4]]) g.circle(bx, by, 1.2);
+        g.fill({ color: rim, alpha: 0.7 });
         return;
       }
       const art = artUrl(sl.art, Math.max(1, sl.lvl || 1));
@@ -87,14 +128,19 @@ const EngineResort = (() => {
     });
     // the sign over the landing: the place's name and its stars
     const stars = Math.max(0, Math.min(5, w.stars | 0));
-    // a plain Text, not the engine's bitmap font, which has no star glyphs
-    S.sign = new PIXI.Text({ text: `${w.title}  ${'★'.repeat(stars)}${'☆'.repeat(5 - stars)}`,
-      style: { fontFamily: '"Barlow Condensed", "Cinzel", Georgia, sans-serif', fontSize: 14, fontWeight: '700', fill: color(S.look.rim, 0xFF9DBB), stroke: { color: 0x0B0E13, width: 4 }, letterSpacing: 0.5 }, resolution: 3 });
-    S.sign.anchor.set(0.5, 1); S.sign.eventMode = 'none';
+    // plain Texts, not the engine's bitmap font, which has no star glyphs: the name in the label colour, the stars warm,
+    // on the dark pill the station's own labels use
+    const font = { fontFamily: '"Barlow Condensed", "Cinzel", Georgia, sans-serif', fontSize: 14, fontWeight: '700', letterSpacing: 0.5 };
+    const name = new PIXI.Text({ text: w.title, style: Object.assign({ fill: color(L.label, 0xEDE3CF) }, font), resolution: 3 });
+    const st = new PIXI.Text({ text: '★'.repeat(stars) + '☆'.repeat(5 - stars), style: Object.assign({ fill: color(L.accent, 0xF2C46D) }, font, { letterSpacing: 1 }), resolution: 3 });
+    const gap = 6, wTot = name.width + gap + st.width, h = Math.max(name.height, st.height);
+    name.position.set(-wTot / 2, -h); st.position.set(-wTot / 2 + name.width + gap, -h);
+    const pill = new PIXI.Graphics().roundRect(-wTot / 2 - 7, -h - 2, wTot + 14, h + 4, 4).fill({ color: 0x04050A, alpha: 0.74 });
+    S.sign = new PIXI.Container(); S.sign.eventMode = 'none'; S.sign.addChild(pill, name, st);
     const p = ST.ISO.centre(a.r, a.c);
-    S.sign.position.set(p.x, p.y - ST.ISO.HH * 0.6); S.sign.zIndex = depthZ(a.r + a.c + 1) + 50;
+    S.sign.position.set(p.x, p.y - ST.ISO.HH * 0.9); S.sign.zIndex = depthZ(a.r + a.c + 1) + 50;
     ST.layers.world.minis.addChild(S.sign);
-    S.glow.texture = ST.glowTexture(S.look.glow || '#FFB8CF', 32);
+    S.glow.texture = ST.glowTexture(S.look.glow || '#FFD9A0', 32);
     S.glow.position.set(p.x, p.y); S.glow.scale.set(CELL * 1.4 / 64);
   }
 
@@ -115,7 +161,7 @@ const EngineResort = (() => {
     if (t - S.lastCheck > 500 || !s) {
       S.lastCheck = t;
       const w = s ? wingOf() : null;
-      const p = s && s.plot, key = w && s ? JSON.stringify([w.slots.map(x => [x.lvl, x.building]), w.stars, s.hub, p ? [p.r0, p.c0, p.r1, p.c1] : 0, s.sector || '', w.title]) : '';
+      const p = s && s.plot, key = w && s ? JSON.stringify([w.slots.map(x => [x.lvl, x.building]), w.stars, s.hub, p ? [p.r0, p.c0, p.r1, p.c1] : 0, s.sector || '', w.title, s.hub && s.grid[s.hub.r] ? s.grid[s.hub.r].map(x => (x ? 1 : 0)).join('') : '']) : '';
       if (key !== S.key) { const was = !!S.anchor; S.key = key; if (w) rebuild(w, s); else clear(); if (was !== !!S.anchor && typeof EngineWorld !== 'undefined') EngineWorld.rebuild(); }
       if (w) { if (S.liners >= 0 && w.liners > S.liners) S.pulseT0 = t; S.liners = w.liners; }
     }

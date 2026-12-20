@@ -726,10 +726,14 @@ const TOURISM = {
     "empty": "Build an attraction and liners start to come."
   },
   "look": {
-    "deck": "#2B2236",
-    "rim": "#FF9DBB",
-    "glow": "#FFB8CF",
-    "bridge": "#8FD3E8"
+    "deck": "#141922",
+    "rim": "#3A4458",
+    "glow": "#FFD9A0",
+    "bridge": "#1D232D",
+    "panel": "#1D232D",
+    "side": "#0E1117",
+    "label": "#EDE3CF",
+    "accent": "#F2C46D"
   },
   "attractions": [
     {
