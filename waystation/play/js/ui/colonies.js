@@ -301,7 +301,7 @@ const ColonyPanel = (() => {
       state += `<div class="col-bank"><span class="meter${c.full ? ' good' : ''}" style="--p:${p.toFixed(1)}%"></span>` +
         `<div class="col-line">${icon('collect', 12)}<span>${esc(W.tribute)}</span><span class="num">${Fmt.n(c.bank)} / ${money(c.cap.money)}</span></div>` +
         (c.makesGoods ? `<div class="col-line">${icon(c.good, 12)}<span>${esc(goodName(c.good))}</span><span class="num">${Fmt.n(c.goods)} / ${Fmt.n(c.cap.goods)}</span></div>` : `<div class="col-line">${specLine(c.spec, c.good, R, c.perk)}</div>`) +
-        `<div class="col-line">${icon('trend-up', 12)}<span>${money(Math.round(c.rate * 60))} an hour ${M()} +${Math.round(R.bonusPerLevel * 100 * c.lvl)}% income at home</span></div>` +
+        `<div class="col-line">${icon('trend-up', 12)}<span>${money(Math.round(c.rate * 60))} an hour ${M()} +${Math.round((c.bonusPer || R.bonusPerLevel) * 100 * c.lvl)}% income at home</span></div>` +
         (c.store ? `<div class="col-line">${icon('cargo', 12)}<span>${esc(W.storehouse)} +${Math.round(c.store * 100)}% storage</span></div>` : '') + `</div>`;
     }
     const list = steps(c, W, R), first = list[0] && list[0].k !== 'skip' ? list[0] : null, rest = first ? list.slice(1) : list;   // a paid skip is never the big button
@@ -397,7 +397,7 @@ const ColonyPanel = (() => {
       UI.refresh();
     } else if (act === 'grow' && c && c.next) {
       const R = Colonies.rules, opens = c.next.lvl === R.areaOpensAt && Colonies.areasOf(c.land)[c.idx + 1] && !v.colonies.some(y => y.id === Colonies.areasOf(c.land)[c.idx + 1].id);
-      UI.confirm(`${c.site.name}: level ${c.next.lvl}?`, `Takes ${Fmt.dur(c.next.ms)} and costs <b>${money(c.next.cost)}</b>. Tribute rises and the home station earns ${Math.round(R.bonusPerLevel * 100)}% more.${c.next.lvl >= 3 ? ` At level 3 it adds a storehouse: +${Math.round(R.storePerTop * 100)}% storage at home.` : ''}${opens ? ` It also finds a new ${esc(String(W.area).toLowerCase())} on ${esc(c.landName)}.` : ''}`, () => { said(Colonies.upgrade(id), 'Not enough credits'); UI.refresh(); }, { yes: `Level ${c.next.lvl} ${M()} ${Fmt.n(c.next.cost)} cr`, tag: W.title });
+      UI.confirm(`${c.site.name}: level ${c.next.lvl}?`, `Takes ${Fmt.dur(c.next.ms)} and costs <b>${money(c.next.cost)}</b>. Tribute rises and the home station earns ${Math.round((c.bonusPer || R.bonusPerLevel) * 100)}% more.${c.next.lvl >= 3 ? ` At level 3 it adds a storehouse: +${Math.round(R.storePerTop * 100)}% storage at home.` : ''}${opens ? ` It also finds a new ${esc(String(W.area).toLowerCase())} on ${esc(c.landName)}.` : ''}`, () => { said(Colonies.upgrade(id), 'Not enough credits'); UI.refresh(); }, { yes: `Level ${c.next.lvl} ${M()} ${Fmt.n(c.next.cost)} cr`, tag: W.title });
     } else if (act === 'skip' && c) {
       UI.confirm('Finish now?', `<b>${esc(c.site.name)}</b> for <b class="c-am">${c.skipAM} AM</b>.`, () => { said(Colonies.skip(id), 'Not enough Antimatter'); UI.refresh(); }, { kind: 'store', yes: `Skip ${M()} ${c.skipAM} AM`, am: true, tag: 'Antimatter' });
     } else if (act === 'decide' && c && c.event) decide(c);
@@ -444,7 +444,8 @@ const ColonyPanel = (() => {
 
   // v3 entry points (ui/hud.js, engine/input.js): null until colonies open, then the label and the badge (a count or a dot)
   function entry() { if (!on() || !Colonies.open || !Colonies.open()) return null; const n = Colonies.badge() || (Colonies.isNew && Colonies.isNew() ? true : 0); return { label: Colonies.words.title || 'Colonies', n }; }
-  const planetTap = () => !!entry() && !(typeof Tutorial !== 'undefined' && Tutorial && Tutorial.active);
+  // the planet tap (engine/input.js): colonies open, no tutorial, and no panel open (a tap beside a panel closes it instead)
+  const planetTap = () => !!entry() && !(typeof Tutorial !== 'undefined' && Tutorial && Tutorial.active) && !(typeof UI !== 'undefined' && UI && UI.panel);
 
   return { tabs, badge, render, click, show, go: (view, id) => go(view, id), nav: () => Object.assign({}, nav), entry, planetTap };
 })();

@@ -15,6 +15,10 @@ const pad2 = n => String(n).padStart(2, '0');
 
 // FEEL-1215 welcome back: how long away counts as a return, and the gift (credits per minute of income, and a floor)
 const WELCOME_BACK = { awayMs: 3 * 24 * 3600e3, rateMinutes: 60, min: 3000 };
+// One new system a session for a grown save (release 1221 review, Meta.newsTurn): the session each one may first be told
+// in. A session is a start at least NEWS_GAP_MS after the last one counted. colonies: its third session when leagues were
+// open to the save at its first 1221 session (level 5), else its second. A key not listed is never held back.
+const NEWS_LADDER = { resort: 1, leagues: 2, packs: 2 }, NEWS_GAP_MS = 30 * 60e3;
 
 const Meta = {
   profile: null,
@@ -247,6 +251,7 @@ const Meta = {
       this._bindActive();
       if (proving) { this._proveProfile(false); this._offlineCatchUp(now); }
       prof.lastSeenAt = now;
+      this._newsSession(prof, now);
       this._convoyWas = this.convoyActive();
       this.evalMissions(now, true);
     };
@@ -836,6 +841,26 @@ const Meta = {
 
   // ---------------------------------------------------------- 4.5 sectors
   bestLevel() { const p = this.profile; let L = 1; if (p) for (const id in p.sectors) L = Math.max(L, p.sectors[id].level || 1); return L; },
+  // A save from before release 1221 that is already at level 4 or more meets the Resort, leagues and colonies v3 (and, in
+  // Port Solace, building packs) all at once. profile.news = {v, n, at, lvl, vet}: n counts sessions since the first 1221
+  // one, lvl is the best level then, vet whether it was already past the Resort's level 4. A grown save is told one thing
+  // a session (NEWS_LADDER); a save that grows up in 1221 meets each at its own level-up and is never held back.
+  _newsSession(p, now) {
+    if (!p || this.newer) return null;
+    let r = p.news;
+    if (r !== undefined && (!r || typeof r !== 'object' || Array.isArray(r))) return null;   // not ours to understand
+    if (!r) { const L = this.bestLevel(); return (p.news = { v: 1, n: 1, at: now, lvl: L, vet: L >= 4 }); }
+    if (!(now - (Number(r.at) || 0) < NEWS_GAP_MS)) { r.n = Math.max(1, Math.floor(Number(r.n) || 0)) + 1; r.at = now; }
+    return r;
+  },
+  // May `key` (resort, leagues, colonies, packs) be told this session? true unless a grown save has not yet reached its turn.
+  newsTurn(key) {
+    const p = this.profile; if (!p) return true;
+    const r = p.news && typeof p.news === 'object' ? p.news : this._newsSession(p, this.now());
+    if (!r || !r.vet) return true;
+    const need = key === 'colonies' ? (Number(r.lvl) >= 5 ? 3 : 2) : NEWS_LADDER[key] || 1;
+    return (Number(r.n) || 1) >= need;
+  },
   charts(id) { const p = this.profile; return p ? (p.expeditions.charts[id] || 0) : 0; },
 
   _unlockCheck(def, withAM) {

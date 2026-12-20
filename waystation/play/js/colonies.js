@@ -6,7 +6,7 @@
 // one at a site (COLONIES.sites in the world's data2.js): it pays money and goods, sends settlers from its residents on a
 // founding voyage that takes a voyage slot, and the colony then grows through three levels on timers (4, 12 and 24 hours,
 // skippable like builds). A colony pays a steady tribute of money and one good of its region into a bank capped at
-// 8 hours, collected by a tap; every colony level adds 2% to the home town's income (Meta._rateBonus) and the colony
+// 8 hours, collected by a tap; every colony level adds 2% to the home town's income (Meta._rateBonus; since 1221 1% in areas 2 and 3 and past three colonies) and the colony
 // sends a named ship into the home harbour now and then. A supply voyage every 48 hours keeps it thriving; unsupplied
 // it is quiet and pays half. It is never raided, never destroyed and never lost. Now and then it asks for a decision
 // (a storm, envoys, a bad harvest, a windfall): every answer is a cost or a gain, none takes the colony away.
@@ -52,7 +52,9 @@ const Colonies = (() => {
     supplyHours: 48,         // a supply voyage keeps a colony thriving this long
     supplyMinutes: 30,       // the supply voyage itself (it takes no voyage slot)
     quietMul: 0.5,           // an unsupplied colony pays this share
-    bonusPerLevel: 0.02,     // each colony level adds this to the home town's income
+    bonusPerLevel: 0.02,     // each colony level adds this to the home town's income (a land's first area) ...
+    bonusPerLevelMore: 0.01, // ... a colony in a land's area 2 or 3, or past the bonusFull best first-area ones, adds this
+    bonusFull: 3,            // at most this many colonies count at bonusPerLevel (v1's three): six at level 3 add 27%, not 36%
     settlers: 20,            // residents who leave on the founding voyage
     foundCost: 50,           // money to found: this many times the region's voyage cost
     levelCostMul: [2, 5],    // to level 2 and to level 3: this many times the founding cost (like buildings)
@@ -343,6 +345,7 @@ const Colonies = (() => {
     const c = P(), t = now(), r = realm(), n = slots();
     const list = c ? c.list : [];
     const out = { open: open(), realm: r, need: { level: R.unlockLevel, regions: R.unlockRegions }, slots: n, used: list.length, bonus: rateBonus() - 1, words: W, rules: R, colonies: [], sites: [] };
+    const rates = bonusRates();
     for (const x of list) {
       const site = SITE[x.site], cap = capOf(x), up = x.lvl >= 1 && x.lvl < 3 && x.up == null ? x.lvl + 1 : null;
       out.colonies.push({
@@ -355,6 +358,7 @@ const Colonies = (() => {
         skipAM: skipAM(x, t), event: x.event ? Object.assign({ kind: x.event.kind }, (D.events || {})[x.event.kind] || {}) : null,
         held: HELD[x.site] != null, won: !!x.won, store: x.status === 'settled' && x.lvl >= 3 ? R.storePerTop : 0,
         land: LAND[x.site].id, landName: landName(LAND[x.site]), idx: IDX[x.site] || 0, spec: specOf(site), makesGoods: makesGoods(site), perk: perkOf(x),
+        bonusPer: rates.get(x.site) || (IDX[x.site] ? R.bonusPerLevelMore : R.bonusPerLevel),   // what each level adds at home now
       });
     }
     const have = new Set(list.map(x => x.site)), bill = goodsBill(R.foundGoods), memo = new Map();
@@ -505,7 +509,9 @@ const Colonies = (() => {
   function buildMul() { return 1 - Math.min(R.researchMax, R.researchPerLevel * specLevels('research')); }
   function homesMul() { return 1 + Math.min(R.havenMax, R.havenPerLevel * specLevels('haven')); }
   // the "new" dot on the Colonies tab: something new since the tab was last open
-  function isNew() { const c = P(); return !!c && open() && (c.fresh || 0) > (c.seen || 0); }
+  // (a save already grown when 1221 arrived sees it in its turn, after the Resort and leagues: Meta.newsTurn, 1221 review)
+  const newsTurn = () => { try { return typeof Meta.newsTurn !== 'function' || Meta.newsTurn('colonies'); } catch (e) { return true; } };
+  function isNew() { const c = P(); return !!c && open() && (c.fresh || 0) > (c.seen || 0) && newsTurn(); }
   function markSeen() { const c = P(); if (!c || !isNew()) return; c.seen = now(); Meta._dirty(); }
 
   function collect(id) {
@@ -597,10 +603,22 @@ const Colonies = (() => {
   }
 
   // ---------------------------------------------------------------- hooks the rest of the game calls
+  // 1221 review: v1's three colonies gave at most 18%; six at the full 2% a level would give 36%, too steep a late-game jump.
+  // Now a land's first area pays 2% a level for the best bonusFull (3) such colonies, and every other colony (areas 2 and
+  // 3, a fourth first-area one) 1% a level: at most 3 x 3 x 2% + 3 x 3 x 1% = 27%.
+  function bonusRates() {
+    const c = P(), out = new Map(); if (!c) return out;
+    const settled = c.list.filter(x => x.status === 'settled');
+    const firsts = settled.filter(x => !IDX[x.site]).sort((a, b) => (b.lvl - a.lvl) || (num(a.foundedAt) - num(b.foundedAt)));
+    for (const x of settled) out.set(x.site, R.bonusPerLevelMore);
+    firsts.slice(0, R.bonusFull).forEach(x => out.set(x.site, R.bonusPerLevel));
+    return out;
+  }
   function rateBonus() {
     const c = P(); if (!c) return 1;
-    let lv = 0; for (const x of c.list) if (x.status === 'settled') lv += x.lvl;
-    return 1 + R.bonusPerLevel * lv;
+    const per = bonusRates(); let b = 0;
+    for (const x of c.list) if (x.status === 'settled') b += (per.get(x.site) || 0) * x.lvl;
+    return 1 + b;
   }
   function busySlots() { const c = P(); return c ? c.list.filter(x => x.status === 'voyage').length : 0; }
   // notify.js: the colonies' timers in the push list, under kinds the push Worker already knows (no Worker change)

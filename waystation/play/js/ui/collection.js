@@ -145,8 +145,9 @@
     };
   };
 
-  // a pack won in play: said once, with the way to the Collection
+  // a pack won in play: said once, with the way to the Collection (quietly, the pack still given, in the first 1221 session
+  // of a save that meets the Resort then: Meta.newsTurn('packs'), 1221 review)
   if (typeof Sim !== 'undefined' && Sim && typeof Sim.on === 'function') {
-    Sim.on('pack-won', d => { try { if (typeof UI !== 'undefined' && UI.toast) UI.toast(`New pack: ${d.name}`, 'gold', { chip: 'Collection', icon: 'rep', ms: 9000, action: { label: 'See it', fn: () => UI.openPanel('collection') } }); } catch (e) { /* the interface is not up yet */ } });
+    Sim.on('pack-won', d => { try { if (typeof Meta !== 'undefined' && Meta && typeof Meta.newsTurn === 'function' && !Meta.newsTurn('packs')) return; if (typeof UI !== 'undefined' && UI.toast) UI.toast(`New pack: ${d.name}`, 'gold', { chip: 'Collection', icon: 'rep', ms: 9000, action: { label: 'See it', fn: () => UI.openPanel('collection') } }); } catch (e) { /* the interface is not up yet */ } });
   }
 })();

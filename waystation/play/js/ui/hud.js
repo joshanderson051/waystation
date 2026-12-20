@@ -1351,13 +1351,19 @@ const UI = {
     // Colonies v3: once colonies open, a row of their own at the top that opens straight to the map   /*col:more*/
     const ce = typeof ColonyPanel !== 'undefined' && ColonyPanel.entry ? ColonyPanel.entry() : null;
     const colRow = ce ? `<button type="button" class="more-row" data-colonies="1" style="--hue:var(--ice)"><span class="more-ic">${icon('planet', 22)}</span><span class="more-lbl">${esc(ce.label)}</span>${ce.n ? `<span class="rail-badge ice${ce.n === true ? ' dot' : ''}">${ce.n === true ? '' : ce.n}</span>` : ''}<span class="more-chev">${icon('chevron-right', 16)}</span></button>` : '';
-    const rows = colRow + PANEL_DEFS.filter(p => MORE_PANELS.includes(p.id)).map(p => {
+    const panelRow = p => {
       const b = this.badgeFor(p.id), badge = b.n ? `<span class="rail-badge ${b.cls}${b.n === true ? ' dot' : ''}">${b.n === true ? '' : b.n}</span>` : '';
       return `<button type="button" class="more-row${this.panel === p.id ? ' active' : ''}" data-go="${p.id}" style="--hue:var(--${p.hue})"><span class="more-ic">${icon(p.icon, 22)}</span><span class="more-lbl">${esc(p.label)}</span>${badge}<span class="more-chev">${icon('chevron-right', 16)}</span></button>`;
-    }).join('');
+    };
+    // 1221 review: the three late systems together at the top: Colonies, the Resort (once open), then League (once leagues
+    // are on; its row in the status-bar menu stays too), with a dot until the league sheet is first opened   /*lg:more*/
+    const lgOn = typeof Leagues !== 'undefined' && Leagues.visible && Leagues.visible();
+    const lgRow = lgOn ? `<button type="button" class="more-row" data-league="1" style="--hue:var(--amber)"><span class="more-ic">${icon('people', 22)}</span><span class="more-lbl">League</span>${Leagues.isNew && Leagues.isNew() ? '<span class="rail-badge amber dot"></span>' : ''}<span class="more-chev">${icon('chevron-right', 16)}</span></button>` : '';
+    const more = PANEL_DEFS.filter(p => MORE_PANELS.includes(p.id));
+    const rows = colRow + more.filter(p => p.id === 'resort').map(panelRow).join('') + lgRow + more.filter(p => p.id !== 'resort').map(panelRow).join('');
     Overlays.sheet({ id: 'more', hue: 'amber', html: `<div class="sheet-kicker">Bridge</div><h2 class="sheet-title">More</h2><div class="more-grid">${rows}</div>`, actions: [] });
     const grid = $('#sheet .more-grid');
-    if (grid) grid.addEventListener('click', e => { if (e.target.closest('[data-colonies]')) { Overlays.closeSheet(); if (typeof ColonyPanel !== 'undefined') ColonyPanel.show(); return; } const b = e.target.closest('[data-go]'); if (!b) return; Overlays.closeSheet(); this.openPanel(b.dataset.go); });
+    if (grid) grid.addEventListener('click', e => { if (e.target.closest('[data-colonies]')) { Overlays.closeSheet(); if (typeof ColonyPanel !== 'undefined') ColonyPanel.show(); return; } if (e.target.closest('[data-league]')) { Overlays.closeSheet(); if (typeof Leagues !== 'undefined') Leagues.open(this); return; } const b = e.target.closest('[data-go]'); if (!b) return; Overlays.closeSheet(); this.openPanel(b.dataset.go); });
   },
   // the status-bar menu: station and sector, the readouts the compact bar hides, daily reward, pause, cloud save, the manual, Next up
   openMenu() {

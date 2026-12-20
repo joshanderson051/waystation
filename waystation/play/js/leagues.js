@@ -9,12 +9,16 @@
 //    counts its own). A league record from a newer game (v above ours) is left exactly as it is and nothing is sent.
 // 2. Reporting: POST /leagues/report at most once a minute, only signed in, in a league and when a total changed.
 // 3. The panel: one row in the status-bar menu (hud.js openMenu), shown only once the service has said leagues are on.
-//    While the service answers leagues-off, or cannot be reached the first time it is asked, the player sees nothing and
-//    nothing is asked again this session (one cheap GET, a few seconds after the game is ready).
+//    While the service answers leagues-off the player sees nothing and nothing is asked again this session (one cheap GET,
+//    a few seconds after the game is ready). A /health that fails is asked again 1, 5 and 15 minutes later, and whenever
+//    the page comes back into view (1221 review).
 // 4. Pacing (1221): leagues are a late system. Nothing shows and nothing is asked until the best station level reaches
 //    UNLOCK_LEVEL (colonies open at 3, the resort at 4). Then one short card says so (never in the first session) and the
 //    menu row carries a "New" mark, with a dot on the menu button, until the league sheet is first opened
-//    (profile.leagueIntro = {at, card, seen}).
+//    (profile.leagueIntro = {at, card, seen}). A save already grown when 1221 arrived is told in its second session, after
+//    the Resort's card (Meta.newsTurn('leagues')).
+// 5. The week (1221 review): the later of the server's week and the device's, so a long session crosses Monday on time;
+//    the league is read again when the page comes back into view (at most once a minute).
 //
 // Wording is plain English in Port Solace's vocabulary and passes through each world's lexicon at build time, like
 // panels.js. Everything the server sends is escaped before it is shown.
@@ -28,6 +32,7 @@ const Leagues = (() => {
   const KINDS = ['build', 'collect', 'voyage', 'colony'];   // what the game reports; 'battle' is the server's own
   const PROBE_DELAY_MS = 6000, TICK_MS = 20e3, REPORT_EVERY_MS = 61e3, OFF_KEY = 'bta.leagues.off', OFF_KEEP_MS = 6 * 3600e3;
   const UNLOCK_LEVEL = 5, GATE_POLL_MS = 5000, SESSION_T0 = Date.now();
+  const RETRY_MS = [60e3, 5 * 60e3, 15 * 60e3], SEEN_REFRESH_MS = 60e3;
   const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
   const int = v => (Number.isFinite(+v) && +v > 0 ? Math.floor(+v) : 0);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -64,9 +69,11 @@ const Leagues = (() => {
     if (typeof r.wins !== 'number' || !Number.isFinite(r.wins) || r.wins > w) r.wins = w;
     return r;
   }
-  // The week: the server's (from /leagues/me or a week-changed answer) once it has said; the device's clock until then.
+  // The week: the later of the server's (from /leagues/me or a week-changed answer) and the device's clock. A week id is
+  // its Monday as YYYY-MM-DD, so the later one is the larger string. A session left open over Monday 00:00 UTC moves on
+  // with the device's clock, without waiting for the server to say so (1221 review).
   const WEEK_RE = /^\d{4}-\d{2}-\d{2}$/;
-  function curWeek(now) { return L.wk && WEEK_RE.test(L.wk) ? L.wk : weekOf(now); }
+  function curWeek(now) { const dev = weekOf(now); return L.wk && WEEK_RE.test(L.wk) && L.wk > dev ? L.wk : dev; }
   // battle wins: never sent (the server counts its own from its battle log), but a new win is a reason to report
   function wins(p) { const b = p && isObj(p.battle) ? p.battle : null; return b ? int(b.wins) : 0; }
   // -> {week, counts:{build, collect, voyage, colony}} this week's running totals, or null
@@ -94,22 +101,24 @@ const Leagues = (() => {
     const r = introRec(); if (!r) return;
     const t = nowMs();
     if (!r.at) { r.at = t; dirty(); }
-    if (!r.card && !r.seen && !firstSession()) card();
+    if (!r.card && !r.seen && !firstSession() && newsTurn()) card();
     badges();
   }
+  // a save already grown when 1221 arrived hears of leagues in its second session, after the Resort (meta.js NEWS_LADDER)
+  const newsTurn = () => { const M = meta(); try { return !M || typeof M.newsTurn !== 'function' || M.newsTurn('leagues'); } catch (e) { return true; } };
   const uiReady = () => typeof UI !== 'undefined' && UI && UI.started && !(typeof Tutorial !== 'undefined' && Tutorial && Tutorial.active);
   function card(tries = 0) {
     if (typeof UI === 'undefined' || !UI || typeof UI.toast !== 'function') return;     // no game screen (a test): no card
     if (!uiReady()) { if (tries < 120) setTimeout(() => card(tries + 1), 1000); return; }
-    const r = introRec(); if (!r || r.card || r.seen) return;
+    const r = introRec(); if (!r || r.card || r.seen || !newsTurn()) return;
     r.card = nowMs(); dirty();
     try { UI.toast('Leagues are open: team up with other stations for a weekly board and shared chests.', 'info', { icon: 'people', chip: 'League', ms: 12000, action: { label: 'Open', fn: () => open(UI) } }); } catch (e) { /* the row and dot still say it */ }
   }
-  const isNew = () => { if (!visible()) return false; const r = introRec(); return !!r && !r.seen; };
+  const isNew = () => { if (!visible() || !newsTurn()) return false; const r = introRec(); return !!r && !r.seen; };
 
   // ---------------------------------------------------------------- the service
   // busy: a player's own action is on its way (its buttons wait); reporting: a background report is (it blocks nothing)
-  const L = { status: 'unknown', me: null, list: null, err: null, busy: false, reporting: false, nextAt: 0, timer: null, asked: false, note: null, ui: null, open: false, confirm: false, wk: null, flash: null, sigFlash: null };
+  const L = { status: 'unknown', me: null, list: null, err: null, busy: false, reporting: false, nextAt: 0, timer: null, asked: false, note: null, ui: null, open: false, confirm: false, wk: null, flash: null, sigFlash: null, fails: 0, retry: null, seenAt: 0 };
   const acct = () => (typeof Account !== 'undefined' && Account && typeof Account.leagues === 'function' ? Account : null);
   const signedIn = () => { const A = acct(); try { return !!(A && A.state && A.state.signedIn); } catch (e) { return false; } };
   const nowMs = () => Date.now();
@@ -129,9 +138,9 @@ const Leagues = (() => {
     const A = acct(); if (!A || !A.available) { setOff(false); return; }
     const s = ss(); try { const t = s && +s.getItem(OFF_KEY); if (t && nowMs() - t < OFF_KEEP_MS) { setOff(false); return; } } catch (e) { /* ask */ }
     let r; try { r = await A.leaguesProbe(); } catch (e) { r = { ok: false, code: 'offline' }; }
-    if (!r || !r.ok) { setOff(false); return; }                          // unreachable or odd the first time: no trace, no retry
+    if (!r || !r.ok) { setOff(false); again(); return; }                 // unreachable or odd: nothing shows; asked again later
     if (r.leagues !== 'on') { setOff(true); return; }
-    L.status = 'on';
+    L.status = 'on'; L.fails = 0;
     intro();
     if (signedIn()) {
       const m = await net('me');
@@ -139,6 +148,27 @@ const Leagues = (() => {
       if (m && m.ok) { L.me = m; afterMe(); } else L.err = (m && m.code) || 'offline';
     }
     record(nowMs());                                                      // this week's counting starts now (only once leagues are on)
+  }
+  // A /health that failed is asked again after 1, 5 and 15 minutes (then only when the page comes back into view).
+  function again() {
+    const wait = RETRY_MS[L.fails]; L.fails++;
+    if (L.retry) { clearTimeout(L.retry); L.retry = null; }
+    if (wait != null && typeof setTimeout === 'function') L.retry = setTimeout(() => { L.retry = null; reprobe(); }, wait);
+  }
+  // only after a failed probe (never after leagues-off, which is remembered for the session)
+  function reprobe() {
+    if (L.status === 'on' || !L.asked || !L.fails) return;
+    const s = ss(); try { const t = s && +s.getItem(OFF_KEY); if (t && nowMs() - t < OFF_KEEP_MS) return; } catch (e) { /* ask */ }
+    L.asked = false; L.status = 'unknown';
+    probe().then(() => { if (L.open) render(); badges(); });
+  }
+  // The page came back into view: a failed probe is asked again, and an open league read again (at most once a minute),
+  // so a session left open over Monday shows the new week's board.
+  function onSeen() {
+    if (L.status !== 'on') { if (unlocked()) reprobe(); return; }
+    const t = nowMs(); if (t - L.seenAt < SEEN_REFRESH_MS) return; L.seenAt = t;
+    record(t);
+    if (signedIn()) refresh();
   }
   async function refresh() {
     if (L.status !== 'on' || !signedIn()) return;
@@ -152,9 +182,14 @@ const Leagues = (() => {
     if (typeof w === 'string' && WEEK_RE.test(w)) { L.wk = w; record(nowMs()); }
     if (L.me && L.me.league) startTimer(); else stopTimer();
   }
-  // The server's rule for a chest: the account added at least one point to any league of this game this week
-  // (/leagues/me you.done is that account's weekly total per kind, the same rows the claim checks).
-  function helped() { const d = L.me && isObj(L.me.you) && isObj(L.me.you.done) ? L.me.you.done : {}; return Object.keys(d).some(k => int(d[k]) > 0); }
+  // The server's rule for a chest (1221 review): enough of the account's own help to this league this week (league.helped,
+  // league.helpNeed: the points still missing). A service from before says neither: one point anywhere this week, as then.
+  function helped() {
+    const g = L.me && isObj(L.me.league) ? L.me.league : null;
+    if (g && typeof g.helped === 'boolean') return g.helped;
+    const d = L.me && isObj(L.me.you) && isObj(L.me.you.done) ? L.me.you.done : {}; return Object.keys(d).some(k => int(d[k]) > 0);
+  }
+  const helpNeed = () => { const g = L.me && isObj(L.me.league) ? L.me.league : null; return g && typeof g.helpNeed === 'number' ? int(g.helpNeed) : 0; };
   // A new account on this page (or none) starts with nothing from the last one.
   function resetAccount() { L.me = null; L.nextAt = 0; L.note = null; L.list = null; L.err = null; L.flash = null; L.sigFlash = null; L.confirm = false; L.wk = null; stopTimer(); }
   function startTimer() { if (!L.timer && typeof setInterval === 'function') L.timer = setInterval(() => { report(); }, TICK_MS); }
@@ -203,7 +238,7 @@ const Leagues = (() => {
     if (document.readyState === 'complete') go(); else window.addEventListener('load', go, { once: true });
     const A = acct();
     if (A && typeof A.on === 'function') { L.was = signedIn(); A.on('state', onAccount); }
-    if (typeof document.addEventListener === 'function') document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') report(); });
+    if (typeof document.addEventListener === 'function') document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') report(); else onSeen(); });
   }
 
   // Signed in or out (or another account): nothing of the last account's league, waits or notes is kept.
@@ -234,7 +269,7 @@ const Leagues = (() => {
     'rejoin-wait': 'You left a league a short while ago, so you need to wait before joining another.',
     'already-in-league': 'You are already in a league.',
     'chest-closed': 'That chest is not open yet.',
-    'not-helped': 'Help your league with one task this week first, then claim.',
+    'not-helped': 'Help your league a little more this week first, then claim.',
     'city-claimed': 'This station has already opened that chest this week.',
     'week-changed': 'A new week has started. Here is the new board.',
     'not-your-player': 'Open the game signed in once more, then try again.',
@@ -323,7 +358,7 @@ const Leagues = (() => {
   function viewError() { return `<p class="lg-msg">${esc(L.err === 'offline' ? 'You seem to be offline. Your league will be here when you are connected.' : 'The league could not be loaded just now.')}</p>${btn('retry', 'Try again', 'primary lg-big')}`; }
   function viewFind(me) {
     const wait = int(me.rejoinAt) > nowMs() ? int(me.rejoinAt) - nowMs() : 0;
-    let h = `<p class="lg-lead">A league is a team of up to 20 players who share a weekly board of tasks and open chests together.</p>`;
+    let h = viewGrace(me) + `<p class="lg-lead">A league is a team of up to 20 players who share a weekly board of tasks and open chests together.</p>`;
     if (wait) h += `<p class="lg-msg">You can join another league in ${esc(left(wait))}.</p>`;
     h += btn('find', 'Find a league', 'primary lg-big', wait || L.busy ? ' disabled' : '');
     h += `<div class="lg-h">Or choose one</div>`;
@@ -335,17 +370,18 @@ const Leagues = (() => {
   }
   const GLYPH_MID = '·';
   const TICK = '<svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-  // last week's chests, claimable for the first day of a new week (the server's CLAIM_GRACE_MS)
-  const graceOpen = g => { const gr = g && isObj(g.grace) ? g.grace : null; return gr && int(gr.endsAt) > nowMs() && Array.isArray(gr.chests) ? gr : null; };
-  const graceReady = g => { const gr = graceOpen(g); return !!gr && !!gr.helped && gr.chests.some(c => isObj(c) && c.reached && !c.claimed); };
+  // last week's chests, claimable for the first day of a new week (the server's CLAIM_GRACE_MS). me.grace is there whether or
+  // not the player is in a league now (it left or moved on Monday); a service from before sends only league.grace.
+  const graceOpen = me => { const gr = me && isObj(me.grace) ? me.grace : me && isObj(me.league) && isObj(me.league.grace) ? me.league.grace : null; return gr && int(gr.endsAt) > nowMs() && Array.isArray(gr.chests) ? gr : null; };
+  const graceReady = me => { const gr = graceOpen(me); return !!gr && !!gr.helped && gr.chests.some(c => isObj(c) && c.reached && !c.claimed); };
   function chestBox(c, can, act) {
     const hrs = int(c.hours), what = `${hrs} ${hrs === 1 ? 'hour' : 'hours'} of income`;
     return `<div class="lg-chest${can ? ' ready' : ''}"><b>Chest ${int(c.tier)}</b><span>${esc(what)}</span>${act}</div>`;
   }
-  function viewGrace(g) {
-    const gr = graceOpen(g); if (!gr) return '';
+  function viewGrace(me) {
+    const gr = graceOpen(me); if (!gr) return '';
     const list = gr.chests.filter(c => isObj(c) && c.reached); if (!list.length || list.every(c => c.claimed)) return '';
-    let h = `<div class="lg-h">Last week's chests</div><p class="lg-grace">Your league reached these before the week ended. Claim them within ${esc(left(int(gr.endsAt) - nowMs()))}.</p><div class="lg-chests">`;
+    let h = `<div class="lg-h">Last week's chests</div><p class="lg-grace">${me && me.league ? 'Your league' : 'The league you helped'} reached these before the week ended. Claim them within ${esc(left(int(gr.endsAt) - nowMs()))}.</p><div class="lg-chests">`;
     h += list.map(c => {
       const can = !c.claimed && gr.helped;
       const act = c.claimed ? `<span class="lg-ok">${TICK} Claimed</span>` : can ? btn('claimlast:' + int(c.tier), 'Claim', 'primary', L.busy ? ' disabled' : '') : `<span>You did not help last week</span>`;
@@ -358,12 +394,14 @@ const Leagues = (() => {
     let h = `<div class="lg-head">${emblem(g.emblem, 48)}<div><div class="lg-t">${esc(g.name)}</div><div class="lg-s">${int(g.size)} of ${int(g.max) || 20} players ${GLYPH_MID} ${int(g.completed)} of 12 tasks done${ends ? ` ${GLYPH_MID} week ends in ${esc(left(ends - nowMs()))}` : ''}</div></div></div>`;
     if (L.note && L.note.kind === 'too-new') h += `<p class="lg-msg">Your help starts counting once your account is a day old${L.note.at > nowMs() ? ` (in ${esc(left(L.note.at - nowMs()))})` : ''}.</p>`;
     if (L.note && L.note.kind === 'small') h += `<p class="lg-msg">Your help starts counting once your station reaches level ${int(L.note.need)}.</p>`;
-    h += viewGrace(g);
+    h += viewGrace(me);
     h += `<div class="lg-h">Chests</div><div class="lg-chests">` + (Array.isArray(g.chests) ? g.chests : []).filter(isObj).map(c => {
-      const can = c.reached && !c.claimed && help;          // the server's rule: help with one task this week first
-      const act = c.claimed ? `<span class="lg-ok">${TICK} Claimed</span>` : can ? btn('claim:' + int(c.tier), 'Claim', 'primary', L.busy ? ' disabled' : '') : c.reached ? `<span>Help with one task first</span>` : `<span>${int(c.tasks)} tasks</span>`;
+      const can = c.reached && !c.claimed && help;          // the server's rule: enough help to this league this week
+      const need = helpNeed();
+      const act = c.claimed ? `<span class="lg-ok">${TICK} Claimed</span>` : can ? btn('claim:' + int(c.tier), 'Claim', 'primary', L.busy ? ' disabled' : '') : c.reached ? `<span>${need ? `${need} more ${need === 1 ? 'point' : 'points'} to share` : 'Help first'}</span>` : `<span>${int(c.tasks)} tasks</span>`;
       return chestBox(c, can, act);
     }).join('') + `</div>`;
+    if (!help) h += `<p class="lg-fine">Chests are shared by players who help this league this week: 10 points, or 1 if you were in the league before the week began.</p>`;
     h += `<div class="lg-h">This week's tasks</div>` + (Array.isArray(g.board) ? g.board : []).filter(isObj).map(t => {
       const tg = Math.max(1, int(t.target)), d = Math.min(tg, int(t.done)), f = TASK[t.kind] || (n => `${n} tasks`);
       const fin = d >= tg;
@@ -414,7 +452,7 @@ const Leagues = (() => {
     const [k, v] = a.split(':');
     if (k === 'join') return run('join', { playerId: pid, league: v });
     if (k === 'claim') return run('claim', { playerId: pid, week: L.me && L.me.week && L.me.week.id, tier: int(v) });
-    if (k === 'claimlast') { const gr = L.me && L.me.league && graceOpen(L.me.league); if (gr) return run('claim', { playerId: pid, week: gr.week, tier: int(v) }); return; }
+    if (k === 'claimlast') { const gr = L.me && graceOpen(L.me); if (gr) return run('claim', { playerId: pid, week: gr.week, tier: int(v) }); return; }
     if (k === 'signal') return run('signal', { signal: v });
   }
   async function run(path, body) {
@@ -449,9 +487,9 @@ const Leagues = (() => {
   function menuMeta() {
     if (isNew()) return '<span class="chip amber" data-shape="up">New</span>';
     const g = L.me && L.me.league;
-    if (!signedIn() || !g) return '';
-    const ready = graceReady(g) || (helped() && (Array.isArray(g.chests) ? g.chests : []).some(c => isObj(c) && c.reached && !c.claimed));
-    return ready ? '<span class="chip amber" data-shape="up">Chest ready</span>' : esc(g.name);
+    if (!signedIn() || !L.me) return '';
+    const ready = graceReady(L.me) || (!!g && helped() && (Array.isArray(g.chests) ? g.chests : []).some(c => isObj(c) && c.reached && !c.claimed));
+    return ready ? '<span class="chip amber" data-shape="up">Chest ready</span>' : g ? esc(g.name) : '';
   }
   const visible = () => L.status === 'on' && unlocked();
 
@@ -459,7 +497,7 @@ const Leagues = (() => {
   return {
     V, KINDS, UNLOCK_LEVEL, weekOf, weekStart, counts, record, report, probe, refresh, open, menuMeta, visible, isNew, unlocked, emblem,
     get status() { return L.status; }, get me() { return L.me; },
-    _state: L, _onAccount: onAccount, _helped: helped,
+    _state: L, _onAccount: onAccount, _helped: helped, _curWeek: curWeek, _onSeen: onSeen, _reprobe: reprobe,
     _view: me => (me && me.league ? viewLeague(me) : viewFind(me || {})),   // the panel's markup, for the tests
   };
 })();

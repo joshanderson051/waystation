@@ -10,8 +10,8 @@
 // A short guest review comes with each liner (fixed text, picked from the liner's number, never Math.random). Every
 // weekend (Friday to Sunday, UTC, the calendar liveops.js uses) is Tourist season: half as many guests again.
 //
-// Fees follow the town: a guest pays a share of the town's bank income (Sim.totals().rate times Meta._rateBonus, the
-// largest seen, so a move to a young region never cuts them), about 12% of it at 3 stars and 20% at 5. The fees are
+// Fees follow the town: a guest pays a share of the town's bank income (Sim.totals().rate times Meta._rateBonus without
+// the colonies' part, the largest seen, so a move to a young region never cuts them), about 12% of it at 3 stars and 20% at 5. The fees are
 // never part of that rate, so tourism does not compound. The map shows the resort (engine/resort.js reads wing()).
 //
 // The world's wording and its five attractions live in TOURISM (data2.js). A world without TOURISM runs exactly as
@@ -144,9 +144,9 @@ const Tourism = (() => {
       }
     }
     const s = stars(), gap = R.linerMinutes * MIN;
-    // the clock went back: no liner comes again for time already counted (T.at is the latest moment seen), unless it went
-    // back more than two days (a clock that was wrong): then the liners start again from now
-    if (t < T.at) { if (T.at - t <= 2 * DAY) return; T.at = t; T.nextAt = s >= 1 ? t + gap : 0; return; }
+    // the clock went back: nothing comes in until it is past the latest moment already counted (T.at never moves back), so
+    // a clock set back and then forward again brings no fresh bank of liners (1221 review); builds above still finish
+    if (t < T.at) return;
     if (s < 1) { T.nextAt = 0; T.at = t; return; }
     if (!T.nextAt || T.nextAt - t > gap + 1000) T.nextAt = t + gap;
     if (T.nextAt > t) return;
@@ -174,6 +174,9 @@ const Tourism = (() => {
 
   let lastTick = 0, lastRef = 0;
   function tick(t) {
+    // a save that came in without the resort's part (a new save, or one pulled from the cloud, before this file had loaded)
+    // gets its defaults here, in its first session (1221 review)
+    if (!P() && Meta.profile && !Meta.newer) { try { fixup(Meta.profile, t); } catch (e) { return; } }
     const T = P(); if (!T) return;
     if (t - lastTick < 1000 && t >= lastTick) return;
     lastTick = t;
@@ -183,7 +186,9 @@ const Tourism = (() => {
     if (Sim.state && (t - lastRef > 10e3 || t < lastRef || !T.ref)) {
       lastRef = t;
       try {
-        const TT = Sim.totals(), rate = num(TT.rate) * (typeof Meta._rateBonus === 'function' ? num(Meta._rateBonus(), 1) : 1);
+        // the colonies' income bonus is left out (1221 review): fees on top of it would compound the two late systems
+        const col = typeof Colonies !== 'undefined' && Colonies && Colonies.on && typeof Colonies.rateBonus === 'function' ? Math.max(1, num(Colonies.rateBonus(), 1)) : 1;
+        const TT = Sim.totals(), rate = num(TT.rate) * (typeof Meta._rateBonus === 'function' ? num(Meta._rateBonus(), 1) : 1) / col;
         if (rate > T.ref) T.ref = Math.round(rate * 100) / 100;
         if (typeof Sim.amenity === 'function') T.happy = Math.round(Math.max(0, Math.min(1, num(Sim.amenity(TT).score))) * 1000) / 1000;
       } catch (e) { /* a town that cannot be read now: the last reading stands */ }

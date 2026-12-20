@@ -2910,7 +2910,7 @@ async function testLeaguesReview() {
   const young = mk({ me: meOf('2026-12-14'), report: { ok: false, status: 409, code: 'too-new', readyAt: clock.now + 5 * HOUR } }); await young.L.probe(); young.L.counts(clock.now); young.P().stats.collects += 1; await young.L.report();
   check('too-new: the panel says the account must be a day old', /a day old/.test(young.L._view(young.L.me)));
   const noHelp = small.L._view(smallMe);
-  check('a chest that is open but this account has not helped: "Help with one task first", no Claim', /Help with one task first/.test(noHelp) && !/data-lg="claim:1"/.test(noHelp));
+  check('a chest that is open but this account has not helped (a service from before 1221\'s review): "Help first", no Claim', /Help first/.test(noHelp) && !/data-lg="claim:1"/.test(noHelp));
   check('...and no "Chest ready" in the menu', !/Chest ready/.test(small.L.menuMeta()));
   smallMe.you.done = { battle: 1 };
   check('help in any league this week (you.done) shows Claim and "Chest ready"', /data-lg="claim:1"/.test(small.L._view(smallMe)) && /Chest ready/.test(small.L.menuMeta()));
@@ -3132,6 +3132,144 @@ function testColoniesV3() {
   check('a save from before v3 with colonies open shows the dot once', old.fresh === old.told && old.seen === 0);
 }
 
+// ============================================================ release 1221 review fixes (both games)
+async function testReview1221() {
+  sec('Release 1221 review: leagues retries, the week, the grace outside a league, chest help; one new system a session; the resort clock; colony income');
+  const MON0 = Date.UTC(2026, 11, 14, 0, 0, 0), clock = { now: MON0 + 2 * DAY + 3 * HOUR };
+  const base = makeWorld({ clock }); base.Meta.init(); base.Meta.save();
+  const meOf = (week, extra) => Object.assign({ ok: true, week: { id: week, startsAt: Date.parse(week + 'T00:00:00Z'), endsAt: Date.parse(week + 'T00:00:00Z') + 7 * DAY },
+    league: { id: 'lg_x', name: 'Amber Harbour', emblem: 3, size: 2, max: 20, members: [{ seat: 1, name: 'Hill', points: 3 }, { seat: 2, name: null, points: 0, you: true }], board: [], completed: 4,
+      chests: [{ tier: 1, tasks: 4, hours: 1, reached: true, claimed: false }, { tier: 2, tasks: 8, hours: 2, reached: false, claimed: false }, { tier: 3, tasks: 12, hours: 4, reached: false, claimed: false }], signals: [] },
+    you: { done: {}, caps: {} }, rejoinAt: 0 }, extra || {});
+  const mk = (answers, o = {}) => {
+    const w = makeWorld({ storage: o.storage || base.storage, clock, extra: [LEAGUES_SRC] }); w.Meta.init();
+    const calls = [];
+    w.ctx.Account = { available: true, state: { signedIn: o.signedIn !== false }, on() { return this; },
+      leagues: async (p, x) => { calls.push({ p, body: x && x.body }); const a = answers[p]; return typeof a === 'function' ? a(x) : a || { ok: false, code: 'offline', status: 0 }; },
+      leaguesProbe: async () => { calls.push({ p: 'probe' }); const a = answers.probe; return typeof a === 'function' ? a() : a || { ok: false, code: 'offline', status: 0 }; } };
+    return { w, L: w.G('Leagues'), calls };
+  };
+  const P_ON = { ok: true, leagues: 'on' };
+
+  // 3. a /health that fails is asked again (1, 5, 15 minutes and when the page is seen again); leagues-off is not
+  let up = false;
+  const r = mk({ probe: () => (up ? P_ON : { ok: false, code: 'offline', status: 0 }), me: meOf('2026-12-14') });
+  await r.L.probe();
+  check('a failed /health: nothing shows, and a retry is planned', r.L.status === 'off' && r.L._state.fails === 1 && r.L.visible() === false);
+  up = true; r.L._reprobe(); await new Promise(res => setImmediate(res)); await new Promise(res => setImmediate(res));
+  check('the retry that reaches the service turns leagues on', r.L.status === 'on' && r.calls.filter(c => c.p === 'probe').length === 2, r.L.status);
+  const off = mk({ probe: { ok: true, leagues: 'off' } });
+  await off.L.probe(); off.L._reprobe(); await new Promise(res => setImmediate(res));
+  check('leagues-off is never asked again this session', off.calls.filter(c => c.p === 'probe').length === 1 && off.L._state.fails === 0);
+  if (r.L._state.retry) clearTimeout(r.L._state.retry);
+
+  // 6. the week: the later of the server's and the device's
+  const wk = mk({ probe: P_ON, me: meOf('2026-12-14') });
+  await wk.L.probe();
+  check('the server\'s week is used while it is current', wk.L._curWeek(clock.now) === '2026-12-14');
+  check('a session left open over Monday moves to the device\'s new week', wk.L._curWeek(MON0 + 7 * DAY + 60e3) === '2026-12-21');
+  wk.L._state.wk = '2026-12-21';
+  check('a server already in the next week wins over a device still in the last', wk.L._curWeek(clock.now) === '2026-12-21');
+  const before = wk.calls.filter(c => c.p === 'me').length;
+  wk.L._onSeen(); wk.L._onSeen();
+  check('coming back into view reads the league again, once a minute at most', wk.calls.filter(c => c.p === 'me').length === before + 1);
+
+  // 5. last week's chests outside a league; 7. the help a chest needs, from the server
+  const grace = { week: '2026-12-07', endsAt: clock.now + HOUR, completed: 4, helped: true, chests: [{ tier: 1, tasks: 4, hours: 1, reached: true, claimed: false }] };
+  const gv = wk.L._view({ league: null, rejoinAt: clock.now + 5 * HOUR, grace, week: { id: '2026-12-14' } });
+  check('in no league: last week\'s chests show with Claim', /Last week's chests/.test(gv) && /data-lg="claimlast:1"/.test(gv) && /The league you helped/.test(gv));
+  wk.L._state.me = { ok: true, league: null, grace, week: { id: '2026-12-14' }, you: { done: {} } };
+  check('in no league: the menu says a chest is ready', /Chest ready/.test(wk.L.menuMeta()));
+  const short = meOf('2026-12-14'); short.league.helped = false; short.league.helpNeed = 7; wk.L._state.me = short;
+  const sv = wk.L._view(short);
+  check('a chest open without enough help: "7 more points to share", no Claim, and the rule in one line', /7 more points to share/.test(sv) && !/data-lg="claim:1"/.test(sv) && /10 points, or 1/.test(sv));
+  check('...and no "Chest ready" in the menu', !/Chest ready/.test(wk.L.menuMeta()));
+  short.league.helped = true; short.league.helpNeed = 0;
+  check('with enough help: Claim', /data-lg="claim:1"/.test(wk.L._view(short)) && /Chest ready/.test(wk.L.menuMeta()));
+
+  // 12. one new system a session for a grown save (meta.js newsTurn)
+  const st = makeStorage(), ck = { now: MON0 };
+  const g0 = makeWorld({ storage: st, clock: ck }); g0.Meta.init();
+  for (const id in g0.Meta.profile.sectors) g0.Meta.profile.sectors[id].level = 5;
+  delete g0.Meta.profile.news; g0.Meta.save();
+  const g1 = makeWorld({ storage: st, clock: ck }); g1.Meta.init();
+  const turns = M => ['resort', 'leagues', 'colonies', 'packs'].map(k => M.newsTurn(k) ? 1 : 0).join('');
+  check('a save at level 5 from before 1221, first session: the Resort only', g1.Meta.profile.news.vet === true && turns(g1.Meta) === '1000', turns(g1.Meta));
+  ck.now += 10 * MIN; g1.Meta.save();
+  const g2 = makeWorld({ storage: st, clock: ck }); g2.Meta.init();
+  check('a quick reload is the same session', turns(g2.Meta) === '1000' && g2.Meta.profile.news.n === 1);
+  ck.now += HOUR; g2.Meta.save();
+  const g3 = makeWorld({ storage: st, clock: ck }); g3.Meta.init();
+  check('its second session: leagues (and quiet packs no longer quiet), not yet the colonies dot', turns(g3.Meta) === '1101', turns(g3.Meta));
+  ck.now += HOUR; g3.Meta.save();
+  const g4 = makeWorld({ storage: st, clock: ck }); g4.Meta.init();
+  check('its third session: the colonies dot too', turns(g4.Meta) === '1111');
+  const n0 = makeWorld({ clock: ck }); n0.Meta.init();
+  check('a new save is never held back', n0.Meta.profile.news.vet === false && turns(n0.Meta) === '1111');
+  const s4 = makeStorage(), c4 = { now: MON0 }, h0 = makeWorld({ storage: s4, clock: c4 }); h0.Meta.init();
+  for (const id in h0.Meta.profile.sectors) h0.Meta.profile.sectors[id].level = 4;
+  delete h0.Meta.profile.news; h0.Meta.save();
+  const h1 = makeWorld({ storage: s4, clock: c4 }); h1.Meta.init(); c4.now += HOUR; h1.Meta.save();
+  const h2 = makeWorld({ storage: s4, clock: c4 }); h2.Meta.init();
+  check('a save at level 4 (leagues not yet open to it): the colonies dot in its second session', h2.Meta.profile.news.n === 2 && h2.Meta.newsTurn('colonies') === true);
+  const lw = mk({ probe: P_ON, me: meOf('2026-12-14') }, { storage: st });
+  // a grown save in its first 1221 session: leagues on and unlocked, but no New mark yet
+  const gl = makeWorld({ storage: st, clock: ck, extra: [LEAGUES_SRC] }); gl.Meta.init(); gl.Meta.profile.news = { v: 1, n: 1, at: ck.now, lvl: 5, vet: true };
+  gl.ctx.Account = lw.w.ctx.Account; const GL = gl.G('Leagues'); await GL.probe();
+  check('leagues in a grown save\'s first 1221 session: the row, but no New mark or dot', GL.visible() === true && GL.isNew() === false && !/New/.test(GL.menuMeta()));
+  gl.Meta.profile.news.n = 2;
+  check('...and in its second: the New mark', GL.isNew() === true && /New/.test(GL.menuMeta()));
+
+  // 8 and 10. the resort: a clock set back and forward brings no fresh bank; a save without its part gets it on the first tick
+  if (TOURISM_SRC) {
+    const T0 = Date.UTC(2026, 11, 15, 9, 0, 0), tc = { now: T0 };
+    const B = makeWorld({ clock: tc, extra: TOURISM_SRC }); B.Meta.init();
+    const T = B.G('Tourism'), P = () => B.Meta.profile;
+    delete P().tourism;
+    for (const id in P().sectors) P().sectors[id].level = 4;
+    T.tick(tc.now);
+    check('a save without the resort\'s part gets its defaults on the first tick', P().tourism && P().tourism.v === 1);
+    P().tourism.list = {}; T.attractions.slice(0, 3).forEach((a, i) => { P().tourism.list[a.id] = { lvl: [2, 1, 1][i], up: null, readyAt: null, totalMs: 0 }; });
+    P().tourism.happy = 0.5; P().tourism.ref = 400; P().tourism.at = tc.now; P().tourism.nextAt = tc.now + 30 * MIN; P().tourism.bank = 0;
+    T.settle(tc.now + 2 * HOUR); const bank = P().tourism.bank, at = P().tourism.at;
+    check('two hours of liners fill part of the bank', bank > 0 && at === tc.now + 2 * HOUR, bank);
+    P().tourism.bank = 0;                                                // collected
+    T.settle(tc.now - 3 * DAY);                                          // the clock set back three days
+    check('a clock set back: nothing comes in, and the latest moment counted stays', P().tourism.bank === 0 && P().tourism.at === at);
+    T.settle(tc.now + 2 * HOUR + 60e3);                                  // and forward again
+    check('...and set forward again: no fresh bank of liners', P().tourism.bank === 0, P().tourism.bank);
+    T.settle(tc.now + 3 * HOUR);
+    check('liners come again once real time is past it', P().tourism.bank > 0);
+  }
+
+  // 13. colony income: at most 27% from six colonies; the resort's fees leave the colony bonus out
+  if (COLONY_SRC) {
+    const W = makeWorld({ extra: COLONY_SRC, seed: 11 }); W.Meta.init();
+    const C = W.G('Colonies'), p = W.Meta.profile, ck2 = W.clock;
+    const put = ids => { p.colonies.list = ids.map((id, i) => ({ site: id, status: 'settled', lvl: 3, at: ck2.now, foundedAt: ck2.now + i, suppliedUntil: ck2.now + 48 * HOUR, eventAt: ck2.now + 40 * HOUR })); W.Meta._fixup(p, ck2.now); };
+    const lands = C.sites;
+    put(lands.slice(0, 3).map(l => l.id));
+    check('three first-area colonies at level 3: +18%, as v1', near(C.rateBonus(), 1.18, 1e-9), C.rateBonus());
+    put([...lands.slice(0, 3).map(l => l.id), ...lands.slice(0, 3).map(l => C.areasOf(l.id)[1].id)]);
+    check('three more in areas 2: +27% in all (1% a level there)', near(C.rateBonus(), 1.27, 1e-9), C.rateBonus());
+    put(lands.slice(0, 6).map(l => l.id));
+    check('six first-area colonies (eight regions open): still +27%, the best three count at 2%', near(C.rateBonus(), 1.27, 1e-9), C.rateBonus());
+    const v = C.view();
+    check('the panel shows each colony\'s own share', v.colonies.filter(x => x.bonusPer === C.rules.bonusPerLevel).length === 3 && v.colonies.filter(x => x.bonusPer === C.rules.bonusPerLevelMore).length === 3);
+    check('the cap is about 24 to 27%', 3 * 3 * C.rules.bonusPerLevel + 3 * 3 * C.rules.bonusPerLevelMore <= 0.27 + 1e-9);
+    if (TOURISM_SRC) {
+      const R2 = makeWorld({ extra: COLONY_SRC.concat(TOURISM_SRC), seed: 11 }); R2.Meta.init();
+      const C2 = R2.G('Colonies'), T2 = R2.G('Tourism'), q = R2.Meta.profile;
+      for (const id in q.sectors) q.sectors[id].level = 4;
+      q.colonies.list = C2.sites.slice(0, 3).map((l, i) => ({ site: l.id, status: 'settled', lvl: 3, at: R2.clock.now, foundedAt: R2.clock.now + i, suppliedUntil: R2.clock.now + 48 * HOUR, eventAt: R2.clock.now + 40 * HOUR }));
+      R2.Meta._fixup(q, R2.clock.now); q.tourism.ref = 0;
+      T2.tick(R2.clock.now += 20e3);
+      const want = R2.Sim.totals().rate * R2.Meta._rateBonus() / C2.rateBonus();
+      check('the resort\'s fee base leaves the colony bonus out', C2.rateBonus() > 1.1 && near(q.tourism.ref, Math.round(want * 100) / 100, 0.02), { ref: q.tourism.ref, want, col: C2.rateBonus() });
+    }
+  }
+}
+
 (async function main() {
   console.log(`Port Solace v2 sim-test  (${FILES.join(', ')})`);
   const tests = [testNewProfileAndTutorial, testHoppers, testOffline, testExpeditions, testMissions, testDaily, testRanks, testSectors, testExportImportAndReset, testMigration, testV1Sim, testStore, testConvoyAndMisc, testShippedPreset, testPlots, testAchievements, testLiveries, testMigrateScript, testImportPage, testGifts, testTreasuryStore, testRecovery, testBattleModes, testFort];
@@ -3139,6 +3277,7 @@ function testColoniesV3() {
   tests.push(testPuzzle, testPuzzleCap, testColoniesV2);   // realms-1218: js/puzzle.js, colonies v2
   tests.push(testLiveOpsCalendar, testLiveOpsDays, testLiveOpsWeeks, testLiveOpsSeason, testLiveOpsCaps, testSeasonPass, testMedalShop, testPacks, testLiveOpsSprint);   // js/liveops.js
   tests.push(testLeagues, testLeaguesReview);   // js/leagues.js (LEAGUES.md)
+  tests.push(testReview1221);   // release 1221 review fixes
   tests.push(testTourism);   // the resort (RESORT.md): js/tourism.js
   tests.push(testColoniesV3);   // colonies-v3: lands, areas, specialties (COLONIES-V3.md)
   for (const t of tests) {
