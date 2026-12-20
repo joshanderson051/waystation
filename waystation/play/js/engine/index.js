@@ -45,7 +45,9 @@ const Engine = (() => {
       ST.onFrame(dt => CAM.update(dt));
       ST.onFrame(dt => EngineSpace.update(dt));
       ST.onFrame(dt => EngineWorld.update(dt));
-      if (typeof EngineResort !== 'undefined') { EngineResort.init(); ST.onFrame(dt => EngineResort.update(dt)); }   /*rs:wing*/ // the resort wing (engine/resort.js)
+      // the resort wing (engine/resort.js, RESORT.md) arrives after the title is up (main.js), so it is looked for each frame   /*rs:wing*/
+      let resortUp = false;
+      ST.onFrame(dt => { if (typeof EngineResort === 'undefined') return; if (!resortUp) { resortUp = true; EngineResort.init(); } EngineResort.update(dt); });
       ST.onFrame(dt => EngineTraffic.update(dt));
       // theme packs: engine/dress.js arrives after the title is up (main.js loadPacks), so it is looked for each frame
       let dressUp = false;

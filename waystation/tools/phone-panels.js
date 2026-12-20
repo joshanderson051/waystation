@@ -103,7 +103,7 @@ function auditScreen(minTap, scope) {
       // tabs are audited too
       await page.evaluate(() => { if (typeof Battle !== 'undefined' && Battle.on && !Battle.unlocked() && Meta.profile.battle) Meta.profile.battle.seen = true; });
       // theme packs come after the title is up (main.js loadPacks): their Collection joins the panels when they are in
-      await page.waitForFunction(() => PANEL_DEFS.some(p => p.id === 'collection'), { timeout: 20000, polling: 100 }).catch(() => problems.push('the Collection (theme packs) did not load'));
+      await page.waitForFunction(() => PANEL_DEFS.some(p => p.id === 'collection') && PANEL_DEFS.some(p => p.id === 'resort'), { timeout: 20000, polling: 100 }).catch(() => problems.push('the Collection (theme packs) or the Resort did not load'));
       const defs = await page.evaluate(() => PANEL_DEFS.map(p => p.id));
       for (const id of defs) {
         // the Resort (RESORT.md) shows nothing before station level 4: it is audited as a level 4 station that has seen it

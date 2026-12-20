@@ -301,3 +301,5 @@ const Tourism = (() => {
     // for the checks (sim-test): the fee and guests at a star count now
     payOf: s => payOf(s, now()), guestsOf: s => guestsOf(s, now()), capOf };
 })();
+// Loaded after the title (main.js): Meta read the save without this file, so the resort's part of it is put in order now.
+if (typeof Tourism !== 'undefined' && Tourism.on && typeof Meta !== 'undefined' && Meta && Meta.profile && !Meta.newer) { try { Tourism.fixup(Meta.profile, Date.now()); } catch (e) { /* the next tick does it */ } }

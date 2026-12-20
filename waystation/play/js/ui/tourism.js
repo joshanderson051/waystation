@@ -163,9 +163,13 @@ const ResortPanel = (() => {
     if (b) { const txt = v.n === true ? '' : v.n ? String(v.n) : ''; b.className = 'rail-badge amber' + (v.n === true ? ' dot' : ''); if (b.textContent !== txt) b.textContent = txt; b.hidden = !v.n; }
     if (typeof UI !== 'undefined' && UI.started && typeof UI.refreshBadges === 'function') { const more = document.querySelector('.rail-btn[data-more] .rail-badge'); if (more && v.n && more.hidden) UI.refreshBadges(); }
   }
+  const T0 = typeof performance !== 'undefined' && performance.timeOrigin ? performance.timeOrigin : Date.now();   // this page's start
   function install() {
     if (installed || typeof UI === 'undefined' || !UI.started) return;
     installed = true;
+    // this file comes after the title (main.js): a town past level 4 may have been told by tourism.js's tick before the
+    // listener below was there; it still gets its one card (told during this page's life, so not on an earlier visit)
+    try { const T = Meta.profile && Meta.profile.tourism; if (T && T.told >= T0 && Tourism.unlocked()) later(openCard); } catch (e) { /* no card, the button's dot still says it */ }
     const badgeFor = UI.badgeFor;
     UI.badgeFor = function (id) { return id === 'resort' ? badge() : badgeFor.call(this, id); };
     const openPanel = UI.openPanel;
@@ -195,6 +199,10 @@ const ResortPanel = (() => {
     Panels.resort = panel;
     if (typeof ICONS !== 'undefined' && ICONS && !ICONS.resort) ICONS.resort = { d: STAR };
     if (typeof document !== 'undefined') { css(); setInterval(() => { install(); sync(); }, 2000); }
+    // a page that loads this file after the HUD is built (main.js, after the title): the rail takes the button now
+    if (typeof UI !== 'undefined' && UI && UI.ctx && typeof UI.buildRail === 'function') {
+      try { UI.buildRail(); for (const b of document.querySelectorAll('.rail-btn[data-panel]')) { const a = b.dataset.panel === UI.panel; b.classList.toggle('active', a); b.setAttribute('aria-pressed', String(a)); } sync(); } catch (e) { /* the next sync */ }
+    }
   }
 
   return { levelSub, sync, badge, show() { if (typeof UI !== 'undefined') UI.openPanel('resort'); } };
