@@ -158,11 +158,11 @@
   // start about 0.8 s, so they come after the title is up instead, in order, when the browser is idle (or at once when the
   // station is started first). A worn pack shows as soon as they are in: world.js and engine/index.js look for them each
   // frame, and collection.js adds its panel to a HUD that is already built.
-  // The resort (RESORT.md: tourism.js, engine/resort.js, ui/tourism.js) comes the same way: nothing of it shows before
-  // station level 4, and tourism.js puts its part of the save in order when it arrives.
+  // The resort (RESORT.md: tourism.js, engine/resort.js, ui/tourism.js) and the leagues (leagues.js) come the same way:
+  // nothing of them shows before station level 4 and 5, and tourism.js puts its part of the save in order when it arrives.
   let packsAdded = false;
   function loadPacks(now) {
-    const go = () => { if (packsAdded) return; packsAdded = true; for (const f of ['js/packs-data.js', 'js/packs.js', 'js/engine/dress.js', 'js/ui/collection.js', 'js/tourism.js', 'js/engine/resort.js', 'js/ui/tourism.js']) { const s = document.createElement('script'); s.src = f; s.async = false; document.body.appendChild(s); } };
+    const go = () => { if (packsAdded) return; packsAdded = true; for (const f of ['js/packs-data.js', 'js/packs.js', 'js/engine/dress.js', 'js/ui/collection.js', 'js/tourism.js', 'js/engine/resort.js', 'js/ui/tourism.js', 'js/leagues.js']) { const s = document.createElement('script'); s.src = f; s.async = false; document.body.appendChild(s); } };
     if (now || typeof requestIdleCallback !== 'function') go(); else requestIdleCallback(go, { timeout: 1500 });
   }
   function startGame(fresh) {
