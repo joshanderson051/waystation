@@ -1478,7 +1478,7 @@ const Panels = {
     ctx.ui.shopRefresh();
     const every = setInterval(() => ctx.ui.shopRefresh(), 60e3);
     render();
-    return { update() { if (F.body.contains(document.activeElement) && document.activeElement.matches('input')) return; render(); }, destroy() { clearInterval(every); } };
+    return { update() { tickTimers(F.body, ctx.meta); if (F.body.contains(document.activeElement) && document.activeElement.matches('input')) return; render(); }, destroy() { clearInterval(every); } };
   },
 
   // ---------------------------------------------------------- Settings (5.2)
