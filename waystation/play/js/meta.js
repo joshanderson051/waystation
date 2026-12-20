@@ -617,7 +617,7 @@ const Meta = {
   canCollectAll() { return true; },
 
   // ---------------------------------------------------------- 4.3 build timers, skips, upgrades
-  buildMul(state = Sim.state) { const d = state && SECTORS[state.sector]; return d ? d.buildMul : 1; },
+  buildMul(state = Sim.state) { const d = state && SECTORS[state.sector]; return (d ? d.buildMul : 1) * (typeof Colonies !== 'undefined' && Colonies.on && Colonies.buildMul ? Colonies.buildMul() : 1); },   /*col:build*/ // research colonies (colonies.js v3)
   skipCost(remainingMs) { return Math.max(1, Math.ceil(Math.max(0, remainingMs) / 60000 / TIMERS.SKIP_MINUTES_PER_AM)); },
   // A1.1: upgrading from `lvl` takes UPGRADE_TIME_MUL[lvl - 1] x the build time (2x to level 2, 5x to level 3 in `patient`)
   upgradeMs(def, lvl, state = Sim.state) { if (def.upgrade && def.upgrade.ms) return Math.round(def.upgrade.ms[clamp(lvl, 1, 2) - 1] * this.buildMul(state)); /*core:ms*/ const M = TIMERS.UPGRADE_TIME_MUL, m = Array.isArray(M) ? M[clamp(lvl, 1, 2) - 1] : M; return Math.round((def.buildMs || 0) * m * this.buildMul(state)); },
