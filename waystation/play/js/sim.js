@@ -349,6 +349,7 @@ const Sim = {
       if (d.converts) T.converts.push(B.refinery === 1 ? d.converts : Object.assign({}, d.converts, { outAmt: Math.round(d.converts.outAmt * B.refinery) }));
     }
     if (typeof Colonies !== 'undefined' && Colonies.on && Colonies.storageMul) T.storage *= Colonies.storageMul();   /*col:store*/ // each colony at level 3 (colonies.js v2)
+    if (typeof Colonies !== 'undefined' && Colonies.on && Colonies.homesMul) T.homes *= Colonies.homesMul();   /*col:homes*/ // havens (colonies.js v3)
     T.beds = Math.round(T.beds); T.homes = Math.round(T.homes); T.storage = Math.round(T.storage); T.food = Math.round(T.food);   /*core:round*/ T.produced = Math.round(T.produced);
     T.efficiency = T.used > T.produced ? clamp(T.produced / Math.max(1, T.used), 0.3, 1) : 1;
     T.stockTotal = GOOD_IDS.reduce((a, g) => a + s.stock[g], 0);

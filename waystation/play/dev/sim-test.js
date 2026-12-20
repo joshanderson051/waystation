@@ -2642,11 +2642,83 @@ function testColoniesV2() {
   check('saved and loaded: the won colony, its stamp and the counters', y2 && y2.won === x.won && W2.Meta.profile.colonies.stats.taken === 1 && W2.Meta.profile.colonies.stats.attacks === 3);
 }
 
+// ============================================================ colonies-v3: lands, areas, specialties, six colonies (COLONIES-V3.md)
+function testColoniesV3() {
+  sec('Colonies v3: lands and areas, area 2 and 3 open at level 2, specialties, six colonies, the new dot');
+  if (!COLONY_SRC) { console.log('  (no colonies.js here: skipped)'); return; }
+  const W = makeWorld({ extra: COLONY_SRC, seed: 11 }); W.Meta.init(); W.record('colony'); W.placeNear('dock'); W.placeNear('solar');
+  const C = W.G('Colonies'), p = W.Meta.profile, s = W.Sim.state, ck = W.clock, home = p.activeSector;
+  const lands = C.sites, L0 = lands[0], A0 = C.areasOf(L0.id);
+  check('every land has three areas, area 1 is the v1 site', lands.length >= 3 && lands.every(l => C.areasOf(l.id).length === 3 && C.areasOf(l.id)[0].id === l.id) && C.areas.length === lands.length * 3, C.areas.length);
+  check('area ids are all different and every area knows its land', new Set(C.areas.map(a => a.id)).size === C.areas.length && C.areas.every(a => C.land(a.id) && C.areasOf(C.land(a.id).id).some(x => x.id === a.id)));
+  check('area 2 is a farm or a mine, area 3 research or a haven', lands.every(l => ['farm', 'mine'].includes(C.specOf(C.areasOf(l.id)[1])) && ['research', 'haven'].includes(C.specOf(C.areasOf(l.id)[2]))));
+  check('farm and mine areas name a good the world has', C.areas.every(a => !['farm', 'mine'].includes(C.specOf(a)) || W.G('GOODS')[C.goodOf(a)]));
+  // slots: three as before at the top level with two regions, then 4, 5 and 6 with 4, 6 and 8 regions open
+  p.sectors[home].level = 5; p.unlocked = [home, Object.keys(W.SECTORS).find(id => id !== home)];
+  W.Meta.tick(ck.now += 2000);
+  check('three slots at level 5 with two regions (v1 and v2 unchanged)', C.slots() === 3, C.slots());
+  const all = Object.keys(W.SECTORS);
+  p.unlocked = all.slice(0, 4); check('a fourth slot with four regions open', C.slots() === 4);
+  p.unlocked = all.slice(0, 6); check('a fifth with six', C.slots() === 5);
+  p.unlocked = all.slice(0, 8); check('a sixth with eight, never more', C.slots() === 6 && C.maxSlots === 6);
+  p.sectors[home].level = 4; check('the extra slots need the top level', C.slots() === 2);
+  p.sectors[home].level = 5;
+  // the new dot: colonies opened, then seen
+  check('a dot when colonies open, cleared when the tab is seen', C.isNew() === true && (C.markSeen(), C.isNew() === false));
+  // an old save's colony is its land's area 1; area 2 stays hidden until area 1 reaches level 2
+  s.credits = 5e6; s.residents = Math.max(s.residents || 0, 300);
+  p.colonies.list = [{ site: L0.id, status: 'settled', lvl: 1, at: ck.now, suppliedUntil: ck.now + 48 * HOUR, eventAt: ck.now + 40 * HOUR }];
+  W.Meta._fixup(p, ck.now);
+  let v = C.view(), land = v.lands.find(l => l.id === L0.id);
+  check('a v1 colony shows as area 1 of its land', land && land.areas.length === 1 && land.areas[0].colony && land.areas[0].colony.idx === 0 && land.hidden === 2, land && { n: land.areas.length, hidden: land.hidden });
+  check('area 2 cannot be founded yet, and says why', !C.canFound(A0[1].id).ok && /level 2/.test(C.canFound(A0[1].id).why), C.canFound(A0[1].id));
+  check('the map shows only lands the player can act on', v.lands.every(l => l.colonies > 0 || l.areas.some(a => a.open)) && v.lands.length + v.hidden === lands.length);
+  const x = p.colonies.list[0]; x.up = 2; x.totalMs = 12 * HOUR; x.readyAt = ck.now + 1000; const log0 = (s.log || []).length;
+  W.advance(2000);
+  v = C.view(); land = v.lands.find(l => l.id === L0.id);
+  check('level 2 finds area 2: one log line and the dot, no popup kind', x.lvl === 2 && land.areas.length === 2 && W.events.some(e => e.evt === 'colony' && e.data.kind === 'area' && e.data.site === A0[1].id) && C.isNew(), { lvl: x.lvl, n: land.areas.length });
+  check('the log line names the land and the area', s.log.length > log0 && s.log.some(l => String(l.msg).includes(A0[1].name) && String(l.msg).includes(L0.land || L0.name)), s.log.slice(0, 2));
+  check('area 3 is still hidden', land.hidden === 1 && !C.canFound(A0[2].id).ok);
+  const f2 = C.found(A0[1].id);
+  check('area 2 founds like a site: money, settlers, a voyage slot', f2.ok && p.colonies.list.some(y => y.site === A0[1].id && y.status === 'voyage'), f2);
+  W.advance(C.rules.foundMinutes * MIN + 1000); W.advance(4 * HOUR + 1000);
+  const y = p.colonies.list.find(z => z.site === A0[1].id), vy = C.view().colonies.find(z => z.id === A0[1].id);
+  check('area 2 pays the land\'s v1 tribute and its own good', y.lvl === 1 && near(vy.rate, W.Meta.expeditionCost(W.SECTORS[L0.region]) / C.rules.tributeDiv, 0.01) && vy.makesGoods && vy.good === C.goodOf(A0[1]), { rate: vy.rate, good: vy.good });
+  // specialties: research shortens builds, havens add homes, both make no goods
+  const research = C.areas.find(a => C.specOf(a) === 'research'), haven = C.areas.find(a => C.specOf(a) === 'haven');
+  const mul0 = W.Meta.buildMul(); W.Sim.touch && W.Sim.touch(); const homes0 = W.Sim.totals().homes;
+  p.colonies.list.push({ site: research.id, status: 'settled', lvl: 3, at: ck.now, suppliedUntil: ck.now + 48 * HOUR, eventAt: ck.now + 40 * HOUR });
+  p.colonies.list.push({ site: haven.id, status: 'settled', lvl: 3, at: ck.now, suppliedUntil: ck.now + 48 * HOUR, eventAt: ck.now + 40 * HOUR });
+  W.Meta._fixup(p, ck.now); W.Sim.touch && W.Sim.touch();
+  check('a research colony at level 3: builds 6% faster at home', near(C.buildMul(), 1 - 3 * C.rules.researchPerLevel, 1e-9) && near(W.Meta.buildMul(), mul0 * (1 - 3 * C.rules.researchPerLevel), 1e-9), { b: C.buildMul(), m: W.Meta.buildMul() });
+  check('a haven at level 3: 9% more homes at home', near(C.homesMul(), 1 + 3 * C.rules.havenPerLevel, 1e-9) && W.Sim.totals().homes >= homes0, { h: C.homesMul(), homes0, homes: W.Sim.totals().homes });
+  W.advance(HOUR);
+  const rr = p.colonies.list.find(z => z.site === research.id);
+  check('research and haven colonies pay tribute but no goods', rr.bank > 0 && rr.goods === 0 && !C.view().colonies.find(z => z.id === research.id).makesGoods);
+  const r2 = C.areas.filter(a => C.specOf(a) === 'research')[1];
+  p.colonies.list.push({ site: r2.id, status: 'settled', lvl: 3, at: ck.now, suppliedUntil: ck.now + 48 * HOUR, eventAt: ck.now + 40 * HOUR }); W.Meta._fixup(p, ck.now);
+  check('research is capped at 10%', near(C.buildMul(), 1 - C.rules.researchMax, 1e-9), C.buildMul());
+  // storehouses: at most four count
+  for (const z of p.colonies.list) { z.status = 'settled'; z.lvl = 3; z.up = null; z.readyAt = null; }
+  const extra = C.areas.filter(a => !p.colonies.list.some(z => z.site === a.id)).slice(0, 6 - p.colonies.list.length);
+  for (const a of extra) p.colonies.list.push({ site: a.id, status: 'settled', lvl: 3, at: ck.now, suppliedUntil: ck.now + 48 * HOUR, eventAt: ck.now + 40 * HOUR });
+  W.Meta._fixup(p, ck.now);
+  check('six colonies at level 3: storage +60% (four storehouses count)', p.colonies.list.length === 6 && near(C.storageMul(), 1 + C.rules.storePerTop * C.rules.storeMax, 1e-9), C.storageMul());
+  check('all six slots used: no seventh', !C.canFound((C.view().sites.find(z => z.open) || {}).id || 'x').ok);
+  // the save round trip, and a pre-v3 save gets one dot
+  W.Meta.save();
+  const W2 = makeWorld({ storage: W.storage, clock: ck, extra: COLONY_SRC }); W2.Meta.init();
+  check('saved and loaded: the area colonies come back', W2.Meta.profile.colonies.list.length === 6 && W2.Meta.profile.colonies.list.some(z => z.site === A0[1].id));
+  const old = { v: 1, list: [], told: ck.now - DAY, stats: {} }; W2.Meta.profile.colonies = old; W2.Meta._fixup(W2.Meta.profile, ck.now);
+  check('a save from before v3 with colonies open shows the dot once', old.fresh === old.told && old.seen === 0);
+}
+
 (async function main() {
   console.log(`Port Solace v2 sim-test  (${FILES.join(', ')})`);
   const tests = [testNewProfileAndTutorial, testHoppers, testOffline, testExpeditions, testMissions, testDaily, testRanks, testSectors, testExportImportAndReset, testMigration, testV1Sim, testStore, testConvoyAndMisc, testShippedPreset, testPlots, testAchievements, testLiveries, testMigrateScript, testImportPage, testGifts, testTreasuryStore, testRecovery, testBattleModes, testFort];
   tests.push(testColonies, testColonyDay, testColonyReview);
-  tests.push(testPuzzle, testPuzzleCap, testColoniesV2);   // realms-1218: js/puzzle.js, colonies v2
+  tests.push(testPuzzle, testPuzzleCap, testColoniesV2);
+  tests.push(testColoniesV3);   // colonies-v3: lands, areas, specialties   // realms-1218: js/puzzle.js, colonies v2
   tests.push(testLiveOpsCalendar, testLiveOpsDays, testLiveOpsWeeks, testLiveOpsSeason, testLiveOpsCaps, testSeasonPass, testMedalShop, testLiveOpsSprint);   // js/liveops.js
   for (const t of tests) {
     try { await t(); } catch (e) { results.fail++; results.failures.push(`${t.name}: threw ${e && e.stack}`); console.log(`  THREW ${e && e.stack}`); }

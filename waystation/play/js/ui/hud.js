@@ -980,7 +980,7 @@ const UI = {
   badgeFor(id) {
     switch (id) {
       case 'missions': return { n: MetaAdapter.missions().filter(m => m.claimable).length + MetaAdapter.achievementBadge() + (typeof LiveOpsPanel !== 'undefined' ? LiveOpsPanel.badge() : 0), cls: 'amber' };   /*lo:badge*/
-      case 'expeditions': return { n: MetaAdapter.expeditions().filter(x => x.status === 'ready').length + (typeof Colonies !== 'undefined' && Colonies.on ? Colonies.badge() : 0), cls: 'ice' };   /*col:badge*/
+      case 'expeditions': return { n: MetaAdapter.expeditions().filter(x => x.status === 'ready').length + (typeof Colonies !== 'undefined' && Colonies.on ? Colonies.badge() : 0) || (typeof Colonies !== 'undefined' && Colonies.on && Colonies.isNew && Colonies.isNew() ? '•' : 0), cls: 'ice' };   /*col:badge*/ // v3: a "new" dot
       // OFFERS.md 7: the number of specials with a real end running now (a one-time offer, this week's), else the old dot
       case 'store': { let n = 0; try { n = typeof OfferPop !== 'undefined' && OfferPop.running ? OfferPop.running().length : 0; } catch (e) { n = 0; } return { n: n || (StoreAdapter.offer() ? true : 0), cls: 'am' }; }
       case 'station': { const ready = MetaAdapter.readyCells().length; return { n: ready > 0 && MetaAdapter.canCollectAll() ? ready : 0, cls: 'amber' }; }
