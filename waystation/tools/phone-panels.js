@@ -106,6 +106,8 @@ function auditScreen(minTap, scope) {
       await page.waitForFunction(() => PANEL_DEFS.some(p => p.id === 'collection'), { timeout: 20000, polling: 100 }).catch(() => problems.push('the Collection (theme packs) did not load'));
       const defs = await page.evaluate(() => PANEL_DEFS.map(p => p.id));
       for (const id of defs) {
+        // the Resort (RESORT.md) shows nothing before station level 4: it is audited as a level 4 station that has seen it
+        if (id === 'resort') await page.evaluate(() => { const p = Meta.profile, T = p.tourism; if (!T || Tourism.unlocked()) return; T.told = T.seen = Date.now(); p.sectors[p.activeSector].level = Math.max(4, p.sectors[p.activeSector].level || 1); Tourism.tick(Date.now()); ResortPanel.sync(); });
         await page.evaluate(id => UI.openPanel(id), id); await sleep(450);
         if (!await page.evaluate(id => UI.panel === id, id)) { problems.push(`panel ${id}: did not open`); continue; }
         await page.evaluate(() => UI.setPeek && UI.setPeek(false)); await sleep(250);

@@ -702,3 +702,141 @@ const COLONIES = {
     }
   }
 };
+
+// RESORT.md: the Resort (Port Solace) or leisure quarter - the words, the five attractions (each shown with the picture of
+// the building named in "art"; level 1 costs three times that building) and the guest reviews. Read by tourism.js,
+// ui/tourism.js and engine/resort.js; a world without this block has no resort.
+const TOURISM = {
+  "words": {
+    "title": "Resort",
+    "place": "resort wing",
+    "guests": "guests",
+    "guest": "guest",
+    "liner": "Liner",
+    "liners": "liners",
+    "bank": "Guest fees",
+    "season": "Tourist season",
+    "seasonText": "every weekend, half as many guests again.",
+    "openTitle": "The Resort is open",
+    "openText": "Build attractions on the new wing. Liners bring guests, and guests pay.",
+    "levelLine": "The Resort opens. Tap the new wing beside the station.",
+    "arrived": "{liner} arrived: {n} {guests}",
+    "bankFull": "The Resort: guest fees are full",
+    "built": "{name} is ready",
+    "empty": "Build an attraction and liners start to come."
+  },
+  "look": {
+    "deck": "#141922",
+    "rim": "#3A4458",
+    "glow": "#FFD9A0",
+    "bridge": "#1D232D",
+    "panel": "#1D232D",
+    "side": "#0E1117",
+    "label": "#EDE3CF",
+    "accent": "#F2C46D"
+  },
+  "attractions": [
+    {
+      "id": "deck",
+      "name": "Observation Deck",
+      "art": "observatory",
+      "goods": {
+        "alloy": 20,
+        "crystals": 10
+      },
+      "text": "Wide windows on the planet below."
+    },
+    {
+      "id": "pool",
+      "name": "Zero-G Pool",
+      "art": "rec",
+      "goods": {
+        "water": 30,
+        "alloy": 10
+      },
+      "text": "A floating ball of warm water."
+    },
+    {
+      "id": "spa",
+      "name": "Spa Ring",
+      "art": "menagerie",
+      "goods": {
+        "water": 20,
+        "medicine": 10
+      },
+      "text": "Steam rooms and quiet gardens."
+    },
+    {
+      "id": "hotel",
+      "name": "Grand Hotel",
+      "art": "habitat",
+      "goods": {
+        "textiles": 20,
+        "alloy": 20
+      },
+      "text": "Rooms with a view of the stars."
+    },
+    {
+      "id": "theatre",
+      "name": "Starlight Theatre",
+      "art": "cantina",
+      "goods": {
+        "tech": 10,
+        "textiles": 10
+      },
+      "text": "Shows under a glass dome."
+    }
+  ],
+  "reviews": [
+    {
+      "stars": 1,
+      "text": "Small, but the view was worth the trip.",
+      "by": "A cargo pilot"
+    },
+    {
+      "stars": 1,
+      "text": "Quiet and clean. We will be back.",
+      "by": "Two engineers"
+    },
+    {
+      "stars": 2,
+      "text": "The kids would not leave the window.",
+      "by": "A family from Kepler"
+    },
+    {
+      "stars": 2,
+      "text": "Good food, friendly crew.",
+      "by": "A retired captain"
+    },
+    {
+      "stars": 3,
+      "text": "Floating in the pool was the best hour of my year.",
+      "by": "A miner on leave"
+    },
+    {
+      "stars": 3,
+      "text": "We booked a second week.",
+      "by": "A couple from Vega"
+    },
+    {
+      "stars": 4,
+      "text": "The theatre show had the whole dome cheering.",
+      "by": "A trader"
+    },
+    {
+      "stars": 4,
+      "text": "Spa in the morning, stars at night. Perfect.",
+      "by": "A doctor"
+    },
+    {
+      "stars": 5,
+      "text": "The finest stop on any lane.",
+      "by": "A travel writer"
+    },
+    {
+      "stars": 5,
+      "text": "Worth every credit. Tell everyone.",
+      "by": "A guild master"
+    }
+  ]
+};

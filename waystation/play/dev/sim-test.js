@@ -56,7 +56,7 @@ function makeWorld(opts = {}) {
   const ctx = vm.createContext({ console, localStorage: storage, PORTSOLACE_TUNING: tuning });
   vm.runInContext('Date', ctx).now = () => clock.now;
   if (opts.seed != null) vm.runInContext('Math', ctx).random = mulberry32(opts.seed);
-  for (const { f, code } of SOURCES.concat(opts.extra || [])) vm.runInContext(code, ctx, { filename: f });
+  for (const { f, code } of (opts.sources || SOURCES).concat(opts.extra || [])) vm.runInContext(code, ctx, { filename: f });
   const G = name => vm.runInContext(name, ctx);
   const W = { ctx, G, storage, clock, Sim: G('Sim'), Meta: G('Meta'), MODULES: G('MODULES'), SECTORS: G('SECTORS'), TIMERS: G('TIMERS'), ECON: G('ECON'),
     MISSIONS: G('MISSIONS'), COLLECTION: G('COLLECTION'), RANKS: G('RANKS'), STORE_CATALOG: G('STORE_CATALOG'), EXPEDITIONS: G('EXPEDITIONS'), DAILY_REWARDS: G('DAILY_REWARDS'),
@@ -2931,6 +2931,136 @@ async function testLeaguesReview() {
   check('signing out clears the league, the waits, the notes, the list and the server week', so.me === null && so.note === null && so.nextAt === 0 && so.list === null && so.wk === null);
 }
 
+// ============================================================ the resort (RESORT.md; js/tourism.js)
+// Runs where the data holds a TOURISM block. tourism.js loads as an extra file, so every section above and the pacing
+// bots run exactly as before.
+const TOURISM_SRC = (() => { const f = path.join(ROOT, 'tourism.js'); return fs.existsSync(f) ? [{ f: 'tourism.js', code: fs.readFileSync(f, 'utf8') }] : null; })();
+function testTourism() {
+  sec('Resort: the save, opening at level 4, building, stars, liners, the bank, the season, reviews, balance');
+  if (!TOURISM_SRC) { console.log('  (no tourism.js here: skipped)'); return; }
+  const strip = p => { const o = JSON.parse(JSON.stringify(p)); delete o.tourism; delete o.savedAt; delete o.lastSeenAt; for (const id in o.sectors) for (const k in o.sectors[id].cells) delete o.sectors[id].cells[k].at; return JSON.stringify(o); };
+
+  // a game without the TOURISM block: off, and every hook a no-op
+  const noData = SOURCES.map(x => x.f === 'data2.js' ? { f: x.f, code: x.code.replace(/\nconst TOURISM = [\s\S]*$/, '\n') } : x);
+  const N = makeWorld({ sources: noData, extra: TOURISM_SRC }); N.Meta.init();
+  const TN = N.G('Tourism');
+  check('a world without TOURISM: Tourism.on is false and the hooks do nothing', TN.on === false && TN.wing() === null && TN.timers().length === 0 && TN.badge() === 0 && !('tourism' in N.Meta.profile));
+
+  // an old save, from a game without the resort, loads in one with it: defaults added, nothing else changed
+  const storage = makeStorage(), clock = { now: START };
+  const A = makeWorld({ storage, clock }); A.Meta.init(); A.placeNear('dock'); A.placeNear('solar'); A.advance(10 * MIN); A.Meta.save();
+  const B = makeWorld({ storage, clock, extra: TOURISM_SRC }); B.Meta.init();
+  const T = B.G('Tourism'), P = () => B.Meta.profile, TP = () => P().tourism;
+  check('tourism.js is on where the data has TOURISM, with five attractions', T.on === true && T.attractions.length === 5, { on: T.on, n: T.attractions.length });
+  check('an old save gets profile.tourism with the defaults', TP() && TP().v === 1 && TP().told === 0 && TP().seen === 0 && Object.keys(TP().list).length === 0 && TP().bank === 0, TP());
+  check('nothing else in the old save changes', strip(P()) === strip(A.Meta.profile));
+  // a broken block is cleaned
+  const a0 = T.attractions[0].id, a1 = T.attractions[1].id;
+  P().tourism = { v: 9, list: { [a0]: { lvl: 7, up: 2 }, atlantis: { lvl: 1 }, [a1]: { lvl: 0 } }, bank: -4, stats: null, reviews: [{ i: 999 }, 'x'], happy: 4 };
+  B.Meta._fixup(P(), clock.now);
+  check('fixup: unknown attractions and empty builds go, values are clamped', Object.keys(TP().list).join() === a0 && TP().list[a0].lvl === 3 && TP().list[a0].up === null && TP().bank === 0 && TP().happy === 1 && TP().reviews.length === 0 && TP().stats.built === 0, TP());
+  P().tourism = null; B.Meta._fixup(P(), clock.now);
+
+  // locked until the best town level is 4: nothing shows, nothing is said
+  const s = B.Sim.state; s.credits = 5e6;
+  B.record('tourism');
+  B.Meta.tick(clock.now += 2000);
+  const home = P().activeSector;
+  P().sectors[home].level = 3; B.Meta.tick(clock.now += 2000);
+  check('locked at level 3: no wing, no badge, no timers, no notice', !T.view().open && T.wing() === null && T.badge() === 0 && T.timers().length === 0 && TP().told === 0 && B.count('tourism') === 0 && !T.canBuild(a0).ok);
+  // the level card may say it instead of a card of its own (ui/tourism.js levelSub -> Tourism.tell)
+  P().sectors[home].level = 4;
+  check('tell(): true once at level 4, then false', T.tell() === true && T.tell() === false && TP().told > 0);
+  B.Meta.tick(clock.now += 2000);
+  check('opened through the level card: no second "open" notice', B.events.filter(e => e.evt === 'tourism' && e.data.kind === 'open').length === 0);
+  TP().told = 0; B.Meta.tick(clock.now += 2000); B.Meta.tick(clock.now += 2000);
+  check('opened by the clock (a town already past level 4): one "open" notice, never repeated', B.events.filter(e => e.evt === 'tourism' && e.data.kind === 'open').length === 1);
+  check('a "new" dot until the panel is first opened', T.badge() === true && T.wing() && T.wing().slots.length === 5);
+  T.seen(); check('seen() clears the dot', T.badge() === 0 && TP().seen > 0);
+  check('no stars and no liners with nothing built', T.stars() === 0 && TP().nextAt === 0 && T.view().guests === 0);
+
+  // building: money (3 times the building it looks like) and goods, one at a time, a timer, skippable
+  const att0 = T.attractions[0], like0 = B.MODULES[att0.art], v0 = T.view().attractions[0];
+  check('level 1 costs three times the building it looks like', v0.next.cost === Math.round(like0.cost * 3 / 50) * 50, { cost: v0.next.cost, like: like0.cost });
+  for (const g in v0.next.goods.goods.reduce((o, x) => (o[x.good] = x.qty, o), {})) s.stock[g] = 1000;
+  const cr0 = s.credits, stock0 = JSON.parse(JSON.stringify(s.stock));
+  const b0 = T.build(a0);
+  check('build(): pays money and goods and starts a 30-minute timer', b0.ok && s.credits === cr0 - v0.next.cost && v0.next.goods.goods.every(g => s.stock[g.good] === stock0[g.good] - g.qty) && TP().list[a0].up === 1 && TP().list[a0].readyAt === clock.now + 30 * MIN, { b0, paid: cr0 - s.credits });
+  check('one build at a time', !T.canBuild(a1).ok && /busy/i.test(T.canBuild(a1).why), T.canBuild(a1));
+  check('a push timer for the build, under a kind the push Worker knows', T.timers().some(x => x.kind === 'upgrade' && x.dueAt === TP().list[a0].readyAt));
+  const am0 = P().am = 500, sk = T.view().attractions[0].skipAM, k0 = T.skip(a0);
+  check('skip(): the normal skip price in Antimatter finishes it', k0.ok && P().am === am0 - sk && TP().list[a0].lvl === 1 && TP().stats.built === 1, { k0, sk, am: P().am });
+  check('one attraction: 1 star', T.stars() === 1 && TP().nextAt === clock.now + 30 * MIN);
+
+  // stars: different attractions, their levels together, happiness
+  const setList = (lvls, happy) => { TP().list = {}; T.attractions.forEach((a, i) => { if (lvls[i]) TP().list[a.id] = { lvl: lvls[i], up: null, readyAt: null, totalMs: 0 }; }); TP().happy = happy; };
+  setList([1, 1], 0); check('two attractions: 2 stars', T.stars() === 2);
+  setList([2, 1, 1], 0.3); check('three attractions and 4 levels need 40% happiness for 3 stars', T.stars() === 2);
+  setList([2, 1, 1], 0.45); check('... and with it: 3 stars', T.stars() === 3);
+  setList([3, 2, 2, 1], 0.6); check('four attractions, 8 levels, 55% happiness: 4 stars', T.stars() === 4);
+  setList([3, 3, 3, 2, 2], 0.8); check('five attractions, 13 levels, 70% happiness: 5 stars', T.stars() === 5);
+  setList([3, 3, 3, 3, 3], 0.5); check('a top resort in an unhappy town stays at 3 stars', T.stars() === 3);
+  const ns = (setList([1], 0.9), T.nextStar()); check('nextStar says what the next star wants', ns && ns.stars === 2 && ns.n === 2 && ns.have.n === 1, ns);
+
+  // liners and the bank (3 stars, a known town income)
+  setList([2, 1, 1], 0.5); TP().ref = 400; TP().bank = 0; TP().nextAt = clock.now + 30 * MIN; TP().reviews = [];
+  const mon = Date.UTC(2026, 11, 14, 9, 0, 0);   // a Monday, UTC: no season
+  clock.now = mon; TP().at = mon; TP().nextAt = mon + 30 * MIN;
+  check('Monday is not Tourist season; Friday to Sunday are', !T.season() && T.season() === false && (() => { const c = clock.now; clock.now = mon + 4 * DAY; const f = T.season(); clock.now = mon + 6 * DAY + 14 * HOUR; const su = T.season(); clock.now = mon + 7 * DAY; const m2 = T.season(); clock.now = c; return f && su && !m2; })());
+  const pay3 = T.payOf(3), g3 = T.guestsOf(3);
+  check('a liner at 3 stars: 20 guests paying 12% of 30 minutes of town income', g3 === 20 && pay3 === Math.round(400 * 30 * 0.12), { pay3, g3 });
+  B.advance(30 * MIN + 1000);
+  check('after 30 minutes a liner has called and paid into the bank', TP().liners === 1 && TP().bank === pay3 && TP().stats.guests === 20 && TP().reviews.length === 1, { liners: TP().liners, bank: TP().bank });
+  const rv = T.view().reviews[0];
+  check('its review is fixed text from the data, with the stars of the day', rv && typeof rv.text === 'string' && rv.text.length > 5 && rv.stars === 3);
+  B.advance(24 * HOUR);
+  const cap = T.capOf(3);
+  check('away a day: the bank stops at 8 hours of fees', TP().bank === cap && cap === Math.round(400 * 60 * 8 * 0.12), { bank: TP().bank, cap });
+  check('a push timer for a full bank appears only while it is filling', !T.timers().some(x => x.id === 'resort:bank'));
+  check('the badge counts a bank worth collecting', T.badge() === 1);
+  const cr1 = s.credits, col = T.collect();
+  check('collect(): the fees become money', col.ok && col.money === cap && s.credits === cr1 + cap && TP().bank === 0 && TP().stats.collected === cap);
+  check('an empty bank cannot be collected', !T.collect().ok);
+  check('the bank push timer is back while it fills', T.timers().some(x => x.id === 'resort:bank' && x.kind === 'expedition'));
+  // the season: Friday UTC
+  clock.now = mon + 4 * DAY + 9 * HOUR; TP().at = clock.now; TP().nextAt = clock.now + 1000; TP().bank = 0;
+  B.advance(2000);
+  check('Tourist season: half as many guests again, and their fees', T.guestsOf(3) === 30 && TP().bank === Math.round(400 * 30 * 0.12 * 1.5), { g: T.guestsOf(3), bank: TP().bank });
+  // a clock set back pays nothing twice
+  const bank2 = TP().bank, lin2 = TP().liners; clock.now -= 6 * HOUR; B.Meta.tick(clock.now); clock.now += 6 * HOUR; B.Meta.tick(clock.now);
+  check('a clock set back and forward again pays nothing twice', TP().liners <= lin2 + 1 && TP().bank <= bank2 + Math.round(400 * 30 * 0.12 * 1.5), { liners: TP().liners - lin2, bank: TP().bank - bank2 });
+
+  // balance: fees as a share of the town's bank income (RESORT.md: about 10 to 15% at 3 stars)
+  const share = s3 => T.payOf(s3) * (60 / T.rules.linerMinutes) / (TP().ref * 60);
+  clock.now = mon; const sh3 = share(3), sh5 = share(5), sh1 = share(1);
+  check('3 stars pay about 12% of the town\'s bank income, 5 stars 20%, 1 star 3%', near(sh3, 0.12, 0.005) && near(sh5, 0.2, 0.005) && near(sh1, 0.03, 0.005), { sh1, sh3, sh5 });
+  // fees follow the town: the largest bank income seen, never less
+  TP().ref = 0; B.Meta.tick(clock.now += 11e3);
+  const live = B.Sim.totals().rate * B.Meta._rateBonus();
+  check('fees are reckoned from the town\'s bank income while the game runs', near(TP().ref, live, 0.01) || (live < T.rules.minRef && T.payOf(3) === Math.round(T.rules.minRef * 30 * 0.12)), { ref: TP().ref, live });
+  const big = TP().ref; TP().ref = big + 1000; B.Meta.tick(clock.now += 11e3);
+  check('... and never fall when the town reads lower (a young region)', TP().ref === big + 1000);
+
+  // no Math.random: two seeds, the same resort
+  const run = seed => {
+    const W2 = makeWorld({ clock: { now: START }, seed, extra: TOURISM_SRC }); W2.Meta.init(); const T2 = W2.G('Tourism'), p = W2.Meta.profile;
+    p.sectors[p.activeSector].level = 4; p.tourism.ref = 300; W2.Sim.state.credits = 1e7;
+    for (const a of T2.attractions) { for (const g in a.goods) W2.Sim.state.stock[g] = 999; T2.build(a.id); W2.advance(13 * HOUR); }
+    W2.advance(3 * DAY);
+    return JSON.stringify({ t: p.tourism, credits: Math.round(W2.Sim.state.credits) });
+  };
+  const r1 = run(1), r2 = run(99);
+  check('no Math.random in the resort: two seeds give the same resort', JSON.parse(r1).t.liners > 0 && JSON.stringify(JSON.parse(r1).t) === JSON.stringify(JSON.parse(r2).t), { a: JSON.parse(r1).t.liners, b: JSON.parse(r2).t.liners });
+
+  // the save keeps it
+  B.Meta.save();
+  const C = makeWorld({ storage, clock, extra: TOURISM_SRC }); C.Meta.init();
+  check('saved and loaded: attractions, liners and reviews', JSON.stringify(C.Meta.profile.tourism.list) === JSON.stringify(TP().list) && C.Meta.profile.tourism.liners === TP().liners && C.Meta.profile.tourism.reviews.length === TP().reviews.length);
+  // a game without tourism.js keeps the block as it is
+  const D2 = makeWorld({ storage, clock }); D2.Meta.init();
+  check('a game without tourism.js leaves profile.tourism alone', JSON.stringify(D2.Meta.profile.tourism) === JSON.stringify(C.Meta.profile.tourism));
+}
+
 (async function main() {
   console.log(`Port Solace v2 sim-test  (${FILES.join(', ')})`);
   const tests = [testNewProfileAndTutorial, testHoppers, testOffline, testExpeditions, testMissions, testDaily, testRanks, testSectors, testExportImportAndReset, testMigration, testV1Sim, testStore, testConvoyAndMisc, testShippedPreset, testPlots, testAchievements, testLiveries, testMigrateScript, testImportPage, testGifts, testTreasuryStore, testRecovery, testBattleModes, testFort];
@@ -2938,6 +3068,7 @@ async function testLeaguesReview() {
   tests.push(testPuzzle, testPuzzleCap, testColoniesV2);   // realms-1218: js/puzzle.js, colonies v2
   tests.push(testLiveOpsCalendar, testLiveOpsDays, testLiveOpsWeeks, testLiveOpsSeason, testLiveOpsCaps, testSeasonPass, testMedalShop, testPacks, testLiveOpsSprint);   // js/liveops.js
   tests.push(testLeagues, testLeaguesReview);   // js/leagues.js (LEAGUES.md)
+  tests.push(testTourism);   // the resort (RESORT.md): js/tourism.js
   for (const t of tests) {
     try { await t(); } catch (e) { results.fail++; results.failures.push(`${t.name}: threw ${e && e.stack}`); console.log(`  THREW ${e && e.stack}`); }
   }
