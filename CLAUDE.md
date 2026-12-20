@@ -20,7 +20,7 @@ and at https://space.buildtheages.com/ through a proxy Worker. The hub, the seve
 
 | Check | Command |
 |---|---|
-| Economy | `node waystation/play/dev/sim-test.js` (924 pass, 0 failed since release 1221; the old "Treasury" row, "a staging sandbox asks GET /offers", only lacked &rank=) |
+| Economy | `node waystation/play/dev/sim-test.js` (955 pass, 0 failed since release 1221; the old "Treasury" row, "a staging sandbox asks GET /offers", only lacked &rank=) |
 | Journey | `node waystation/tools/journey.js` (40 of 40; it exits 1 only on the known CORS line to account.portsolace.com/presence) |
 | Phone fit | `node waystation/tools/phone-panels.js` (0 problems at 8 sizes, 34 screens each), `phone-touch.js` (29 pass); each needs `node waystation/serve.js --port 8792 --base waystation` running |
 | Battles | `waystation/tools/battle-loop.js`; `battle-signed-in.js` against a local account Worker only |
