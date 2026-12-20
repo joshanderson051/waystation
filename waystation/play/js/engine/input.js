@@ -75,12 +75,13 @@ const EngineInput = (() => {
       const ship = EngineTraffic.shipAt(w.x, w.y);
       if (ship) { S.emit('ship-click', { ship, x: sx, y: sy }); return; }
     }
+    // the resort wing first: it may lie over the planet disc, and a tap on it opens the resort, not the star map   /*rs:tap*/
+    if (cell && typeof EngineResort !== 'undefined' && EngineResort.hit(w.x, w.y)) { S.emit('resort-click', {}); return; }
     // Colonies v3: once colonies are open, the big planet behind the station opens the star map (ui/colonies.js says when);
     // the station's own cells still win, and before that the planet does nothing new
     if (!EngineWorld.placing && (!cell || !EngineWorld.inPlot(cell.r, cell.c)) && typeof ColonyPanel !== 'undefined' && ColonyPanel.planetTap && ColonyPanel.planetTap() && typeof EngineSpace !== 'undefined' && EngineSpace.planetAt && EngineSpace.planetAt(sx, sy)) { S.emit('planet-click', { x: sx, y: sy }); return; }
     if (cell) {
       // unclaimed space (A1.2): the ring that cell belongs to, so the HUD can offer to clear it
-      if (typeof EngineResort !== 'undefined' && EngineResort.hit(w.x, w.y)) { S.emit('resort-click', {}); return; }   /*rs:tap*/
       if (!EngineWorld.inPlot(cell.r, cell.c)) { S.emit('plot-click', { r: cell.r, c: cell.c, ring: EngineWorld.ringOf(cell.r, cell.c) }); return; }
       if (EngineWorld.isScaffold(cell.r, cell.c)) { S.emit('scaffold-click', { r: cell.r, c: cell.c }); return; }
       const occupied = EngineWorld.occupied(cell.r, cell.c);
