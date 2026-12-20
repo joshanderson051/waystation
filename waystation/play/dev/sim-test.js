@@ -1845,7 +1845,7 @@ async function testTreasuryStore() {
     fetch: () => ({ status: 200, json: { offers: [offer, { ...offer, id: 'bad', sku: 'no_such_sku' }, { ...offer, id: 'empty', content: {} }, { ...offer, id: 'keep', sku: 'founder' }] } }) });
   r = await W.Store.offers();
   const of = W.calls.find(c => c[0] === 'fetch');
-  check('a staging sandbox asks GET /offers?game&playerId&level&region', of && of[1] === 'https://store-staging.example.test/offers?game=portsolace&playerId=p_test_player_1&level=5&region=1', of && of[1]);
+  check('a staging sandbox asks GET /offers?game&playerId&level&region&rank (rank since the one-time offers, OFFERS.md 6)', of && of[1] === 'https://store-staging.example.test/offers?game=portsolace&playerId=p_test_player_1&level=5&region=1&rank=1', of && of[1]);
   check('offers: unknown skus, empty content and keepers are dropped; the rest normalised', r.ok && r.offers.length === 1 && r.offers[0].id === 'frontier' && r.offers[0].content.hours === 10 && r.offers[0].priceLabel === '$4.99', r.offers);
   await W.Store.offers();
   check('a second ask within 30 s answers from memory', W.calls.filter(c => c[0] === 'fetch').length === 1);
