@@ -9,7 +9,7 @@
 //               they are also made at three quarters of the size).
 //   The scene   the pack on the whole town (Packs.scene) also tints the ground, the beach and the water (sea.js reads
 //               groundTint and, where the pack has its own painted ground, groundPiece), lays an even light over the
-//               view (post.js relight), sets things drifting over the town (petals, bubbles, embers, snow ...) and
+//               view (post.js relight), sets things drifting over the town (petals, bubbles, embers, snow ...; in space stardust, comet ice ...) and
 //               flies its pennants over the larger buildings. With its pictures in (PACKS[i].art, tools/pack-art.mjs)
 //               its decorations stand on free ground beside the town.
 //
@@ -94,7 +94,8 @@ const EngineDress = (() => {
 
   // ---------------------------------------------------------------- what drifts over the town
   // n: how many on a computer (half on a phone); r: size in screen px; fall, wind, sway as the weather's (sea.js);
-  // spin: turns as it falls; pulse: glows and fades; add: drawn as light
+  // spin: turns as it falls; pulse: glows and fades; add: drawn as light; sx, sy: stretched along and across;
+  // align: turned to the way it travels on screen (a streak)
   const KINDS = {
     petals:    { n: 44, r: 5, fall: 0.03, wind: 0.012, sway: 0.004, spin: 1.6, colors: ['#FFC4D6', '#FF9EBB', '#FFE1EA'], shape: 'petal' },
     leaves:    { n: 34, r: 5.5, fall: 0.034, wind: 0.016, sway: 0.005, spin: 2.2, colors: ['#D98A2B', '#B5651D', '#E8B84A', '#8A9A3A'], shape: 'petal' },
@@ -106,6 +107,15 @@ const EngineDress = (() => {
     fireflies: { n: 30, r: 3.2, fall: -0.002, wind: 0.003, sway: 0.006, pulse: 1.3, add: true, colors: ['#E8FF8A', '#FFE9A0'], shape: 'glow' },
     rain:      { n: 110, r: 9, fall: 0.5, wind: 0.09, sway: 0, colors: ['#D6E4F2'], shape: 'streak', a: [0.25, 0.5] },
     motes:     { n: 40, r: 2, fall: 0.002, wind: 0.004, sway: 0.0016, pulse: 0.8, add: true, colors: ['#FFE2A0'], shape: 'glow' },
+    // space (Port Solace's packs, buildtheages tools/ps-packs.mjs): nothing falls there; things drift, stream and glint
+    stardust:  { n: 56, r: 1.9, fall: 0.003, wind: 0.005, sway: 0.001, pulse: 1.7, add: true, colors: ['#FFFFFF', '#CFE4FF', '#FFE9C2'], shape: 'glow' },
+    comet_ice: { n: 30, r: 4.4, fall: 0.006, wind: 0.013, sway: 0.002, spin: 0.9, add: true, colors: ['#E6F7FF', '#A8DEFF', '#FFFFFF'], shape: 'crystal', a: [0.55, 0.95] },
+    ion:       { n: 36, r: 2.6, fall: -0.006, wind: 0.01, sway: 0.008, pulse: 4.5, add: true, colors: ['#7FF6FF', '#4FB8FF', '#D6F6FF'], shape: 'spark' },
+    meteors:   { n: 8, r: 9, fall: 0.15, wind: 0.11, sway: 0, pulse: 0.9, align: true, sx: 3.2, add: true, colors: ['#FFE6B8', '#FFFFFF'], shape: 'meteor', a: [0.55, 0.95] },
+    solar_wind: { n: 34, r: 8, fall: 0.012, wind: 0.11, sway: 0, align: true, sx: 3, sy: 0.6, add: true, colors: ['#FFE2A8', '#FFC870'], shape: 'dash', a: [0.16, 0.42] },
+    nebula:    { n: 14, r: 26, fall: 0.002, wind: 0.003, sway: 0.0012, pulse: 0.5, add: true, colors: ['#B07CFF', '#FF7EC8', '#6FD8FF'], shape: 'soft', a: [0.1, 0.24] },
+    aurora:    { n: 9, r: 26, fall: 0, wind: 0.004, sway: 0.003, pulse: 0.7, sy: 3, add: true, colors: ['#4CFFB4', '#7FE0FF', '#B48CFF'], shape: 'ribbon', a: [0.14, 0.3] },
+    plasma:    { n: 22, r: 6, fall: -0.012, wind: 0.004, sway: 0.004, pulse: 1.4, add: true, colors: ['#FF8AE2', '#8AD8FF', '#C9A0FF'], shape: 'orb' },
   };
   function partTexture(shape, color) {
     return ST.bake('dress|' + shape + '|' + color, 32, 32, g => {
@@ -114,6 +124,27 @@ const EngineDress = (() => {
       else if (shape === 'chip') { g.fillRect(5, 10, 22, 12); }
       else if (shape === 'ring') { g.lineWidth = 2.4; g.globalAlpha = 0.85; g.beginPath(); g.arc(16, 16, 12, 0, TAU); g.stroke(); g.globalAlpha = 0.9; g.fillStyle = '#FFFFFF'; g.beginPath(); g.arc(11, 11, 2.6, 0, TAU); g.fill(); }
       else if (shape === 'streak') { g.lineWidth = 2; g.lineCap = 'round'; g.beginPath(); g.moveTo(12, 2); g.lineTo(20, 30); g.stroke(); }
+      else if (shape === 'crystal') {   // a six-pointed glint of ice
+        const gr = g.createRadialGradient(16, 16, 0, 16, 16, 10); gr.addColorStop(0, U.rgba(color, 0.9)); gr.addColorStop(1, U.rgba(color, 0));
+        g.fillStyle = gr; g.fillRect(0, 0, 32, 32); g.lineCap = 'round';
+        for (let i = 0; i < 3; i++) { const a = i * Math.PI / 3, dx = Math.cos(a) * 14, dy = Math.sin(a) * 14; g.lineWidth = 2; g.beginPath(); g.moveTo(16 - dx, 16 - dy); g.lineTo(16 + dx, 16 + dy); g.stroke(); }
+      } else if (shape === 'spark' || shape === 'orb') {   // a hot point with a halo; an orb is a glowing shell
+        const gr = g.createRadialGradient(16, 16, 0, 16, 16, 16);
+        if (shape === 'spark') { gr.addColorStop(0, '#FFFFFF'); gr.addColorStop(0.18, U.rgba(color, 1)); gr.addColorStop(0.45, U.rgba(color, 0.35)); gr.addColorStop(1, U.rgba(color, 0)); }
+        else { gr.addColorStop(0, U.rgba(color, 0.12)); gr.addColorStop(0.62, U.rgba(color, 0.35)); gr.addColorStop(0.8, U.rgba(color, 0.95)); gr.addColorStop(1, U.rgba(color, 0)); }
+        g.fillStyle = gr; g.fillRect(0, 0, 32, 32);
+        if (shape === 'orb') { g.globalAlpha = 0.8; g.fillStyle = '#FFFFFF'; g.beginPath(); g.arc(11, 11, 2.4, 0, TAU); g.fill(); }
+      } else if (shape === 'meteor' || shape === 'dash') {   // along +x: a fading tail and, for a meteor, a bright head
+        const gr = g.createLinearGradient(0, 0, 32, 0); gr.addColorStop(0, U.rgba(color, 0)); gr.addColorStop(shape === 'meteor' ? 0.85 : 0.5, U.rgba(color, 0.9)); gr.addColorStop(1, U.rgba(color, shape === 'meteor' ? 1 : 0));
+        g.fillStyle = gr; g.fillRect(0, 14.5, 32, 3);
+        if (shape === 'meteor') { const hd = g.createRadialGradient(28, 16, 0, 28, 16, 4); hd.addColorStop(0, '#FFFFFF'); hd.addColorStop(1, U.rgba(color, 0)); g.fillStyle = hd; g.fillRect(24, 12, 8, 8); }
+      } else if (shape === 'ribbon') {   // a soft upright band of light, stretched tall (sy)
+        const gx = g.createLinearGradient(0, 0, 32, 0); gx.addColorStop(0, U.rgba(color, 0)); gx.addColorStop(0.5, U.rgba(color, 0.85)); gx.addColorStop(1, U.rgba(color, 0));
+        g.fillStyle = gx; g.fillRect(0, 0, 32, 32);
+        g.globalCompositeOperation = 'destination-in';
+        const gy = g.createLinearGradient(0, 0, 0, 32); gy.addColorStop(0, 'rgba(0,0,0,0)'); gy.addColorStop(0.3, 'rgba(0,0,0,1)'); gy.addColorStop(0.75, 'rgba(0,0,0,0.8)'); gy.addColorStop(1, 'rgba(0,0,0,0)');
+        g.fillStyle = gy; g.fillRect(0, 0, 32, 32); g.globalCompositeOperation = 'source-over';
+      }
       else if (shape === 'star') {
         const gr = g.createRadialGradient(16, 16, 0, 16, 16, 16); gr.addColorStop(0, U.rgba(color, 1)); gr.addColorStop(0.3, U.rgba(color, 0.5)); gr.addColorStop(1, U.rgba(color, 0));
         g.fillStyle = gr; g.fillRect(0, 0, 32, 32);
@@ -146,7 +177,8 @@ const EngineDress = (() => {
     if (!S.parts.length) return;
     const K = KINDS[S.partKind], cam = ST.layers.cam, k = cam.scale.x || 1, t = S.t;
     const x0 = -cam.position.x / k, y0 = -cam.position.y / k, w = ST.w / k, h = ST.h / k;
-    const hide = ST.reduced || ST.tier === 0;
+    const hide = ST.reduced || ST.tier === 0, sx = K.sx || 1, sy = K.sy || 1;
+    const turn = K.align ? Math.atan2(K.fall * (h + 80 / k), K.wind * (w + 80 / k)) : 0;   // a streak points the way it goes
     for (const p of S.parts) {
       p.sp.visible = !hide; if (hide) continue;
       p.u += (K.wind * p.z + Math.sin(t * 0.8 + p.ph) * K.sway) * dt * 6;
@@ -155,7 +187,7 @@ const EngineDress = (() => {
       p.sp.position.set(x0 + p.u * (w + 80 / k) - 40 / k, y0 + p.v * (h + 80 / k) - 40 / k);
       const sc = K.r * p.z / 16 / k;
       if (K.spin) { p.sp.rotation = t * K.spin * (p.z - 0.2) + p.ph; p.sp.scale.set(sc, sc * (0.45 + 0.55 * Math.abs(Math.sin(t * K.spin * 0.7 + p.ph)))); }
-      else p.sp.scale.set(sc);
+      else { p.sp.scale.set(sc * sx, sc * sy); if (K.align) p.sp.rotation = turn; }
       p.sp.alpha = K.pulse ? p.a * (0.35 + 0.65 * (0.5 + 0.5 * Math.sin(t * K.pulse + p.ph * 3))) : p.a;
     }
   }
