@@ -15,6 +15,10 @@ const pad2 = n => String(n).padStart(2, '0');
 
 // FEEL-1215 welcome back: how long away counts as a return, and the gift (credits per minute of income, and a floor)
 const WELCOME_BACK = { awayMs: 3 * 24 * 3600e3, rateMinutes: 60, min: 3000 };
+// One new system a session for a grown save (release 1221 review, Meta.newsTurn): the session each one may first be told
+// in. A session is a start at least NEWS_GAP_MS after the last one counted. colonies: its third session when leagues were
+// open to the save at its first 1221 session (level 5), else its second. A key not listed is never held back.
+const NEWS_LADDER = { resort: 1, leagues: 2, packs: 2 }, NEWS_GAP_MS = 30 * 60e3;
 
 const Meta = {
   profile: null,
@@ -49,8 +53,8 @@ const Meta = {
       daily: { streak: 0, lastClaimAt: 0, lastClaimKey: null },
       expeditions: { list: [], nextId: 1, charts: {}, runs: {} },
       achievements: { completed: {}, claimed: {} },           // A1.3: id -> tiers reached / tiers claimed (0..3)
-      entitlements: { owned: {}, history: [], liveries: [], titles: [], tokens: { livery: 0 }, sectorPass: false, redeemed: [] },   // redeemed: sector liveries bought with a livery token (A5)
-      settings: { sound: true, music: true, sfxVolume: 0.8, musicVolume: 0.5, reducedMotion: null, perf: null, livery: 'default' },
+      entitlements: { owned: {}, history: [], liveries: [], titles: [], tokens: { livery: 0 }, sectorPass: false, redeemed: [], packSync: [] },   /*pk*/ // packSync: theme packs won or bought here that the account has not been told of yet (packs.js)   // redeemed: sector liveries bought with a livery token (A5)
+      settings: { sound: true, music: true, sfxVolume: 0.8, musicVolume: 0.5, reducedMotion: null, perf: null, livery: 'default', pack: '' },   /*pk*/ // pack: the theme pack on the whole station, '' for none
       stats: { collects: 0, collectedCredits: 0, transmissions: 0, expeditionsLaunched: 0, expeditionsClaimed: 0, discoveries: 0,
         buildsPlaced: 0, buildsDone: 0, upgrades: 0, skips: 0, amEarned: 0, amSpent: 0, amBought: 0, convoyServed: 0, servedTotal: 0,
         instantBuilds: 0, sectorsUnlocked: 0, dailyClaims: 0, missionsClaimed: 0,
@@ -92,6 +96,9 @@ const Meta = {
     // FEEL-1215 review: when the last welcome-back gift was given; a save from before it (or a broken value) has had none
     if (!(typeof p.welcomeAt === 'number' && Number.isFinite(p.welcomeAt) && p.welcomeAt >= 0)) p.welcomeAt = 0;
     if (typeof p.settings.livery !== 'string' || !p.settings.livery) p.settings.livery = 'default';
+    /*pk*/ // theme packs (packs.js): a save from before them wears none; a module's own pack is cells[r,c].pack, absent until set
+    if (typeof p.settings.pack !== 'string') p.settings.pack = '';
+    if (!Array.isArray(p.entitlements.packSync)) p.entitlements.packSync = [];
     for (const id in p.sectors) { const st = Sim.sanitize(p.sectors[id]); if (!st) delete p.sectors[id]; else st.sector = SECTORS[id] ? id : st.sector; }
     if (!p.sectors[p.activeSector]) p.activeSector = p.sectors.home ? 'home' : Object.keys(p.sectors)[0];
     if (!p.activeSector) { p.sectors.home = Sim.makeState('home'); p.activeSector = 'home'; }
@@ -106,6 +113,7 @@ const Meta = {
     if (typeof Colonies !== 'undefined' && Colonies.on) Colonies.fixup(p, now);   /*col:fixup*/ // colonies (colonies.js): profile.colonies, defaults only
     if (typeof LiveOps !== 'undefined' && LiveOps.on) LiveOps.fixup(p, now);   /*lo:fixup*/ // the live-ops calendar (liveops.js): profile.liveops, defaults only
     if (typeof Puzzle !== 'undefined' && Puzzle.on) Puzzle.fixup(p, now);   /*pz:fixup*/ // the landmark puzzle (puzzle.js): profile.puzzle, defaults only
+    if (typeof Tourism !== 'undefined' && Tourism.on) Tourism.fixup(p, now);   /*rs:fixup*/ // the resort (tourism.js): profile.tourism, defaults only
     return p;
   },
 
@@ -243,6 +251,7 @@ const Meta = {
       this._bindActive();
       if (proving) { this._proveProfile(false); this._offlineCatchUp(now); }
       prof.lastSeenAt = now;
+      this._newsSession(prof, now);
       this._convoyWas = this.convoyActive();
       this.evalMissions(now, true);
     };
@@ -613,7 +622,7 @@ const Meta = {
   canCollectAll() { return true; },
 
   // ---------------------------------------------------------- 4.3 build timers, skips, upgrades
-  buildMul(state = Sim.state) { const d = state && SECTORS[state.sector]; return d ? d.buildMul : 1; },
+  buildMul(state = Sim.state) { const d = state && SECTORS[state.sector]; return (d ? d.buildMul : 1) * (typeof Colonies !== 'undefined' && Colonies.on && Colonies.buildMul ? Colonies.buildMul() : 1); },   /*col:build*/ // research colonies (colonies.js v3)
   skipCost(remainingMs) { return Math.max(1, Math.ceil(Math.max(0, remainingMs) / 60000 / TIMERS.SKIP_MINUTES_PER_AM)); },
   // A1.1: upgrading from `lvl` takes UPGRADE_TIME_MUL[lvl - 1] x the build time (2x to level 2, 5x to level 3 in `patient`)
   upgradeMs(def, lvl, state = Sim.state) { if (def.upgrade && def.upgrade.ms) return Math.round(def.upgrade.ms[clamp(lvl, 1, 2) - 1] * this.buildMul(state)); /*core:ms*/ const M = TIMERS.UPGRADE_TIME_MUL, m = Array.isArray(M) ? M[clamp(lvl, 1, 2) - 1] : M; return Math.round((def.buildMs || 0) * m * this.buildMul(state)); },
@@ -832,6 +841,26 @@ const Meta = {
 
   // ---------------------------------------------------------- 4.5 sectors
   bestLevel() { const p = this.profile; let L = 1; if (p) for (const id in p.sectors) L = Math.max(L, p.sectors[id].level || 1); return L; },
+  // A save from before release 1221 that is already at level 4 or more meets the Resort, leagues and colonies v3 (and, in
+  // Port Solace, building packs) all at once. profile.news = {v, n, at, lvl, vet}: n counts sessions since the first 1221
+  // one, lvl is the best level then, vet whether it was already past the Resort's level 4. A grown save is told one thing
+  // a session (NEWS_LADDER); a save that grows up in 1221 meets each at its own level-up and is never held back.
+  _newsSession(p, now) {
+    if (!p || this.newer) return null;
+    let r = p.news;
+    if (r !== undefined && (!r || typeof r !== 'object' || Array.isArray(r))) return null;   // not ours to understand
+    if (!r) { const L = this.bestLevel(); return (p.news = { v: 1, n: 1, at: now, lvl: L, vet: L >= 4 }); }
+    if (!(now - (Number(r.at) || 0) < NEWS_GAP_MS)) { r.n = Math.max(1, Math.floor(Number(r.n) || 0)) + 1; r.at = now; }
+    return r;
+  },
+  // May `key` (resort, leagues, colonies, packs) be told this session? true unless a grown save has not yet reached its turn.
+  newsTurn(key) {
+    const p = this.profile; if (!p) return true;
+    const r = p.news && typeof p.news === 'object' ? p.news : this._newsSession(p, this.now());
+    if (!r || !r.vet) return true;
+    const need = key === 'colonies' ? (Number(r.lvl) >= 5 ? 3 : 2) : NEWS_LADDER[key] || 1;
+    return (Number(r.n) || 1) >= need;
+  },
   charts(id) { const p = this.profile; return p ? (p.expeditions.charts[id] || 0) : 0; },
 
   _unlockCheck(def, withAM) {
@@ -1480,6 +1509,7 @@ const Meta = {
     if (typeof Colonies !== 'undefined' && Colonies.on) Colonies.tick(now);   /*col:tick*/ // founding voyages, levels, tribute, decisions (colonies.js)
     if (typeof Battle !== 'undefined' && Battle.on) Battle.tick(now);   /*bt:tick*/ // training, the season, results still to send
     if (typeof LiveOps !== 'undefined' && LiveOps.on) LiveOps.tick(now);   /*lo:tick*/ // the themed day, the weekly event, the season track (liveops.js)
+    if (typeof Tourism !== 'undefined' && Tourism.on) Tourism.tick(now);   /*rs:tick*/ // attractions, liners, guest fees (tourism.js)
     if (typeof Puzzle !== 'undefined' && Puzzle.on) Puzzle.tick(now);   /*pz:tick*/ // the picture of the week: pieces from play (puzzle.js)
     if (now - a.lastSave >= TIMERS.AUTOSAVE_MS) this.save(now);
   },

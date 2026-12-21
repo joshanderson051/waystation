@@ -599,7 +599,24 @@ const COLONIES = {
     "bankFull": "{name}: the tribute bank is full",
     "supplyDue": "{name} needs supplies",
     "levelDone": "{name} reaches level {n}",
-    "landed": "Colonists landed at {name}"
+    "landed": "Colonists landed at {name}",
+    "map": "Star map",
+    "land": "Planet",
+    "lands": "Planets",
+    "area": "Area",
+    "areas": "Areas",
+    "yours": "Your colonies",
+    "newArea": "New area found on {land}: {area}",
+    "moreLands": "More planets appear as you open sectors.",
+    "moreAreas": "Grow {name} to level 2 to find a new area.",
+    "look": "domes",
+    "specs": {
+      "farm": "Farm",
+      "mine": "Mine",
+      "research": "Research",
+      "haven": "Haven",
+      "trade": "Trade"
+    }
   },
   "sites": [
     {
@@ -609,7 +626,26 @@ const COLONIES = {
       "kind": "Terraced colony",
       "good": "grain",
       "opens": "region",
-      "history": "A temperate world below the home sector. The first domes went up on its river terraces."
+      "history": "A temperate world below the home sector. The first domes went up on its river terraces.",
+      "land": "Varro",
+      "map": "0.10 0.70",
+      "areas": [
+        {
+          "id": "varro_amber",
+          "name": "Amber Highlands",
+          "kind": "Highland mine",
+          "spec": "mine",
+          "good": "ore",
+          "history": "High plateaus of amber rock above the terraces, rich in ore."
+        },
+        {
+          "id": "varro_polar",
+          "name": "Polar Cap",
+          "kind": "Ice lab",
+          "spec": "research",
+          "history": "A frozen cap where the colony's labs study the ice of a young world."
+        }
+      ]
     },
     {
       "id": "sable_works",
@@ -618,7 +654,26 @@ const COLONIES = {
       "kind": "Crater works",
       "good": "ore",
       "opens": "region",
-      "history": "A dark dust world under the Sable Drift. Its crater floors are rich in ore."
+      "history": "A dark dust world under the Sable Drift. Its crater floors are rich in ore.",
+      "land": "Cinder",
+      "map": "0.16 0.30",
+      "areas": [
+        {
+          "id": "cinder_rift",
+          "name": "Rift Gardens",
+          "kind": "Greenhouse rift",
+          "spec": "farm",
+          "good": "grain",
+          "history": "Greenhouses in a sheltered rift, out of the dust."
+        },
+        {
+          "id": "cinder_ash",
+          "name": "Ash Dome Quarter",
+          "kind": "Family domes",
+          "spec": "haven",
+          "history": "Sealed domes where families sit out the storms."
+        }
+      ]
     },
     {
       "id": "shardrock",
@@ -627,7 +682,26 @@ const COLONIES = {
       "kind": "Mining outpost",
       "good": "crystals",
       "opens": "region",
-      "history": "The Kessler Belt has no planet, so the colony is a mining outpost dug into its largest rock."
+      "history": "The Kessler Belt has no planet, so the colony is a mining outpost dug into its largest rock.",
+      "land": "Shardrock",
+      "map": "0.35 0.74",
+      "areas": [
+        {
+          "id": "shard_spindle",
+          "name": "Twin Spindle",
+          "kind": "Tethered rocks",
+          "spec": "mine",
+          "good": "alloy",
+          "history": "Two spinning rocks tied together by cables and mined for metal."
+        },
+        {
+          "id": "shard_watch",
+          "name": "Driftwatch",
+          "kind": "Listening post",
+          "spec": "research",
+          "history": "A listening post that charts every rock in the belt."
+        }
+      ]
     },
     {
       "id": "pelagia",
@@ -636,7 +710,26 @@ const COLONIES = {
       "kind": "Sea platform",
       "good": "water",
       "opens": "region",
-      "history": "An ocean world under Thessaly Deep. The colony floats on anchored platforms."
+      "history": "An ocean world under Thessaly Deep. The colony floats on anchored platforms.",
+      "land": "Pelagia",
+      "map": "0.40 0.28",
+      "areas": [
+        {
+          "id": "pelagia_kelp",
+          "name": "Kelp Shelf",
+          "kind": "Sea farm",
+          "spec": "farm",
+          "good": "fruit",
+          "history": "Shallow seas where kelp farms feed the platforms."
+        },
+        {
+          "id": "pelagia_reef",
+          "name": "Coral Haven",
+          "kind": "Floating homes",
+          "spec": "haven",
+          "history": "Floating homes over a warm reef."
+        }
+      ]
     },
     {
       "id": "ember_rim",
@@ -645,7 +738,26 @@ const COLONIES = {
       "kind": "Caldera colony",
       "good": "alloy",
       "opens": "region",
-      "history": "A volcanic world under the Marrow Verge. Forges run on the heat of its calderas."
+      "history": "A volcanic world under the Marrow Verge. Forges run on the heat of its calderas.",
+      "land": "Ember",
+      "map": "0.61 0.72",
+      "areas": [
+        {
+          "id": "ember_obsidian",
+          "name": "Obsidian Fields",
+          "kind": "Glass plain",
+          "spec": "mine",
+          "good": "crystals",
+          "history": "Glass plains cooled from old lava, cut for crystal."
+        },
+        {
+          "id": "ember_labs",
+          "name": "Caldera Labs",
+          "kind": "Core lab",
+          "spec": "research",
+          "history": "Labs that study the planet's restless core."
+        }
+      ]
     },
     {
       "id": "halo_skyrig",
@@ -654,7 +766,26 @@ const COLONIES = {
       "kind": "Cloud rig",
       "good": "tech",
       "opens": "region",
-      "history": "A gas giant under the Oros Halo. The colony hangs in its upper clouds and skims gas."
+      "history": "A gas giant under the Oros Halo. The colony hangs in its upper clouds and skims gas.",
+      "land": "Halo",
+      "map": "0.65 0.26",
+      "areas": [
+        {
+          "id": "halo_pell",
+          "name": "Moon Pell",
+          "kind": "Moon mine",
+          "spec": "mine",
+          "good": "ore",
+          "history": "A small moon of the giant, mined for ore."
+        },
+        {
+          "id": "halo_haven",
+          "name": "Cloud Haven",
+          "kind": "Family rig",
+          "spec": "haven",
+          "history": "Quiet rigs above the storms, built for families."
+        }
+      ]
     },
     {
       "id": "keth_orchard",
@@ -663,7 +794,26 @@ const COLONIES = {
       "kind": "Garden colony",
       "good": "fruit",
       "opens": "region",
-      "history": "A garden world under the Keth Meridian. Its colonists grow fruit for half the sector."
+      "history": "A garden world under the Keth Meridian. Its colonists grow fruit for half the sector.",
+      "land": "Keth",
+      "map": "0.86 0.68",
+      "areas": [
+        {
+          "id": "keth_valley",
+          "name": "Meridian Valley",
+          "kind": "Grain valley",
+          "spec": "farm",
+          "good": "grain",
+          "history": "Wide valleys of grain under a mild sun."
+        },
+        {
+          "id": "keth_vault",
+          "name": "Seed Vault",
+          "kind": "Crop lab",
+          "spec": "research",
+          "history": "A vault and lab that breeds new crops."
+        }
+      ]
     },
     {
       "id": "violet_hollow",
@@ -672,7 +822,26 @@ const COLONIES = {
       "kind": "Twilight colony",
       "good": "medicine",
       "opens": "region",
-      "history": "A world circling the white dwarf of the Aurelia Gate. Its labs work in a long violet dusk."
+      "history": "A world circling the white dwarf of the Aurelia Gate. Its labs work in a long violet dusk.",
+      "land": "Violet",
+      "map": "0.90 0.24",
+      "areas": [
+        {
+          "id": "violet_glass",
+          "name": "Glass Coast",
+          "kind": "Glass shore",
+          "spec": "mine",
+          "good": "crystals",
+          "history": "Shores of fused glass along a still sea."
+        },
+        {
+          "id": "violet_rest",
+          "name": "Dusk Rest",
+          "kind": "Twilight town",
+          "spec": "haven",
+          "history": "A calm town on the long twilight line."
+        }
+      ]
     }
   ],
   "events": {
@@ -701,4 +870,142 @@ const COLONIES = {
       "no": "Keep the haul"
     }
   }
+};
+
+// RESORT.md: the Resort (Port Solace) or leisure quarter - the words, the five attractions (each shown with the picture of
+// the building named in "art"; level 1 costs three times that building) and the guest reviews. Read by tourism.js,
+// ui/tourism.js and engine/resort.js; a world without this block has no resort.
+const TOURISM = {
+  "words": {
+    "title": "Resort",
+    "place": "resort wing",
+    "guests": "guests",
+    "guest": "guest",
+    "liner": "Liner",
+    "liners": "liners",
+    "bank": "Guest fees",
+    "season": "Tourist season",
+    "seasonText": "every weekend, half as many guests again.",
+    "openTitle": "The Resort is open",
+    "openText": "Build attractions on the new wing. Liners bring guests, and guests pay.",
+    "levelLine": "The Resort opens. Tap the new wing beside the station.",
+    "arrived": "{liner} arrived: {n} {guests}",
+    "bankFull": "The Resort: guest fees are full",
+    "built": "{name} is ready",
+    "empty": "Build an attraction and liners start to come."
+  },
+  "look": {
+    "deck": "#141922",
+    "rim": "#3A4458",
+    "glow": "#FFD9A0",
+    "bridge": "#1D232D",
+    "panel": "#1D232D",
+    "side": "#0E1117",
+    "label": "#EDE3CF",
+    "accent": "#F2C46D"
+  },
+  "attractions": [
+    {
+      "id": "deck",
+      "name": "Observation Deck",
+      "art": "observatory",
+      "goods": {
+        "alloy": 20,
+        "crystals": 10
+      },
+      "text": "Wide windows on the planet below."
+    },
+    {
+      "id": "pool",
+      "name": "Zero-G Pool",
+      "art": "rec",
+      "goods": {
+        "water": 30,
+        "alloy": 10
+      },
+      "text": "A floating ball of warm water."
+    },
+    {
+      "id": "spa",
+      "name": "Spa Ring",
+      "art": "menagerie",
+      "goods": {
+        "water": 20,
+        "medicine": 10
+      },
+      "text": "Steam rooms and quiet gardens."
+    },
+    {
+      "id": "hotel",
+      "name": "Grand Hotel",
+      "art": "habitat",
+      "goods": {
+        "textiles": 20,
+        "alloy": 20
+      },
+      "text": "Rooms with a view of the stars."
+    },
+    {
+      "id": "theatre",
+      "name": "Starlight Theatre",
+      "art": "cantina",
+      "goods": {
+        "tech": 10,
+        "textiles": 10
+      },
+      "text": "Shows under a glass dome."
+    }
+  ],
+  "reviews": [
+    {
+      "stars": 1,
+      "text": "Small, but the view was worth the trip.",
+      "by": "A cargo pilot"
+    },
+    {
+      "stars": 1,
+      "text": "Quiet and clean. We will be back.",
+      "by": "Two engineers"
+    },
+    {
+      "stars": 2,
+      "text": "The kids would not leave the window.",
+      "by": "A family from Kepler"
+    },
+    {
+      "stars": 2,
+      "text": "Good food, friendly crew.",
+      "by": "A retired captain"
+    },
+    {
+      "stars": 3,
+      "text": "Floating in the pool was the best hour of my year.",
+      "by": "A miner on leave"
+    },
+    {
+      "stars": 3,
+      "text": "We booked a second week.",
+      "by": "A couple from Vega"
+    },
+    {
+      "stars": 4,
+      "text": "The theatre show had the whole dome cheering.",
+      "by": "A trader"
+    },
+    {
+      "stars": 4,
+      "text": "Spa in the morning, stars at night. Perfect.",
+      "by": "A doctor"
+    },
+    {
+      "stars": 5,
+      "text": "The finest stop on any lane.",
+      "by": "A travel writer"
+    },
+    {
+      "stars": 5,
+      "text": "Worth every credit. Tell everyone.",
+      "by": "A guild master"
+    }
+  ]
 };

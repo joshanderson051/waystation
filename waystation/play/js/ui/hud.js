@@ -305,6 +305,7 @@ const UI = {
     // rail, status bar, context bar handlers
     $('#rail').addEventListener('click', e => {
       if (e.target.closest('.rail-btn[data-more]')) { this.openMore(); return; }
+      if (e.target.closest('.rail-btn[data-colonies]')) { if (typeof ColonyPanel !== 'undefined') ColonyPanel.show(); return; }   /*col:rail*/
       const b = e.target.closest('.rail-btn[data-panel]'); if (!b) return;
       // A4: on a phone the active dock button lifts a peeking sheet before it closes anything
       if (this.phone && this.panel === b.dataset.panel && this._peek) { this.setPeek(false); return; }
@@ -390,6 +391,7 @@ const UI = {
     EngineAdapter.on('context', () => { if (EngineAdapter.placing()) this.place(null); else this.deselect(); });
     EngineAdapter.on('cell-hover', d => this.onCellHover(d));
     EngineAdapter.on('plot-click', d => d && this.plotConfirm(d.ring));
+    EngineAdapter.on('planet-click', () => { if (typeof ColonyPanel !== 'undefined') ColonyPanel.show(); });   /*col:planet*/ // Port Solace: the planet behind the station
     EngineAdapter.on('ship-hover', d => this.onShipHover(d));
     EngineAdapter.on('camera', () => { if (this._hoverTip) this.onCellHover(this._hoverTip); });
 
@@ -471,8 +473,11 @@ const UI = {
   },
   buildRail() {
     const el = $('#rail'); if (!el) return;
+    // Colonies v3: a rail button of its own after Expeditions (desktop only; shown once colonies open, refreshBadges)
+    const colT = typeof Colonies !== 'undefined' && Colonies.on ? (Colonies.words.title || 'Colonies') : '';
+    const colBtn = colT ? `<button type="button" class="rail-btn col-rail" data-colonies="1" data-tip="${esc(colT)}" aria-label="${esc(colT)}" aria-pressed="false"><i class="spine"></i><span class="rail-ic">${icon('planet', 22)}</span><span class="rail-lbl">${esc(colT)}</span><span class="rail-badge" hidden></span></button>` : '';   /*col:rail*/
     el.innerHTML = PANEL_DEFS.map(p =>
-      `<button type="button" class="rail-btn${p.pinned ? ' pinned' : ''}" data-panel="${p.id}" data-tip="${esc(p.label)}${p.key ? ` ${MID2} ${p.key}` : ''}" aria-label="${esc(p.label)}" aria-pressed="false"><i class="spine"></i><span class="rail-ic">${icon(p.icon, 22)}</span><span class="rail-lbl">${esc(p.label)}</span><span class="rail-badge" hidden></span></button>`).join('') +
+      `<button type="button" class="rail-btn${p.pinned ? ' pinned' : ''}" data-panel="${p.id}" data-tip="${esc(p.label)}${p.key ? ` ${MID2} ${p.key}` : ''}" aria-label="${esc(p.label)}" aria-pressed="false"><i class="spine"></i><span class="rail-ic">${icon(p.icon, 22)}</span><span class="rail-lbl">${esc(p.label)}</span><span class="rail-badge" hidden></span></button>` + (p.id === 'expeditions' ? colBtn : '')).join('') +
       // A4 phone: the dock shows Build, Station, Map and Missions; More opens the rest as a sheet
       `<button type="button" class="rail-btn phone-only" data-more="1" aria-label="More panels" aria-pressed="false" aria-haspopup="dialog"><i class="spine"></i><span class="rail-ic">${icon('more', 22)}</span><span class="rail-lbl">More</span><span class="rail-badge" hidden></span></button>`;
   },
@@ -980,7 +985,7 @@ const UI = {
   badgeFor(id) {
     switch (id) {
       case 'missions': return { n: MetaAdapter.missions().filter(m => m.claimable).length + MetaAdapter.achievementBadge() + (typeof LiveOpsPanel !== 'undefined' ? LiveOpsPanel.badge() : 0), cls: 'amber' };   /*lo:badge*/
-      case 'expeditions': return { n: MetaAdapter.expeditions().filter(x => x.status === 'ready').length + (typeof Colonies !== 'undefined' && Colonies.on ? Colonies.badge() : 0), cls: 'ice' };   /*col:badge*/
+      case 'expeditions': return { n: MetaAdapter.expeditions().filter(x => x.status === 'ready').length + (typeof Colonies !== 'undefined' && Colonies.on ? Colonies.badge() : 0) || (typeof Colonies !== 'undefined' && Colonies.on && Colonies.isNew && Colonies.isNew() ? '•' : 0), cls: 'ice' };   /*col:badge*/ // v3: a "new" dot
       // OFFERS.md 7: the number of specials with a real end running now (a one-time offer, this week's), else the old dot
       case 'store': { let n = 0; try { n = typeof OfferPop !== 'undefined' && OfferPop.running ? OfferPop.running().length : 0; } catch (e) { n = 0; } return { n: n || (StoreAdapter.offer() ? true : 0), cls: 'am' }; }
       case 'station': { const ready = MetaAdapter.readyCells().length; return { n: ready > 0 && MetaAdapter.canCollectAll() ? ready : 0, cls: 'amber' }; }
@@ -993,9 +998,12 @@ const UI = {
     const set = (b, { n, cls }) => { if (!b) return; const txt = n === true ? '' : String(n); b.className = 'rail-badge' + (cls ? ' ' + cls : '') + (n === true ? ' dot' : ''); if (b.textContent !== txt) b.textContent = txt; b.hidden = !n; };
     for (const id of ['missions', 'expeditions', 'store', 'station', 'build']) set($(`.rail-btn[data-panel="${id}"] .rail-badge`), this.badgeFor(id));
     set($('.rail-btn[data-more] .rail-badge'), this.badgeFor('more'));
-    // A4: the menu button carries a dot when the daily reward is ready or the cloud glyph wants attention
+    const cr = $('.rail-btn[data-colonies]');   /*col:rail*/
+    if (cr) { const op = typeof ColonyPanel !== 'undefined' && ColonyPanel.entry ? ColonyPanel.entry() : null; cr.classList.toggle('on', !!op); cr.style.display = op && !this.phone ? '' : 'none';   // never in the phone dock, whether or not the colony CSS has loaded
+      if (op) set(cr.querySelector('.rail-badge'), { n: op.n, cls: 'ice' }); }
+    // A4: the menu button carries a dot when the daily reward is ready, the cloud glyph wants attention or leagues are new
     const md = $('#sb-menu .dot');
-    if (md) { const d = MetaAdapter.daily(), cd = $('#btn-cloud .dot'), cb = $('#btn-cloud'); md.hidden = !((d && d.claimable) || (cb && !cb.hidden && cd && !cd.hidden)); }
+    if (md) { const d = MetaAdapter.daily(), cd = $('#btn-cloud .dot'), cb = $('#btn-cloud'); md.hidden = !((d && d.claimable) || (cb && !cb.hidden && cd && !cd.hidden) || (typeof Leagues !== 'undefined' && Leagues.isNew && Leagues.isNew())); }   // leagues: a dot until the league sheet is first opened
   },
 
   // ---------------------------------------------------------- Next up (2.4)
@@ -1340,13 +1348,22 @@ const UI = {
   },
   // the dock's More button: the panels without a dock button, as a sheet of rows
   openMore() {
-    const rows = PANEL_DEFS.filter(p => MORE_PANELS.includes(p.id)).map(p => {
+    // Colonies v3: once colonies open, a row of their own at the top that opens straight to the map   /*col:more*/
+    const ce = typeof ColonyPanel !== 'undefined' && ColonyPanel.entry ? ColonyPanel.entry() : null;
+    const colRow = ce ? `<button type="button" class="more-row" data-colonies="1" style="--hue:var(--ice)"><span class="more-ic">${icon('planet', 22)}</span><span class="more-lbl">${esc(ce.label)}</span>${ce.n ? `<span class="rail-badge ice${ce.n === true ? ' dot' : ''}">${ce.n === true ? '' : ce.n}</span>` : ''}<span class="more-chev">${icon('chevron-right', 16)}</span></button>` : '';
+    const panelRow = p => {
       const b = this.badgeFor(p.id), badge = b.n ? `<span class="rail-badge ${b.cls}${b.n === true ? ' dot' : ''}">${b.n === true ? '' : b.n}</span>` : '';
       return `<button type="button" class="more-row${this.panel === p.id ? ' active' : ''}" data-go="${p.id}" style="--hue:var(--${p.hue})"><span class="more-ic">${icon(p.icon, 22)}</span><span class="more-lbl">${esc(p.label)}</span>${badge}<span class="more-chev">${icon('chevron-right', 16)}</span></button>`;
-    }).join('');
+    };
+    // 1221 review: the three late systems together at the top: Colonies, the Resort (once open), then League (once leagues
+    // are on; its row in the status-bar menu stays too), with a dot until the league sheet is first opened   /*lg:more*/
+    const lgOn = typeof Leagues !== 'undefined' && Leagues.visible && Leagues.visible();
+    const lgRow = lgOn ? `<button type="button" class="more-row" data-league="1" style="--hue:var(--amber)"><span class="more-ic">${icon('people', 22)}</span><span class="more-lbl">League</span>${Leagues.isNew && Leagues.isNew() ? '<span class="rail-badge amber dot"></span>' : ''}<span class="more-chev">${icon('chevron-right', 16)}</span></button>` : '';
+    const more = PANEL_DEFS.filter(p => MORE_PANELS.includes(p.id));
+    const rows = colRow + more.filter(p => p.id === 'resort').map(panelRow).join('') + lgRow + more.filter(p => p.id !== 'resort').map(panelRow).join('');
     Overlays.sheet({ id: 'more', hue: 'amber', html: `<div class="sheet-kicker">Bridge</div><h2 class="sheet-title">More</h2><div class="more-grid">${rows}</div>`, actions: [] });
     const grid = $('#sheet .more-grid');
-    if (grid) grid.addEventListener('click', e => { const b = e.target.closest('[data-go]'); if (!b) return; Overlays.closeSheet(); this.openPanel(b.dataset.go); });
+    if (grid) grid.addEventListener('click', e => { if (e.target.closest('[data-colonies]')) { Overlays.closeSheet(); if (typeof ColonyPanel !== 'undefined') ColonyPanel.show(); return; } if (e.target.closest('[data-league]')) { Overlays.closeSheet(); if (typeof Leagues !== 'undefined') Leagues.open(this); return; } const b = e.target.closest('[data-go]'); if (!b) return; Overlays.closeSheet(); this.openPanel(b.dataset.go); });
   },
   // the status-bar menu: station and sector, the readouts the compact bar hides, daily reward, pause, cloud save, the manual, Next up
   openMenu() {
@@ -1366,6 +1383,7 @@ const UI = {
     h += `<div class="menu-rows">`;
     h += row('daily', 'calendar', 'Daily reward', daily ? (daily.claimable ? '<span class="chip amber" data-shape="up">Ready</span>' : 'Claimed today') : '');
     if (typeof LiveOpsPanel !== 'undefined') h += LiveOpsPanel.menuRow(row);   /*lo:menu*/
+    if (typeof Leagues !== 'undefined' && Leagues.visible()) h += row('league', 'people', 'League', Leagues.menuMeta());   /*lg:menu*/ // leagues of towns (leagues.js): only once the service says they are on
     h += row('pause', s.speed ? 'pause' : 'play', s.speed ? 'Pause the station' : 'Resume the station', s.speed ? '' : '<span class="chip warn" data-shape="sq">Paused</span>');
     if (cloud && !cloud.hidden) { const CLOUD_WORD = { 'signed-out': this.signInRequired() ? 'Sign in' : `Sign up +${this.ACCOUNT_BONUS}`, synced: 'Saved to your account', dirty: 'Pending', syncing: 'Syncing', offline: 'Offline', error: 'Error' }; h += row('cloud', 'cloud', 'Cloud save', esc(CLOUD_WORD[cloud.dataset.state] || '')); }
     if (has(Sim, 'recruitInfo')) { const r = Sim.recruitInfo(); if (r && r.why !== 'nobody') h += row('recruit', 'people', esc(this.recruitLabels().short), r.ok ? `<span class="chip good" data-shape="up">Ready</span>` : r.why === 'cooldown' ? `${Fmt.n(Math.ceil(r.wait))} d` : r.why === 'full' ? 'Homes full' : ''); }
@@ -1387,7 +1405,7 @@ const UI = {
       const r = e.target.closest('[data-go]'); if (!r) return;
       const go = r.dataset.go;
       Overlays.closeSheet();
-      if (go === 'pause') this.togglePause(); else if (go === 'cloud') this.openAccountSettings(); else this.nextUpGo(go);
+      if (go === 'pause') this.togglePause(); else if (go === 'cloud') this.openAccountSettings(); else if (go === 'league' && typeof Leagues !== 'undefined') Leagues.open(this); else this.nextUpGo(go);
     });
   },
   // the menu's readouts and countdowns follow the status bar while it is open (called from tick)
@@ -1580,7 +1598,7 @@ const UI = {
     switch (kind) {
       // A6.3: each band carries its picture (rank and tier badges, the sector card, the achievement badge, the pack's icons)
       case 'rank': { const lv = d.level || MetaAdapter.rank().level; spec = { kicker: 'Commander promoted', title: `Rank ${lv} ${MID2} ${d.title || MetaAdapter.rank().title}`, reward: d.reward || { am: 10 * (d.level || 1) }, hue: 'amber', fx: fxLevel, img: Art.url('badges', Art.rankId(lv), 96), imgAlt: `Rank ${lv} badge` }; break; }
-      case 'level': spec = { kicker: 'Station threshold', title: `Level ${d.level} ${MID2} ${TIER_NAMES[d.level] || 'Galactic Hub'}`, sub: 'New modules unlocked', hue: 'amber', fx: fxLevel, img: Art.url('badges', Art.tierId(d.level), 96), imgAlt: `Level ${d.level} badge` }; break;
+      case 'level': spec = { kicker: 'Station threshold', title: `Level ${d.level} ${MID2} ${TIER_NAMES[d.level] || 'Galactic Hub'}`, sub: (typeof ResortPanel !== 'undefined' && ResortPanel.levelSub(d.level)) || 'New modules unlocked', /*rs:level*/ hue: 'amber', fx: fxLevel, img: Art.url('badges', Art.tierId(d.level), 96), imgAlt: `Level ${d.level} badge` }; break;
       case 'unlock': spec = { kicker: 'Route charted', title: `Sector unlocked ${MID2} ${MetaAdapter.sectorDef(d.id).name || d.id}`, hue: 'ice', fx: fxLevel, img: Art.url('sectors', d.id, 96), imgCls: 'round', imgAlt: MetaAdapter.sectorDef(d.id).name || '' }; break;
       case 'mission': spec = { kicker: 'Mission complete', title: d.title || 'Mission complete', reward: d.reward, hue: 'amber' }; break;
       case 'expedition': spec = { kicker: 'Expedition returned', title: MetaAdapter.sectorDef(d.sector).name || d.title || 'Debrief', reward: d.loot || d.reward, hue: 'ice', img: Art.url('sectors', d.sector, 96), imgCls: 'round', imgAlt: MetaAdapter.sectorDef(d.sector).name || '' }; break;
@@ -2196,9 +2214,9 @@ const UI = {
       sh.offers.busy = true;
       StoreAdapter.offers(!!o.force).then(r => {
         sh.offers.busy = false;
-        // Theme packs (ids pack_* and packs_*) are sold by the shared store for the Build the Ages worlds. Port Solace has no
-        // way to show or wear one yet, so its shop leaves them out rather than sell what cannot be used here.
-        if (r && r.ok) { sh.offers.list = (r.offers || []).filter(x => !/^packs?_/.test(x.id)); sh.offers.why = null; } else { sh.offers.why = (r && r.why) || 'error'; if (r && r.why === 'no-backend') sh.offers.on = false; }
+        // Theme packs (ids pack_* and packs_*): Packs.offers keeps the ones this build may sell and the player can still use
+        // (packs.js); without packs.js the shop leaves them all out, as it did before a station could wear one.
+        if (r && r.ok) { sh.offers.list = (typeof Packs !== 'undefined' && Packs.offers ? Packs.offers(r.offers || []) : (r.offers || []).filter(x => !/^packs?_/.test(x.id))); sh.offers.why = null; }   /*pk*/ else { sh.offers.why = (r && r.why) || 'error'; if (r && r.why === 'no-backend') sh.offers.on = false; }
         redraw();
       });
     }

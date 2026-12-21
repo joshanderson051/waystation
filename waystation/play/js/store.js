@@ -644,7 +644,7 @@ const Store = (() => {
         data.offers = data.offers.filter(x => x && nativePrices[productIdOf(x.sku, x.id)]);
         if (Array.isArray(data.ready)) data.ready = data.ready.filter(x => x && nativePrices[productIdOf(x.sku, x.id)]);
       }
-      offersMemo = { at: Date.now(), key, list: data.offers.map(normaliseOffer).filter(Boolean).slice(0, 12), ready: (Array.isArray(data.ready) ? data.ready : []).map(normaliseOffer).filter(x => x && x.kind === 'timed').slice(0, 8) };
+      offersMemo = { at: Date.now(), key, list: data.offers.map(normaliseOffer).filter(Boolean).slice(0, 40), ready: (Array.isArray(data.ready) ? data.ready : []).map(normaliseOffer).filter(x => x && x.kind === 'timed').slice(0, 8) };   /*pk*/ // the pack offers are many; Packs.offers (hud.js) shows a few of them
       return { ok: true, offers: live(offersMemo.list), ready: offersMemo.ready };
     } catch (err) {
       return { ok: false, why: err.code || 'network', offers: [] };

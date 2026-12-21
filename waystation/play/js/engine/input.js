@@ -75,6 +75,13 @@ const EngineInput = (() => {
       const ship = EngineTraffic.shipAt(w.x, w.y);
       if (ship) { S.emit('ship-click', { ship, x: sx, y: sy }); return; }
     }
+    // the resort wing first: it may lie over the planet disc, and a tap on it opens the resort, not the star map   /*rs:tap*/
+    // (never while a module is being placed: placement is modal, the cell under the finger wins; 1221 review)
+    if (cell && !EngineWorld.placing && typeof EngineResort !== 'undefined' && EngineResort.hit(w.x, w.y)) { S.emit('resort-click', {}); return; }
+    // Colonies v3: once colonies are open, the big planet behind the station opens the star map (ui/colonies.js says when).
+    // Only a tap on no cell at all, with nothing selected, nothing being placed and no panel open (planetTap asks the
+    // panel): unclaimed space keeps its plot-click and a tap that closes a selection keeps its empty-click (1221 review)
+    if (!cell && !EngineWorld.placing && !EngineWorld.selected && typeof ColonyPanel !== 'undefined' && ColonyPanel.planetTap && ColonyPanel.planetTap() && typeof EngineSpace !== 'undefined' && EngineSpace.planetAt && EngineSpace.planetAt(sx, sy)) { S.emit('planet-click', { x: sx, y: sy }); return; }
     if (cell) {
       // unclaimed space (A1.2): the ring that cell belongs to, so the HUD can offer to clear it
       if (!EngineWorld.inPlot(cell.r, cell.c)) { S.emit('plot-click', { r: cell.r, c: cell.c, ring: EngineWorld.ringOf(cell.r, cell.c) }); return; }

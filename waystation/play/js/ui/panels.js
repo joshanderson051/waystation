@@ -349,7 +349,9 @@ const aboutN = v => { v = Math.max(0, Math.round(Number(v) || 0)); if (v < 1000)
 const shopMoney = hours => (typeof Store !== 'undefined' && Store && typeof Store.hoursToMoney === 'function' ? Store.hoursToMoney(hours) : 0);
 function shopItemName(id) {
   const e = typeof Store !== 'undefined' && Store && typeof Store.item === 'function' ? Store.item(id) : null;
-  return e && e.title ? e.title : String(id);
+  if (e && e.title) return e.title;
+  const pk = typeof Packs !== 'undefined' && Packs.itemName ? Packs.itemName(id) : null;   /*pk*/ // a theme pack
+  return pk || String(id);
 }
 // -> "about 48,000 credits at your station's income, plus 280 Antimatter"
 function shopContentLine(c) {
@@ -813,10 +815,13 @@ const Panels = {
       const heroImg = Art.img('modules', lvlArtId(m.id, lvl), 150, { alt: d.name, eager: true });   /*lv:hero*/
       // Look inside (ui/interiors.js): the module's cutaway at this level, for the modules that have one
       const look = typeof Interiors !== 'undefined' && Interiors.has(m.id) ? `<div class="actions mod-look"><button type="button" class="btn" data-act="interior" data-interior="${esc(m.id)}" data-lvl="${lvl}">${icon('eye', 14)}<span>Look inside</span></button></div>` : '';
+      // theme packs (ui/collection.js): this module alone, or the whole station. Its button sits with Look inside, under
+      // the picture, both before the description
+      /*pk*/ const dress = typeof Packs !== 'undefined' && Packs.on() && Panels.collection ? `<div class="actions mod-look"><button type="button" class="btn" data-act="dress">${icon('rep', 14)}<span>Change its look</span></button></div>` : '';
       let h = heroImg
-        ? `<div class="mod-hero" data-fam="${famOf(m.id)}">${heroImg}<div class="mod-hero-cap"><div class="name">${esc(d.name)} ${lvlTicks(lvl)}</div><div class="card-side"><div class="cost">${Fmt.n(Sim.costOf(m.id, s))}</div>${pips(d.power)}</div></div></div>${look}<p class="mod-desc">${esc(d.desc)}</p>`
+        ? `<div class="mod-hero" data-fam="${famOf(m.id)}">${heroImg}<div class="mod-hero-cap"><div class="name">${esc(d.name)} ${lvlTicks(lvl)}</div><div class="card-side"><div class="cost">${Fmt.n(Sim.costOf(m.id, s))}</div>${pips(d.power)}</div></div></div>${look}${dress}<p class="mod-desc">${esc(d.desc)}</p>`
         : `<div class="card bcard static" data-mod="${m.id}" data-fam="${famOf(m.id)}"><i class="spine"></i>${plate(m.id, 24)}<div class="card-main"><div class="name">${esc(d.name)} ${lvlTicks(lvl)}</div><div class="desc wrap">${esc(d.desc)}</div></div>` +
-          `<div class="card-side"><div class="cost">${Fmt.n(Sim.costOf(m.id, s))}</div>${pips(d.power)}</div></div>${look}`;
+          `<div class="card-side"><div class="cost">${Fmt.n(Sim.costOf(m.id, s))}</div>${pips(d.power)}</div></div>${look}${dress}`;
       // tell state line
       if (d.docks && m.id !== 'hub') {
         h += Sim.dockUsable(sel.r, sel.c) ? `<p class="status good">${GLYPH.up} Berth clear</p>` : `<p class="status bad">${GLYPH.down} Berth blocked: no empty side for ships to pull up to</p>`;
@@ -867,6 +872,7 @@ const Panels = {
       else if (act === 'expand') ctx.ui.plotConfirm();
       else if (act === 'skip-plot') ctx.ui.skipPlot();
       else if (act === 'back') ctx.ui.deselect();
+      else if (act === 'dress') ctx.ui.openPanel('collection');   /*pk*/
       else if (act === 'interior') Interiors.open(b.dataset.interior, +b.dataset.lvl);
       else if (!sel) return;
       else if (act === 'collect') ctx.ui.collect(sel.r, sel.c);
@@ -1472,7 +1478,7 @@ const Panels = {
     ctx.ui.shopRefresh();
     const every = setInterval(() => ctx.ui.shopRefresh(), 60e3);
     render();
-    return { update() { if (F.body.contains(document.activeElement) && document.activeElement.matches('input')) return; render(); }, destroy() { clearInterval(every); } };
+    return { update() { tickTimers(F.body, ctx.meta); if (F.body.contains(document.activeElement) && document.activeElement.matches('input')) return; render(); }, destroy() { clearInterval(every); } };
   },
 
   // ---------------------------------------------------------- Settings (5.2)

@@ -435,7 +435,7 @@ const EngineWorld = (() => {
     S.station = cells.length ? { x0, y0, x1, y1 } : null;
     const gc = [ISO.toWorld(0, 0), ISO.toWorld(S.cols, 0), ISO.toWorld(S.cols, S.rows), ISO.toWorld(0, S.rows)];
     S.gridBox = { x0: Math.min(...gc.map(p => p.x)), y0: Math.min(...gc.map(p => p.y)), x1: Math.max(...gc.map(p => p.x)), y1: Math.max(...gc.map(p => p.y)) };
-    CAM.setStation(S.station, S.gridBox);
+    CAM.setStation(typeof EngineResort !== 'undefined' && EngineResort.frame ? EngineResort.frame(S.station, s) : S.station, S.gridBox);   /*rs:frame*/ // the resort wing is framed with the station (engine/resort.js)
     const stationKey = S.station ? [x0, y0, x1, y1, S.cols, S.rows].join(',') : '';
     if (stationKey !== S.stationKey) { S.stationKey = stationKey; EngineSpace.setStation(); }
 
@@ -497,6 +497,21 @@ const EngineWorld = (() => {
     if (!tex) return;
     rec.mini.texture = tex; rec.mini.visible = true; rec.geom = standGeom(tex, rec.id, rec.lvl);   /*lv:adopt*/
     rec.artState = 'fading'; rec.fadeT0 = U.nowMs();
+  }
+
+  /*pk*/ // Theme packs (engine/dress.js): the building's picture dyed in the pack it wears (Packs.of). The dyed picture is made
+  // off the frame, so the building keeps what it shows until it is ready; the picture's shape is the same, its size may not be.
+  // /*ps*/ Port Solace loads the packs after the title is up (main.js loadPacks): DRESS is looked for until they are in
+  let DRESS = null;
+  const dressNow = () => DRESS || (DRESS = typeof EngineDress !== 'undefined' && typeof Packs !== 'undefined' && Packs.on() ? EngineDress : null);
+  function dress(rec) {
+    const want = Packs.of(rec.r, rec.c) || '';
+    if (want === (rec.packId || '') && rec.packUrl === rec.artUrl) { if (want) DRESS.touch(rec.artUrl, want); return; }
+    const base = ST.assets.texture(rec.artUrl); if (!base) return;
+    const tex = want ? DRESS.texture(rec.artUrl, base, want) : base; if (!tex) return;
+    rec.packId = want; rec.packUrl = rec.artUrl;
+    rec.mini.texture = tex; rec.geom = standGeom(tex, rec.id, rec.lvl);
+    if (rec.rise) rec.riseStep = -1;
   }
 
   // ---------------------------------------------------------------- per-frame shared state
@@ -1277,6 +1292,7 @@ const EngineWorld = (() => {
       if (building) showScaffold(rec, b);
       // render arrival and the 240 ms cross-fade from the plate
       adoptArt(rec);
+      /*pk*/ if (dressNow() && rec.artState !== 'none') dress(rec);
       let artK = rec.artState === 'art' ? 1 : 0;
       if (rec.artState === 'fading') { artK = U.clamp((nowM - rec.fadeT0) / FADE_MS, 0, 1); if (artK >= 1) rec.artState = 'art'; }
       if (rec.artState === 'none' || artK < 1) refreshBake(rec, offline ? 'offline' : 'normal');
