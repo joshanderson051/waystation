@@ -1873,12 +1873,14 @@ const BattleView = (() => {
       const st = this.el.stage, at = e => { const r = this.rect || st.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
       this.on(st, 'pointerdown', e => {
         if (!this.ready || (e.pointerType === 'mouse' && e.button !== 0)) return;
-        if (this.intro) this.endIntro(true);                 // a touch during the sweep: the town at once
+        // a touch during the sweep: the town at once, and that touch only skips the sweep (release 1222: it used to drop a unit
+        // where the finger landed on the camera after the jump, not where the player aimed, so the first tap often did nothing)
+        const skip = !!this.intro; if (skip) this.endIntro(true);
         this.rect = st.getBoundingClientRect();
         const p = at(e); try { st.setPointerCapture(e.pointerId); } catch (x) { /* a synthetic pointer */ }
         this.ptr.set(e.pointerId, { x: p.x, y: p.y, sx: p.x, sy: p.y });
         this.hold = null;
-        if (this.ptr.size === 1) { this.gesture = 'tap'; this.downAt = performance.now(); }
+        if (this.ptr.size === 1) { this.gesture = skip ? 'skip' : 'tap'; this.downAt = performance.now(); }
         else { this.gesture = 'pinch'; const [a, c] = [...this.ptr.values()]; this.pinch = { d: Math.hypot(a.x - c.x, a.y - c.y) || 1, z: this.cam.z, mx: (a.x + c.x) / 2, my: (a.y + c.y) / 2 }; }
         e.preventDefault();
       });

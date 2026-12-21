@@ -1957,6 +1957,9 @@ body[data-motion="reduced"] #condition::before, body[data-motion="reduced"] #con
   .cele-wrap { top: calc(var(--sb-h) + 10px); height: auto; width: calc(100% - 20px); }
   .cele-band { padding: 12px 14px 14px; }
   .collect-fab { bottom: calc(var(--dock-h) + 12px); min-height: 48px; }
+  /* release 1222: an open panel sheet (not peeking) or a sheet covers the map, so Collect all hides with it; before, it peeked out
+     between the sheet and a notice card (the fort tab at 360x560) as a sliver too small to tap */
+  body[data-panel]:not([data-peek]) .collect-fab, body[data-sheet] .collect-fab { display: none; }
   #toasts .toast:not(:last-child) { display: none; }
 }
 
