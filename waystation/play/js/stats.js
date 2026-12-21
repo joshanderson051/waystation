@@ -172,6 +172,8 @@ const Stats = (() => {
     } catch (e) { /* never in the way */ }
   }
   if (typeof setInterval === 'function' && typeof document !== 'undefined') {
+    // the panel hook goes in as soon as the HUD is up, so the first panels of a visit are counted too
+    const early = setInterval(() => { try { if (on()) hook(); if (wrapped) clearInterval(early); } catch (e) { clearInterval(early); } }, 1000);
     timer = setInterval(() => { const ui = g('UI'); if (ui && ui.ctx && document.visibilityState !== 'hidden' && (document.body.getAttribute('data-screen') || 'game') === 'game') tick(); }, 15e3);
   }
   return { on, panel, unlock, flush, tick, _pending: () => pend, _key: keyFor, privacyOff, SEND_MS };
