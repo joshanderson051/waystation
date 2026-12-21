@@ -2958,7 +2958,16 @@ function testTourism() {
   const a0 = T.attractions[0].id, a1 = T.attractions[1].id;
   P().tourism = { v: 9, list: { [a0]: { lvl: 7, up: 2 }, atlantis: { lvl: 1 }, [a1]: { lvl: 0 } }, bank: -4, stats: null, reviews: [{ i: 999 }, 'x'], happy: 4 };
   B.Meta._fixup(P(), clock.now);
-  check('fixup: unknown attractions and empty builds go, values are clamped', Object.keys(TP().list).join() === a0 && TP().list[a0].lvl === 3 && TP().list[a0].up === null && TP().bank === 0 && TP().happy === 1 && TP().reviews.length === 0 && TP().stats.built === 0, TP());
+  check('fixup: empty builds go, values are clamped, an unknown attraction is parked in keep (not counted)', Object.keys(TP().list).join() === a0 && TP().list[a0].lvl === 3 && TP().list[a0].up === null && TP().bank === 0 && TP().happy === 1 && TP().reviews.length === 0 && TP().stats.built === 0 && Object.keys(TP().keep).join() === 'atlantis' && TP().keep.atlantis.lvl === 1 && T.nextStar().have.n === 1, TP());
+  // 1222 review: a newer release's venue (1223's restaurant, casino) is kept exactly as it was, through saves, loads and later fixups
+  P().tourism = { v: 1, list: { [a0]: { lvl: 2, up: null }, restaurant: { lvl: 3, up: null, readyAt: null, totalMs: 0 }, casino: { lvl: 1, up: 2, readyAt: clock.now + HOUR, totalMs: 4 * HOUR } }, keep: { spaceport: { lvl: 2, up: null } }, home: 'aurelia', moved: 5, bank: 0 };
+  const newer = JSON.stringify({ restaurant: P().tourism.list.restaurant, casino: P().tourism.list.casino, spaceport: P().tourism.keep.spaceport });
+  B.Meta._fixup(P(), clock.now); B.Meta._fixup(P(), clock.now + DAY);
+  check('a newer save\'s venues this game does not know are parked in keep, untouched, and its other fields stay', Object.keys(TP().list).join() === a0 && JSON.stringify({ restaurant: TP().keep.restaurant, casino: TP().keep.casino, spaceport: TP().keep.spaceport }) === newer && TP().home === 'aurelia' && TP().moved === 5, TP());
+  B.Meta.save(); const B2 = makeWorld({ storage, clock, extra: TOURISM_SRC }); B2.Meta.init();
+  check('...and survive a save and a load', JSON.stringify({ restaurant: B2.Meta.profile.tourism.keep.restaurant, casino: B2.Meta.profile.tourism.keep.casino, spaceport: B2.Meta.profile.tourism.keep.spaceport }) === newer);
+  P().tourism = { v: 1, list: {}, keep: { [a1]: { lvl: 2, up: null }, [a0]: 'x' } }; B.Meta._fixup(P(), clock.now);
+  check('a kept venue this game knows comes back into the resort', TP().list[a1] && TP().list[a1].lvl === 2 && !TP().keep[a1] && !TP().keep[a0] && !TP().list[a0], TP());
   P().tourism = null; B.Meta._fixup(P(), clock.now);
 
   // locked until the best town level is 4: nothing shows, nothing is said
