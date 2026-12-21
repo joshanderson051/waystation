@@ -3317,8 +3317,18 @@ function testLadder() {
   const r6 = session();
   check('a session that opened with the welcome-back screen shows nothing new', r6 === null && !Lad.ok('sprint') && Lad.due('sprint'), r6);
   M._welcome = null;
-  const r7 = session();
-  check('the following session shows the next one (sprint races)', r7 === 'sprint' && !!LO.sprint(), r7);
+  const r7a = session();
+  check('the following session shows the next one: rank 7 brings second colony areas where colonies are open, else sprint races', Co && Co.on ? r7a === 'area2' : r7a === 'sprint', r7a);
+  const r7 = Co && Co.on ? session() : r7a;
+  check('then sprint races (rank 8)', r7 === 'sprint' && !!LO.sprint(), r7);
+  rank(10);
+  const r9 = session();
+  check('rank 9 brings third colony areas (depth, not a new system)', !(Co && Co.on) || (r9 === 'area3' && Lad.ok('area3')), r9);
+  if (Co && Co.on && Co.areasOf) {
+    const land = Co.sites[0], a2 = Co.areasOf(land.id)[1], a3 = Co.areasOf(land.id)[2];
+    const W4 = makeWorld({ seed: 94, start: MON, extra }); W4.Meta.init(); const C4 = W4.G('Colonies');
+    check('before the ladder shows them, second and third areas stay closed (no teaser)', !!a2 && C4.areaOpen(a2).ok === false && C4.areaOpen(a2).held === true && (!a3 || C4.areaOpen(a3).held === true));
+  }
   // the save keeps the ladder
   M.save();
   const W2 = makeWorld({ seed: 92, storage: W.storage, clock: W.clock, extra }); W2.Meta.init();

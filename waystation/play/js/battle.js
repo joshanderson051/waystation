@@ -595,6 +595,7 @@ const Battle = (() => {
   // game's own: a town is grown for them at the trophies they came with, always the same one for the same raid.
   function canRevenge(e) {
     if (!isObj(e) || e.kind !== 'defence' || S.fighting) return false;
+    if (typeof Ladder !== 'undefined' && Ladder && Ladder.on && !Ladder.ok('revenge')) return false;   // the unlock ladder: revenge comes at rank 10 (LADDER.md)
     if (e.server != null) return signedIn() && e.revenge === true;
     return !signedIn() && e.stars >= 1 && !e.revenged && (e.at || 0) > now() - REVENGE_MS;
   }

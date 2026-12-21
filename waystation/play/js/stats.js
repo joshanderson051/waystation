@@ -1,10 +1,11 @@
 // ============================================================
 // BUILD THE AGES — anonymous usage counts for the owner (STATS.md; the account Worker's POST /stats, src/usage.js)
 // The same file in the seven worlds and Port Solace. What leaves the browser, at most once every few minutes and once
-// when the page is hidden: the UTC day, a daily key, the days since this browser first played, the town's best level,
-// how often each panel was opened, which systems first appeared and which town levels were first reached. No name,
-// email, account, device id or address. The daily key is SHA-256(a random id kept in this browser | the game | the day):
-// it changes every day, so the server can count a player once a day and see day-1 and day-7 returns, and nothing more.
+// when the page is hidden: the UTC day, a daily key, the days since the town was founded, the player's rank, how often each
+// panel was opened, which systems first appeared and which ranks were reached that day. No name, email, account, device id
+// or address, and nothing new is stored for it: the daily key is SHA-256(the moment the town was founded, already in the
+// save | the game | the day). It changes every day, so the server can count a player once a day and see day-1 and day-7
+// returns (from the days since founding), and nothing more.
 // Off with Do Not Track or Global Privacy Control, when the player turns it off in Settings, offline, inside a test
 // harness without an account address, and in browsers without crypto.subtle. Never blocks play: every step is guarded
 // and nothing waits on the network.
@@ -13,7 +14,6 @@ const Stats = (() => {
   'use strict';
   const SEND_MS = 5 * 60e3;            // at most one batch in five minutes while playing
   const FIRST_MS = 60e3;               // the first batch after a minute of play (the day's player count)
-  const ID_KEY = 'bta.stats.id', FIRST_KEY = 'bta.stats.first', LV_KEY = 'bta.stats.levels';
   const PANELS = new Set(['build', 'station', 'market', 'fleet', 'expeditions', 'map', 'missions', 'registry', 'store', 'settings', 'eras',
     'workers', 'roads', 'battle', 'collection', 'resort', 'colonies', 'events', 'leagues', 'puzzle', 'pass', 'medals', 'achievements',
     'daily', 'account', 'interiors', 'fort', 'offers', 'more']);
@@ -25,7 +25,6 @@ const Stats = (() => {
     Ladder: () => (typeof Ladder !== 'undefined' ? Ladder : null), Info: () => (typeof GAME_INFO !== 'undefined' && GAME_INFO && GAME_INFO.id ? GAME_INFO : null),
   };
   const g = n => { try { return G[n]() || null; } catch (e) { return null; } };
-  const store = () => { try { return typeof localStorage !== 'undefined' ? localStorage : null; } catch (e) { return null; } };
   const dayOf = t => new Date(t).toISOString().slice(0, 10);
   const now = () => Date.now();
 
@@ -49,18 +48,13 @@ const Stats = (() => {
     return !(typeof navigator !== 'undefined' && navigator.onLine === false);
   }
 
-  // ---------------------------------------------------------------- the browser's own random id and first day (never sent)
+  // ---------------------------------------------------------------- what the save already holds: when the town was founded
   function install() {
-    const s = store(); if (!s) return null;
-    let id = s.getItem(ID_KEY), first = s.getItem(FIRST_KEY);
-    if (!id || !/^[0-9a-f]{32}$/.test(id)) {
-      const b = new Uint8Array(16); crypto.getRandomValues(b);
-      id = Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
-      first = dayOf(now());
-      try { s.setItem(ID_KEY, id); s.setItem(FIRST_KEY, first); } catch (e) { return null; }
-    }
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(first || '')) { first = dayOf(now()); try { s.setItem(FIRST_KEY, first); } catch (e) { /* kept for this page */ } }
-    return { id, first };
+    try {
+      const M = g('Meta'), p = M && M.profile, at = p && Number(p.createdAt);
+      if (!(at > 0) || at > now() + 86400e3) return null;
+      return { id: String(Math.floor(at)), first: dayOf(at) };
+    } catch (e) { return null; }
   }
   async function keyFor(id, game, day) {
     const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${id}|${game}|${day}`));
@@ -83,19 +77,15 @@ const Stats = (() => {
     if (!SYSTEMS.has(id) || !on()) return;
     const b = bucket(); b.unlocks.add(id); b.n++;
   }
+  // the player's rank (the drop-off view reads ranks: they come every day or two, town levels only five times in all)
   function bestLevel() {
-    try { const M = g('Meta'); if (M && typeof M.bestLevel === 'function') return Math.max(1, Math.min(30, M.bestLevel() | 0)); } catch (e) { /* below */ }
-    try { const S = g('Sim'); return Math.max(1, Math.min(30, (S && S.state && S.state.level) | 0)); } catch (e) { return 1; }
+    try { const M = g('Meta'), p = M && M.profile; return Math.max(1, Math.min(30, ((p && p.rank && p.rank.level) || 1) | 0)); } catch (e) { return 1; }
   }
-  // town levels first reached in this browser (each counted once, the day it is reached)
-  function levelCheck() {
+  // a rank reached (Meta's 'rank' event comes once for each rank, when it is reached); rank 1 the server counts itself
+  function rankUp(level) {
     if (!on()) return;
-    const s = store(); if (!s) return;
-    let seen = []; try { seen = JSON.parse(s.getItem(LV_KEY) || '[]'); } catch (e) { seen = []; }
-    if (!Array.isArray(seen)) seen = [];
-    const top = bestLevel(), b = bucket();
-    for (let l = 1; l <= top; l++) if (!seen.includes(l)) { b.levels.add(l); seen.push(l); b.n++; }
-    try { s.setItem(LV_KEY, JSON.stringify(seen.slice(0, 30))); } catch (e) { /* counted again next time */ }
+    const n = Math.floor(Number(level) || 0); if (n < 2 || n > 30) return;
+    const b = bucket(); b.levels.add(n); b.n++;
   }
 
   // ---------------------------------------------------------------- sending
@@ -156,7 +146,7 @@ const Stats = (() => {
     const open = ui.openPanel;
     ui.openPanel = function (id) { const r = open.apply(this, arguments); try { if (typeof id === 'string') panel(id); } catch (e) { /* counting never disturbs play */ } return r; };
     const L = g('Ladder'); if (L && typeof L.onReveal === 'function') L.onReveal(id => { try { unlock(typeof id === 'string' ? id : id && id.id); } catch (x) { /* never */ } });
-    const S = g('Sim'); if (S && typeof S.on === 'function') S.on('levelup', () => { try { levelCheck(); } catch (e) { /* never */ } });
+    const S = g('Sim'); if (S && typeof S.on === 'function') S.on('rank', d => { try { rankUp(d && d.level); } catch (e) { /* never */ } });
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') beaconNow(); else prime(); });
     if (typeof window !== 'undefined') window.addEventListener('pagehide', () => beaconNow());
   }
@@ -165,7 +155,7 @@ const Stats = (() => {
       if (!on()) return;
       hook(); if (!wrapped) return;
       const t = now();
-      if (!startedAt) { startedAt = t; prime(); levelCheck(); return; }
+      if (!startedAt) { startedAt = t; prime(); return; }
       bucket();
       if (t - startedAt < FIRST_MS) return;
       if (!lastSent || t - lastSent >= SEND_MS || sentDay !== pend.day) { flush(false); prime(); }

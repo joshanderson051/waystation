@@ -41,9 +41,11 @@ const Ladder = (() => {
   const g = name => { try { return REF[name]() || null; } catch (e) { return null; } };
   const has = name => !!g(name);
   const fnOn = o => !!(o && (typeof o.on === 'function' ? o.on() : o.on === true));
+  const colOn = () => { const C = g('Colonies'); return fnOn(C) && typeof C.areasOf === 'function'; };
+  const colW = (k, d) => { try { const C = g('Colonies'), W = C && C.words; return (W && typeof W[k] === 'string' && W[k]) || d; } catch (e) { return d; } };
   const medalWord = () => { try { const B = g('Battle'); return B && typeof B.word === 'function' ? B.word('medals', 'Medals') : 'Medals'; } catch (e) { return 'Medals'; } };
 
-  // The reveal order. at: the step (exactly one of rank, level, sectors), unique in this list. also: a further rule of the
+  // The reveal order (ranks 2 to 10 and station levels 2 to 5 each bring one thing). at: the step (exactly one of rank, level, sectors), unique in this list. also: a further rule of the
   // system's own (colonies need station level 3 as well). needs: entries that must have been shown first. panel: where its
   // "new" dot sits until that panel is opened. has(): this game has the system at all.
   const STEPS = [
@@ -61,8 +63,15 @@ const Ladder = (() => {
     { id: 'colonies', at: { sectors: 2 }, also: { level: 3 }, own: true, has: () => fnOn(g('Colonies')) },
     { id: 'medals', at: { rank: 6 }, needs: ['events', 'battles'], panel: 'missions', has: () => fnOn(g('LiveOps')) && !!(g('Battle') && g('Battle').on === true),
       title: () => `${medalWord()} shop`, sub: () => `Spend ${medalWord().toLowerCase()} won in battles. In Missions, under Events.` },
+    // ranks 7, 9 and 10: depth inside systems already shown, so the late game keeps something new without a new system
+    { id: 'area2', at: { rank: 7 }, needs: ['colonies'], panel: 'expeditions', has: () => colOn(),
+      title: () => `${colW('title', 'Colonies')}: second ${colW('areas', 'areas').toLowerCase()}`, sub: () => `Each ${colW('land', 'land').toLowerCase()} holds more ${colW('areas', 'areas').toLowerCase()}. A new one is found when the one before it reaches level 2. In Expeditions.` },
     { id: 'sprint', at: { rank: 8 }, needs: ['events'], panel: 'missions', has: () => { const L = g('LiveOps'); return fnOn(L) && typeof L.sprint === 'function'; },
       title: 'Sprint races', sub: 'Short races against rival stations, a few a day. In Missions, under Events.' },
+    { id: 'area3', at: { rank: 9 }, needs: ['area2'], panel: 'expeditions', has: () => colOn(),
+      title: () => `${colW('title', 'Colonies')}: third ${colW('areas', 'areas').toLowerCase()}`, sub: () => `A third ${colW('area', 'area').toLowerCase()} in each ${colW('land', 'land').toLowerCase()}: it speeds your building or houses more people at home. Found when the second reaches level 2.` },
+    { id: 'revenge', at: { rank: 10 }, needs: ['battles'], panel: 'battle', has: () => { const B = g('Battle'); return !!(B && B.on === true && typeof B.canRevenge === 'function'); },
+      title: 'Revenge', sub: 'A rival who raids your station can be paid back: Revenge in the battle log.' },
     { id: 'resort', at: { level: 4 }, own: true, has: () => fnOn(g('Tourism')) },
     { id: 'leagues', at: { level: 5 }, own: true, has: () => has('Leagues') },
   ];
