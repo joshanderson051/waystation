@@ -32,12 +32,13 @@
 const Ladder = (() => {
   const GAP_MS = 30 * 60e3;                    // a new session: a start (or a return to the tab) this long after the last one
   // the other files' globals are classic-script consts (not properties of window), so each is read by its own name
-  /* global LiveOps, Interiors, Packs, Battle, Puzzle, Colonies, Tourism, Leagues, Meta, Sim, UI, Tutorial, Overlays */
+  /* global LiveOps, Interiors, Packs, Battle, Puzzle, Colonies, Tourism, Specialty, Leagues, Meta, Sim, UI, Tutorial, Overlays */
   const REF = {
     LiveOps: () => (typeof LiveOps !== 'undefined' ? LiveOps : null), Interiors: () => (typeof Interiors !== 'undefined' ? Interiors : null),
     Packs: () => (typeof Packs !== 'undefined' ? Packs : null), Battle: () => (typeof Battle !== 'undefined' ? Battle : null),
     Puzzle: () => (typeof Puzzle !== 'undefined' ? Puzzle : null), Colonies: () => (typeof Colonies !== 'undefined' ? Colonies : null),
     Tourism: () => (typeof Tourism !== 'undefined' ? Tourism : null), Leagues: () => (typeof Leagues !== 'undefined' ? Leagues : null),
+    Specialty: () => (typeof Specialty !== 'undefined' ? Specialty : null),
     Meta: () => (typeof Meta !== 'undefined' ? Meta : null), Sim: () => (typeof Sim !== 'undefined' ? Sim : null),
     UI: () => (typeof UI !== 'undefined' ? UI : null), Tutorial: () => (typeof Tutorial !== 'undefined' ? Tutorial : null),
     Overlays: () => (typeof Overlays !== 'undefined' ? Overlays : null),
@@ -65,6 +66,11 @@ const Ladder = (() => {
     { id: 'puzzle', at: { rank: 5 }, needs: ['events'], panel: 'missions', has: () => fnOn(g('Puzzle')),
       title: 'Picture of the week', sub: 'Twelve pieces uncovered by playing. In Missions, under Events.' },
     { id: 'colonies', at: { sectors: 2 }, also: { level: 3 }, own: true, has: () => fnOn(g('Colonies')) },
+    // specialties (SPECIALTY.md, 1223): three sectors owned, after colonies; the system's one card here, then each sector's
+    // specialty arrives as depth (specialty.js: one a quiet session, a log line and a dot). since: new after 1221, so a 1221
+    // save meets it like a new town does (one card in a later session), not quietly
+    { id: 'specialties', at: { sectors: 3 }, needs: ['colonies'], since: 1223, panel: 'specialty', has: () => fnOn(g('Specialty')),
+      title: 'Specialties', sub: 'Every sector you own has works of its own. Build them, tend them once a day for +25%, collect. Under More.' },
     { id: 'medals', at: { rank: 6 }, needs: ['events', 'battles'], panel: 'missions', has: () => fnOn(g('LiveOps')) && !!(g('Battle') && g('Battle').on === true),
       title: () => `${medalWord()} shop`, sub: () => `Spend ${medalWord().toLowerCase()} won in battles. In Missions, under Events.` },
     // ranks 7, 9 and 10: depth inside systems already shown, so the late game keeps something new without a new system
@@ -76,7 +82,8 @@ const Ladder = (() => {
       title: () => `${colW('title', 'Colonies')}: third ${colW('areas', 'areas').toLowerCase()}`, sub: () => `A third ${colW('area', 'area').toLowerCase()} in each ${colW('land', 'land').toLowerCase()}: it speeds your building or houses more people at home. Found when the second reaches level 2.` },
     { id: 'revenge', at: { rank: 10 }, needs: ['battles'], panel: 'battle', has: () => { const B = g('Battle'); return !!(B && B.on === true && typeof B.canRevenge === 'function'); },
       title: 'Revenge', sub: 'A rival who raids your station can be paid back: Revenge in the battle log.' },
-    { id: 'resort', at: { level: 4 }, own: true, has: () => fnOn(g('Tourism')) },
+    // the resort (1223): the eighth sector's specialty, so it comes with that sector; a 1221 save keeps it at level 4 (rules1221)
+    { id: 'resort', at: { sectors: 8 }, own: true, has: () => fnOn(g('Tourism')) },
     { id: 'leagues', at: { level: 5 }, own: true, has: () => has('Leagues') },
   ];
   const BY = {}; for (const e of STEPS) BY[e.id] = e;
@@ -232,7 +239,7 @@ const Ladder = (() => {
   const step = e => { const k = Object.keys(e.at)[0]; return { axis: k, n: e.at[k], label: (k === 'rank' ? 'rank ' : k === 'level' ? 'station level ' : '') + e.at[k] + (k === 'sectors' ? ' sectors' : '') }; };
   function list() {
     const L = state(), p = profile();
-    return STEPS.map((e, i) => ({ order: i + 1, id: e.id, step: step(e), also: e.also || null, needs: e.needs || [], own: !!e.own, panel: e.panel || '', has: avail(e),
+    return STEPS.map((e, i) => ({ order: i + 1, id: e.id, step: step(e), also: e.also || null, needs: e.needs || [], own: !!e.own, panel: e.panel || '', has: avail(e), since: e.since || 0,
       title: txt(e.title), due: p ? due(e.id) : false, shown: !!(L && L.shown[e.id]) }));
   }
   // _showAll(): every system this game has counts as shown, quietly (no card, no dot): for test tools that check panels of a

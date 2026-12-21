@@ -48,6 +48,8 @@ const Engine = (() => {
       // the resort wing (engine/resort.js, RESORT.md) arrives after the title is up (main.js), so it is looked for each frame   /*rs:wing*/
       let resortUp = false;
       ST.onFrame(dt => { if (typeof EngineResort === 'undefined') return; if (!resortUp) { resortUp = true; EngineResort.init(); } EngineResort.update(dt); });
+      let specialtyUp = false;   // the sector specialties' works (engine/specialty.js, loaded after the title like the resort)
+      ST.onFrame(dt => { if (typeof EngineSpecialty === 'undefined') return; if (!specialtyUp) { specialtyUp = true; EngineSpecialty.init(); } EngineSpecialty.update(dt); });
       ST.onFrame(dt => EngineTraffic.update(dt));
       // theme packs: engine/dress.js arrives after the title is up (main.js loadPacks), so it is looked for each frame
       let dressUp = false;

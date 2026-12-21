@@ -11,6 +11,10 @@
 // Wording: generic words here are Port Solace's (credits, station, Antimatter) and the build's lexicon turns them into
 // each world's; the resort's own words come from TOURISM.words. Phone: every button at least 44 px, text at least 12 px.
 //
+// Specialties (1223): the resort belongs to the eighth sector. A resort still beside the station (a save from before) is
+// offered the move there once, with one card, when the town owns that sector; its panel keeps a Move button until then.
+// Outside the home sector the panel shows everything and builds nothing ("Built only at ...").
+//
 // Exports (global): ResortPanel
 // ============================================================
 'use strict';
@@ -93,10 +97,10 @@ const ResortPanel = (() => {
     } else if (x.next) {
       const can = x.can, label = x.lvl ? `Level ${x.next.lvl}` : 'Build';
       acts.push(`<button type="button" class="btn${can.ok ? ' primary' : ''}" data-rs-act="build" data-rs="${esc(x.id)}"${can.ok ? '' : ' disabled'}>${icon(x.lvl ? 'upgrade' : 'build', 14)}<span>${label} ${M()} ${Fmt.n(x.next.cost + x.next.goods.money)}<small> cr</small></span></button>`);
-      if (!can.ok && can.why && !v.busy) state += `<div class="rs-why">${esc(can.why)}</div>`;   // builders busy: said once, over the list
+      if (!can.ok && can.why && !v.busy && !can.there) state += `<div class="rs-why">${esc(can.why)}</div>`;   // builders busy, or not here: said once, over the list
     } else state = `<div class="rs-line">${icon('check', 12)}<span>Top level</span></div>`;
     return `<div class="rs-card${empty ? ' empty' : ''}"><i class="spine"></i><div class="rs-art">${pic(a.art, Math.max(1, x.lvl), 150, a.name)}</div>` +
-      `<div class="rs-main"><div class="rs-name">${esc(a.name)}${x.lvl >= 1 && typeof lvlTicks === 'function' ? lvlTicks(x.lvl) : ''}</div><p class="rs-text">${esc(a.text || '')}</p>${state}</div>` +
+      `<div class="rs-main"><div class="rs-name">${esc(a.name)}${x.lvl >= 1 && typeof lvlTicks === 'function' ? lvlTicks(x.lvl) : ''}${x.heritage ? `<span class="rs-chip">${esc(v.words.heritage)}</span>` : ''}</div><p class="rs-text">${esc(a.text || '')}</p>${state}</div>` +
       (acts.length ? `<div class="rs-acts">${acts.join('')}</div>` : '') + `</div>`;
   }
   function revHtml(r, W) {
@@ -114,6 +118,8 @@ const ResortPanel = (() => {
       if (!v.open) { paint(F.body, `<p class="rs-next">${esc(Wd.empty)}</p>`, sig, 'rs'); return; }
       F.setSub(`${'★'.repeat(v.stars) || 'No stars yet'} ${M()} ${Fmt.n(v.totalGuests)} ${esc(Wd.guests)} so far`);
       let h = topHtml(v) + nextHtml(v);
+      if (v.canMove) h += `<div class="rs-acts" style="margin-bottom:10px"><button type="button" class="btn primary" data-rs-act="move">${icon('ship', 14)}<span>${esc(fill(Wd.moveTitle, { title: Wd.title, place: v.place }))}</span></button></div>`;
+      else if (!v.here && v.place) h += `<p class="rs-next">${icon('lock', 12)} ${esc(fill(Wd.buildThere, { place: v.place }))}. Travel there to build; fees come in wherever you are.</p>`;
       h += shelf('Attractions', esc(`${v.count.n} of 5`), { first: false, hue: 'var(--rose, #e0607e)' });
       if (v.attractions.some(x => x.next && x.next.goods.goods.some(g => g.have < g.qty) && !x.up)) h += `<p class="rs-next">* Goods this station lacks are bought at market price.</p>`;
       const busy = v.busy && v.attractions.find(x => x.id === v.busy);
@@ -133,6 +139,7 @@ const ResortPanel = (() => {
   function click(e, rerender) {
     const b = e.target.closest('button[data-rs-act]'); if (!b || b.disabled) return;
     const act = b.dataset.rsAct, id = b.dataset.rs, W = Tourism.words, v = Tourism.view(), x = v.attractions.find(y => y.id === id);
+    if (act === 'move') { moveNow(); return; }
     if (act === 'collect') {
       const res = Tourism.collect();
       if (said(res, 'No fees yet')) {
@@ -180,6 +187,16 @@ const ResortPanel = (() => {
     Sim.on('tourism', d => { sync(); if (UI.panel === 'resort' && UI._inst) UI._inst.update(); if (d && d.kind === 'open') later(openCard); });
     sync();
   }
+  // the move to the home sector: one card, offered once (Tourism.askMove), the panel's button after that
+  const fill = (t, o) => String(t || '').replace(/\{(\w+)\}/g, (m, k) => (o[k] != null ? o[k] : m));
+  function moveNow() { const r = Tourism.move(); if (r && r.ok) { UI.toast(`${Tourism.words.title}: ${Tourism.view().place}`, 'good', { chip: Tourism.words.title }); sync(); } UI.refresh(); }
+  function moveCard() {
+    if (!on() || typeof Tourism.askMove !== 'function' || !ready() || (typeof Overlays !== 'undefined' && Overlays.anyOpen && Overlays.anyOpen())) return;
+    if (typeof Ladder !== 'undefined' && Ladder && Ladder.on && typeof Ladder.recent === 'function' && Ladder.recent(10 * 60e3)) return;   // never beside a new system
+    if (!Tourism.canMove() || !Tourism.askMove()) return;
+    const W = Tourism.words, place = Tourism.view().place;
+    UI.confirm(fill(W.moveTitle, { title: W.title, place }), esc(W.moveText), moveNow, { yes: W.moveYes, no: 'Later', tag: W.title });
+  }
   // the one card for a town that is already past level 4 when the resort arrives (the level 4 card says it otherwise)
   function openCard() { const W = Tourism.words; Overlays.celebrate('unlock', { kicker: 'New', title: W.openTitle, sub: W.openText, hue: 'rose' }); }
   const ready = () => typeof UI !== 'undefined' && UI.started && !(typeof Tutorial !== 'undefined' && Tutorial && Tutorial.active);
@@ -198,7 +215,7 @@ const ResortPanel = (() => {
     PANEL_DEFS.splice(at < 0 ? PANEL_DEFS.length : at, 0, { id: 'resort', label: Tourism.words.title, icon: 'resort', key: '', hue: 'rose', locked: () => !Tourism.unlocked() });
     Panels.resort = panel;
     if (typeof ICONS !== 'undefined' && ICONS && !ICONS.resort) ICONS.resort = { d: STAR };
-    if (typeof document !== 'undefined') { css(); setInterval(() => { install(); sync(); }, 2000); }
+    if (typeof document !== 'undefined') { css(); setInterval(() => { install(); sync(); if (installed) moveCard(); }, 2000); }
     // a page that loads this file after the HUD is built (main.js, after the title): the rail takes the button now
     if (typeof UI !== 'undefined' && UI && UI.ctx && typeof UI.buildRail === 'function') {
       try {

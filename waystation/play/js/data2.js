@@ -877,7 +877,7 @@ const COLONIES = {
 // ui/tourism.js and engine/resort.js; a world without this block has no resort.
 const TOURISM = {
   "words": {
-    "title": "Resort",
+    "title": "Aurelia Resort",
     "place": "resort wing",
     "guests": "guests",
     "guest": "guest",
@@ -886,13 +886,14 @@ const TOURISM = {
     "bank": "Guest fees",
     "season": "Tourist season",
     "seasonText": "every weekend, half as many guests again.",
-    "openTitle": "The Resort is open",
-    "openText": "Build attractions on the new wing. Liners bring guests, and guests pay.",
+    "openTitle": "The Aurelia Resort is open",
+    "openText": "Build five venues at Aurelia Gate. Liners bring guests, and guests pay well.",
     "levelLine": "The Resort opens. Tap the new wing beside the station.",
     "arrived": "{liner} arrived: {n} {guests}",
-    "bankFull": "The Resort: guest fees are full",
+    "bankFull": "The Aurelia Resort: guest fees are full",
     "built": "{name} is ready",
-    "empty": "Build an attraction and liners start to come."
+    "empty": "Build an attraction and liners start to come.",
+    "casino": "Star Casino"
   },
   "look": {
     "deck": "#141922",
@@ -902,18 +903,64 @@ const TOURISM = {
     "panel": "#1D232D",
     "side": "#0E1117",
     "label": "#EDE3CF",
-    "accent": "#F2C46D"
+    "accent": "#F2C46D",
+    "tourStar": "#C084FF",
+    "tourDome": "#CFE8FF",
+    "tourHull": "#E9EDF5"
   },
   "attractions": [
     {
+      "id": "hotel",
+      "name": "Grand Hotel",
+      "art": "habitat",
+      "goods": {
+        "textiles": 20,
+        "alloy": 20
+      },
+      "text": "Suites with a view of the Aurelian Star. Counts double for stars.",
+      "needLevel": 5,
+      "double": true
+    },
+    {
+      "id": "restaurant",
+      "name": "Galactic Restaurant",
+      "art": "cantina",
+      "goods": {
+        "grain": 20,
+        "spice": 10
+      },
+      "text": "Dishes from forty worlds under a glass ceiling."
+    },
+    {
+      "id": "spa",
+      "name": "Solar Spa",
+      "art": "menagerie",
+      "goods": {
+        "water": 20,
+        "medicine": 10
+      },
+      "text": "Warm pools and starlight saunas on the sunward side."
+    },
+    {
       "id": "deck",
-      "name": "Observation Deck",
+      "name": "Star Tour Station",
       "art": "observatory",
       "goods": {
         "alloy": 20,
         "crystals": 10
       },
-      "text": "Wide windows on the planet below."
+      "text": "Domed tour ships fly guests past the Aurelian Star.",
+      "tour": true
+    },
+    {
+      "id": "casino",
+      "name": "Star Casino",
+      "art": "plaza",
+      "goods": {
+        "tech": 10,
+        "textiles": 20
+      },
+      "text": "A glittering hall of music, lights and late shows."
     },
     {
       "id": "pool",
@@ -923,27 +970,8 @@ const TOURISM = {
         "water": 30,
         "alloy": 10
       },
-      "text": "A floating ball of warm water."
-    },
-    {
-      "id": "spa",
-      "name": "Spa Ring",
-      "art": "menagerie",
-      "goods": {
-        "water": 20,
-        "medicine": 10
-      },
-      "text": "Steam rooms and quiet gardens."
-    },
-    {
-      "id": "hotel",
-      "name": "Grand Hotel",
-      "art": "habitat",
-      "goods": {
-        "textiles": 20,
-        "alloy": 20
-      },
-      "text": "Rooms with a view of the stars."
+      "text": "A floating ball of warm water.",
+      "heritage": true
     },
     {
       "id": "theatre",
@@ -953,7 +981,8 @@ const TOURISM = {
         "tech": 10,
         "textiles": 10
       },
-      "text": "Shows under a glass dome."
+      "text": "Shows under a glass dome.",
+      "heritage": true
     }
   ],
   "reviews": [
@@ -1006,6 +1035,477 @@ const TOURISM = {
       "stars": 5,
       "text": "Worth every credit. Tell everyone.",
       "by": "A guild master"
+    },
+    {
+      "stars": 4,
+      "text": "Dinner at the Galactic Restaurant, then the late show. Perfect.",
+      "by": "A honeymooning pair"
+    },
+    {
+      "stars": 5,
+      "text": "The tour ship passed so close to the star the dome glowed violet.",
+      "by": "A retired pilot"
+    },
+    {
+      "stars": 5,
+      "text": "The Grand Hotel is the finest address in the sector.",
+      "by": "A liner captain"
+    },
+    {
+      "stars": 3,
+      "text": "The Solar Spa was full, but the view made up for it.",
+      "by": "A busy trader"
     }
   ]
+};
+
+// ------------------------------------------------------------
+// SPECIALTY (SPECIALTY.md, 1223): every sector's works of its own, read by specialty.js, ui/specialty.js and
+// engine/specialty.js. Per sector: kind, name, text, tend (the free daily tap's words), share (of the town's best bank income
+// with all five parts at level 3), product (goods an hour per level, into stock on Collect), look, and five parts (art: the
+// building whose picture stands for it and whose cost it is reckoned from; goods: at level 1). The eighth sector's kind is
+// 'resort': TOURISM above. A sector without an entry has no specialty.
+const SPECIALTY = {
+  "words": {
+    "title": "Specialties"
+  },
+  "sectors": {
+    "home": {
+      "kind": "exchange",
+      "name": "Varro Exchange",
+      "text": "Brokers trade cargo futures around the clock: credits, and rare goods for the holds.",
+      "tend": "Sign the day's contracts",
+      "share": 0.05,
+      "product": {
+        "goods": {
+          "spice": 1,
+          "textiles": 1
+        }
+      },
+      "look": {},
+      "parts": [
+        {
+          "id": "broker_hall",
+          "name": "Broker Hall",
+          "art": "market",
+          "goods": {
+            "textiles": 20,
+            "spice": 10
+          }
+        },
+        {
+          "id": "auction_floor",
+          "name": "Auction Floor",
+          "art": "plaza",
+          "goods": {
+            "textiles": 20,
+            "spice": 10
+          }
+        },
+        {
+          "id": "bonded_vault",
+          "name": "Bonded Vault",
+          "art": "bank",
+          "goods": {
+            "textiles": 20,
+            "spice": 10
+          }
+        },
+        {
+          "id": "courier_pad",
+          "name": "Courier Pad",
+          "art": "comms",
+          "goods": {
+            "textiles": 20,
+            "spice": 10
+          }
+        },
+        {
+          "id": "exchange_clock",
+          "name": "Exchange Clock",
+          "art": "customs",
+          "goods": {
+            "textiles": 20,
+            "spice": 10
+          }
+        }
+      ]
+    },
+    "sable": {
+      "kind": "reservoir",
+      "name": "Stormworks",
+      "text": "Vanes in the dust storms catch charge and metal grit.",
+      "tend": "Clear the filters",
+      "share": 0.05,
+      "product": {
+        "goods": {
+          "alloy": 2,
+          "crystals": 1
+        }
+      },
+      "look": {},
+      "parts": [
+        {
+          "id": "collector_vanes",
+          "name": "Collector Vanes",
+          "art": "solar",
+          "goods": {
+            "alloy": 20,
+            "water": 10
+          }
+        },
+        {
+          "id": "dust_filters",
+          "name": "Dust Filters",
+          "art": "refinery",
+          "goods": {
+            "alloy": 20,
+            "water": 10
+          }
+        },
+        {
+          "id": "charge_cells",
+          "name": "Charge Cells",
+          "art": "reactor",
+          "goods": {
+            "alloy": 20,
+            "water": 10
+          }
+        },
+        {
+          "id": "flare_shutters",
+          "name": "Flare Shutters",
+          "art": "security",
+          "goods": {
+            "alloy": 20,
+            "water": 10
+          }
+        },
+        {
+          "id": "flare_mast",
+          "name": "Flare Mast",
+          "art": "comms",
+          "goods": {
+            "alloy": 20,
+            "water": 10
+          }
+        }
+      ]
+    },
+    "kessler": {
+      "kind": "mine",
+      "name": "Mining Operation",
+      "text": "Tugs tow rocks in from the belt; the rig cracks them for ore, crystals and alloy.",
+      "tend": "Send out the haulers",
+      "share": 0.08,
+      "product": {
+        "goods": {
+          "ore": 6,
+          "crystals": 2,
+          "alloy": 2
+        }
+      },
+      "look": {
+        "hauler": "#C9D2E0",
+        "rock": "#8A8F9A"
+      },
+      "parts": [
+        {
+          "id": "drill_rig",
+          "name": "Drill Rig",
+          "art": "refinery",
+          "goods": {
+            "alloy": 20,
+            "tech": 10
+          },
+          "drill": true
+        },
+        {
+          "id": "ore_crusher",
+          "name": "Ore Crusher",
+          "art": "warehouse",
+          "goods": {
+            "alloy": 20,
+            "tech": 10
+          }
+        },
+        {
+          "id": "hauler_bay",
+          "name": "Hauler Bay",
+          "art": "dock",
+          "goods": {
+            "alloy": 20,
+            "tech": 10
+          }
+        },
+        {
+          "id": "smelter",
+          "name": "Smelter",
+          "art": "reactor",
+          "goods": {
+            "alloy": 20,
+            "tech": 10
+          }
+        },
+        {
+          "id": "survey_drones",
+          "name": "Survey Drones",
+          "art": "observatory",
+          "goods": {
+            "alloy": 20,
+            "tech": 10
+          }
+        }
+      ]
+    },
+    "thessaly": {
+      "kind": "fishery",
+      "name": "Sea Farms",
+      "text": "A skyhook lifts the ocean harvest to orbit: water and food.",
+      "tend": "Bring in the harvest",
+      "share": 0.05,
+      "product": {
+        "goods": {
+          "water": 3,
+          "grain": 2,
+          "fruit": 1
+        }
+      },
+      "look": {},
+      "parts": [
+        {
+          "id": "skyhook",
+          "name": "Skyhook",
+          "art": "dock",
+          "goods": {
+            "alloy": 20,
+            "textiles": 10
+          }
+        },
+        {
+          "id": "algae_rafts",
+          "name": "Algae Rafts",
+          "art": "hydro",
+          "goods": {
+            "alloy": 20,
+            "textiles": 10
+          }
+        },
+        {
+          "id": "desalter",
+          "name": "Desalter",
+          "art": "fuel",
+          "goods": {
+            "alloy": 20,
+            "textiles": 10
+          }
+        },
+        {
+          "id": "krill_pens",
+          "name": "Krill Pens",
+          "art": "menagerie",
+          "goods": {
+            "alloy": 20,
+            "textiles": 10
+          }
+        },
+        {
+          "id": "harvest_barge",
+          "name": "Harvest Barge",
+          "art": "shipyard",
+          "goods": {
+            "alloy": 20,
+            "textiles": 10
+          }
+        }
+      ]
+    },
+    "marrow": {
+      "kind": "works",
+      "name": "Forge Works",
+      "text": "Heat from the molten world below runs the forges.",
+      "tend": "Vent the furnaces",
+      "share": 0.06,
+      "product": {
+        "goods": {
+          "alloy": 3,
+          "ore": 1
+        }
+      },
+      "look": {},
+      "parts": [
+        {
+          "id": "lava_tap",
+          "name": "Lava Tap",
+          "art": "reactor",
+          "goods": {
+            "ore": 30,
+            "alloy": 10
+          }
+        },
+        {
+          "id": "fuel_cracker",
+          "name": "Fuel Cracker",
+          "art": "fuel",
+          "goods": {
+            "ore": 30,
+            "alloy": 10
+          }
+        },
+        {
+          "id": "heat_sinks",
+          "name": "Heat Sinks",
+          "art": "solar",
+          "goods": {
+            "ore": 30,
+            "alloy": 10
+          }
+        },
+        {
+          "id": "tank_farm",
+          "name": "Tank Farm",
+          "art": "warehouse",
+          "goods": {
+            "ore": 30,
+            "alloy": 10
+          }
+        },
+        {
+          "id": "watch_post",
+          "name": "Watch Post",
+          "art": "security",
+          "goods": {
+            "ore": 30,
+            "alloy": 10
+          }
+        }
+      ]
+    },
+    "oros": {
+      "kind": "workshop",
+      "name": "Ring Laboratory",
+      "text": "Researchers skim the rings for ice and make new tech.",
+      "tend": "Run the day's trials",
+      "share": 0.05,
+      "product": {
+        "goods": {
+          "tech": 2,
+          "crystals": 1
+        }
+      },
+      "look": {},
+      "parts": [
+        {
+          "id": "skimmer_dock",
+          "name": "Skimmer Dock",
+          "art": "dock",
+          "goods": {
+            "tech": 10,
+            "textiles": 10
+          }
+        },
+        {
+          "id": "ice_lab",
+          "name": "Ice Lab",
+          "art": "clinic",
+          "goods": {
+            "tech": 10,
+            "textiles": 10
+          }
+        },
+        {
+          "id": "tech_foundry",
+          "name": "Tech Foundry",
+          "art": "refinery",
+          "goods": {
+            "tech": 10,
+            "textiles": 10
+          }
+        },
+        {
+          "id": "archive",
+          "name": "Archive",
+          "art": "school",
+          "goods": {
+            "tech": 10,
+            "textiles": 10
+          }
+        },
+        {
+          "id": "festival_stage",
+          "name": "Festival Stage",
+          "art": "rec",
+          "goods": {
+            "tech": 10,
+            "textiles": 10
+          }
+        }
+      ]
+    },
+    "keth": {
+      "kind": "estates",
+      "name": "Garden Terraces",
+      "text": "Terraced domes of orchards and gardens that feed the station.",
+      "tend": "Water the terraces",
+      "share": 0.05,
+      "product": {
+        "goods": {
+          "fruit": 3,
+          "grain": 2
+        }
+      },
+      "look": {},
+      "parts": [
+        {
+          "id": "orchard_dome",
+          "name": "Orchard Dome",
+          "art": "hydro",
+          "goods": {
+            "water": 20,
+            "grain": 10
+          }
+        },
+        {
+          "id": "arboretum",
+          "name": "Arboretum",
+          "art": "plaza",
+          "goods": {
+            "water": 20,
+            "grain": 10
+          }
+        },
+        {
+          "id": "family_lodges",
+          "name": "Family Lodges",
+          "art": "habitat",
+          "goods": {
+            "water": 20,
+            "grain": 10
+          }
+        },
+        {
+          "id": "seed_bank",
+          "name": "Seed Bank",
+          "art": "warehouse",
+          "goods": {
+            "water": 20,
+            "grain": 10
+          }
+        },
+        {
+          "id": "lake_deck",
+          "name": "Lake Deck",
+          "art": "rec",
+          "goods": {
+            "water": 20,
+            "grain": 10
+          }
+        }
+      ]
+    },
+    "aurelia": {
+      "kind": "resort",
+      "name": "Aurelia Resort"
+    }
+  }
 };
