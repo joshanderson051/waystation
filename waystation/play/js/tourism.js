@@ -97,9 +97,18 @@ const Tourism = (() => {
     if (!isObj(T.stats)) T.stats = F.stats;
     for (const k in F.stats) T.stats[k] = Math.max(0, Math.floor(num(T.stats[k])));
     if (!isObj(T.list)) T.list = {};
+    // T.keep: venues this copy of the game does not know (a newer release's, or a save from one), kept exactly as they were
+    // and never counted here, so an older tab or a rollback never destroys them; a copy that knows one takes it back
+    if (!isObj(T.keep)) T.keep = {};
+    for (const id of Object.keys(T.keep)) {
+      const x = T.keep[id];
+      if (!isObj(x)) { delete T.keep[id]; continue; }
+      if (BY[id]) { if (!isObj(T.list[id])) T.list[id] = x; delete T.keep[id]; }
+    }
     for (const id of Object.keys(T.list)) {
       const x = T.list[id];
-      if (!BY[id] || !isObj(x)) { delete T.list[id]; continue; }
+      if (!isObj(x)) { delete T.list[id]; continue; }
+      if (!BY[id]) { T.keep[id] = x; delete T.list[id]; continue; }
       x.lvl = Math.max(0, Math.min(3, Math.floor(num(x.lvl))));
       x.up = x.up == null ? null : Math.max(1, Math.min(3, Math.floor(num(x.up, x.lvl + 1))));
       if (x.up != null && x.up <= x.lvl) x.up = null;
