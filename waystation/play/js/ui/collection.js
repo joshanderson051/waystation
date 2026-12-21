@@ -14,7 +14,8 @@
   const RARITY = { common: 'Common', rare: 'Rare', epic: 'Epic', legendary: 'Legendary' };
   const ORDER = { legendary: 0, epic: 1, rare: 2, common: 3 };
   const at = PANEL_DEFS.findIndex(p => p.id === 'store');
-  PANEL_DEFS.splice(at < 0 ? PANEL_DEFS.length : at, 0, { id: 'collection', label: 'Collection', icon: 'rep', key: '', hue: 'rose' });
+  // locked: the unlock ladder (ladder.js, LADDER.md) shows the Collection on its own step; until then no button and no More row
+  PANEL_DEFS.splice(at < 0 ? PANEL_DEFS.length : at, 0, { id: 'collection', label: 'Collection', icon: 'rep', key: '', hue: 'rose', locked: () => typeof Ladder !== 'undefined' && !!Ladder && Ladder.on && !Ladder.ok('collection') });
   // A page that loads this file after the HUD is built (Port Solace loads the packs once its title is up, main.js
   // loadPacks): the rail and the More sheet take the panel now, the open panel keeps its mark. Before the HUD, nothing to do.
   if (typeof UI !== 'undefined' && UI && UI.ctx && typeof UI.buildRail === 'function') {

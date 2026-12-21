@@ -339,6 +339,9 @@ const Gate = (() => {
     return playing();
   }
 
+  // The unlock ladder (ladder.js, LADDER.md): the card never comes in a player's first session (the first rank-up there waits),
+  // nor in a session in which the ladder has shown something new, so a session brings at most one new thing to answer.
+  const ladderQuiet = () => { try { return typeof Ladder === 'undefined' || !Ladder || !Ladder.on || (!Ladder.firstSession() && Ladder.quietSession()); } catch (e) { return true; } };
   // The card, once per account in this browser, when the device can be asked and has not refused already.
   // reason: 'visit' (a signed-in start; only from the second visit) or 'rank' (the first rank-up, any visit).
   let asking = false;
@@ -351,11 +354,12 @@ const Gate = (() => {
       const uid = a.state.user.id, asked = readJson(KEYS.asked, {}) || {};
       if (asked[uid] || offersOn() || !canPush() || permission() === 'denied') return;
       if (reason !== 'rank' && visitCount(uid) < 2) return;               // the first visit is for playing
+      if (!ladderQuiet()) return;                                        // the ladder: not in a first session, nor beside something new
       // into the town first: after the title, the tour and any pop-up; then a while of play (or the rank-up banner's moment)
       if (!(await untilPlaying(15 * 60e3))) return;
       await wait(reason === 'rank' ? RANK_MS : SETTLE_MS);
       if (!(await untilPlaying(5 * 60e3)) || !a.state.signedIn) return;
-      if ((readJson(KEYS.asked, {}) || {})[uid] || offersOn()) return;
+      if ((readJson(KEYS.asked, {}) || {})[uid] || offersOn() || !ladderQuiet()) return;
       const got = await ask({ onAllow: () => { allowOffers().then(r => { const u = ui(); if (u && typeof u.toast === 'function') u.toast(r && r.ok ? 'Notifications are on. Settings switches them off.' : r && r.blocked ? 'Notifications are blocked for this site. Settings has the switch when you change your mind.' : 'Notifications could not be switched on just now. Settings has the switch.', r && r.ok ? 'good' : 'warn'); }); } });
       writeJson(KEYS.asked, { ...(readJson(KEYS.asked, {}) || {}), [uid]: Date.now() });
       // a no is kept on the account too, so the other games do not ask again; Settings has the switch

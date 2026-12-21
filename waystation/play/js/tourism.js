@@ -98,7 +98,8 @@ const Tourism = (() => {
   }
 
   // ---------------------------------------------------------------- reading the rules
-  function open() { const p = Meta.profile; return !!p && Meta.bestLevel() >= R.unlockLevel; }
+  // the unlock ladder (ladder.js, LADDER.md): the resort comes on its own step (level 4), one new system a session
+  function open() { const p = Meta.profile; return !!p && Meta.bestLevel() >= R.unlockLevel && (typeof Ladder === 'undefined' || !Ladder || !Ladder.on || Ladder.ok('resort')); }
   const levelOf = id => { const T = P(), x = T && T.list[id]; return x ? x.lvl : 0; };
   const costBase = a => { const like = typeof MODULES !== 'undefined' && MODULES[a.like || a.art]; return num(a.cost, like ? like.cost * R.costMul : 3000); };
   const costOf = (a, toLvl) => Math.round(costBase(a) * (toLvl <= 1 ? 1 : R.levelCostMul[Math.min(1, toLvl - 2)]) / 50) * 50;

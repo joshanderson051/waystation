@@ -133,7 +133,8 @@ const Puzzle = (() => {
   }
 
   // ---------------------------------------------------------------- periods (keys only move forward)
-  function unlocked() { const p = profile(); return !!p && ((p.rank && p.rank.level) || 1) >= UNLOCK_RANK; }
+  // the unlock ladder (ladder.js, LADDER.md): the picture of the week comes on its own step, after Events
+  function unlocked() { const p = profile(); return !!p && ((p.rank && p.rank.level) || 1) >= UNLOCK_RANK && (typeof Ladder === 'undefined' || !Ladder || !Ladder.on || Ladder.ok('puzzle')); }
   function newDay(t, c) { return { key: dayKey(t), base: cleanBase(c), goal: Math.max(50, Math.round(money(COLLECT_MIN) / 50) * 50), n: 0, src: { collect: 0, voyage: 0, battle: 0, mission: 0 } }; }
   // -> 'behind' when the clock is before the stored day or week (nothing counts), else whether anything changed
   function roll(t, c) {

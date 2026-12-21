@@ -856,6 +856,11 @@ const Meta = {
   // May `key` (resort, leagues, colonies, packs) be told this session? true unless a grown save has not yet reached its turn.
   newsTurn(key) {
     const p = this.profile; if (!p) return true;
+    // the unlock ladder (ladder.js, LADDER.md) paces the Resort and leagues itself; other news (colony areas, building packs)
+    // never shares a session with a system the ladder has just shown
+    if (typeof Ladder !== 'undefined' && Ladder && Ladder.on) {
+      try { if (key === 'resort' || key === 'leagues') return Ladder.ok(key); if (!Ladder.quietSession() && Ladder.lastShown() !== ({ colonies: 'colonies', packs: 'collection' })[key]) return false; } catch (e) { /* as before */ }
+    }
     const r = p.news && typeof p.news === 'object' ? p.news : this._newsSession(p, this.now());
     if (!r || !r.vet) return true;
     const need = key === 'colonies' ? (Number(r.lvl) >= 5 ? 3 : 2) : NEWS_LADDER[key] || 1;

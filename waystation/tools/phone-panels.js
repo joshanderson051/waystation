@@ -101,7 +101,7 @@ function auditScreen(minTap, scope) {
       }
       // the Battle panel opens from station level 3; a fresh station is opened to it here (as a player who has seen it) so its
       // tabs are audited too
-      await page.evaluate(() => { if (typeof Battle !== 'undefined' && Battle.on && !Battle.unlocked() && Meta.profile.battle) Meta.profile.battle.seen = true; });
+      await page.evaluate(() => { if (typeof Battle !== 'undefined' && Battle.on && !Battle.unlocked() && Meta.profile.battle) Meta.profile.battle.seen = true; if (typeof Ladder !== 'undefined' && Ladder._showAll) Ladder._showAll(); });   // and every system the unlock ladder holds back (LADDER.md)
       // theme packs come after the title is up (main.js loadPacks): their Collection joins the panels when they are in
       await page.waitForFunction(() => PANEL_DEFS.some(p => p.id === 'collection') && PANEL_DEFS.some(p => p.id === 'resort'), { timeout: 20000, polling: 100 }).catch(() => problems.push('the Collection (theme packs) or the Resort did not load'));
       const defs = await page.evaluate(() => PANEL_DEFS.map(p => p.id));

@@ -1,0 +1,199 @@
+// ============================================================
+// BUILD THE AGES — js/ladder.js: the unlock ladder (LADDER.md). One new system at a time, nothing new in a first session.
+// The same file serves the seven worlds (platform/play/js) and Port Solace (waystation/play/js). Wording is Port Solace's;
+// each world's build rewrites it through its lexicon (tools/build-game.mjs), like panels.js.
+//
+// Every later system (Events, Look inside, the Collection, battles, colonies, the Resort, leagues...) keeps its own rule for
+// when it may open: a commander rank, a station level, a second sector. The ladder adds, for the player:
+//   1. nothing new in a player's first session: a system whose rule is met then waits for the next session;
+//   2. at most one new system in a session: the next one waits for a later session, and arrives at its level-up or rank-up
+//      (or when the session starts, if it became due while the player was away);
+//   3. a system not yet shown has no button, row, tab, notice or locked teaser: each system's own gate asks Ladder.ok(id).
+// STEPS is the reveal order. Each entry has a step of its own (a rank, a station level or a sector count) that no other entry
+// has, so two systems are never due at the same level-up: tools/ladder-check.mjs proves that from this file and from the
+// running game, in all eight games.
+// A system introduces itself either with its own card or notice (own: true: battles, colonies, the Resort, leagues) or with
+// the ladder's one short card; either way its way in carries a "new" dot until it is first opened.
+// A save from before the ladder keeps everything it could already see (shown quietly at its first load: no card, no dot),
+// except the Resort and leagues, which are new in release 1221 and come one a session like any other.
+// Nothing here touches the economy: a held system simply has not opened yet (economy tests run without this file).
+//
+// Save: profile.ladder = { v, n (sessions counted), at (last time the game was on screen), shown {id: ms}, fresh {id: 1},
+//       rev (the session that showed something), revAt (ms), hold (a session that opened with the welcome-back screen) }
+// Exports (global): Ladder { on, STEPS, GAP_MS, ok(id), due(id), next(), firstSession(), quietSession(), lastShown(), recent(ms),
+//                            tick(now), seen(id), dot(panel), list(), install(ui), step(entry) }
+// ============================================================
+'use strict';
+
+const Ladder = (() => {
+  const GAP_MS = 30 * 60e3;                    // a new session: a start (or a return to the tab) this long after the last one
+  // the other files' globals are classic-script consts (not properties of window), so each is read by its own name
+  /* global LiveOps, Interiors, Packs, Battle, Puzzle, Colonies, Tourism, Leagues, Meta, Sim, UI, Tutorial, Overlays */
+  const REF = {
+    LiveOps: () => (typeof LiveOps !== 'undefined' ? LiveOps : null), Interiors: () => (typeof Interiors !== 'undefined' ? Interiors : null),
+    Packs: () => (typeof Packs !== 'undefined' ? Packs : null), Battle: () => (typeof Battle !== 'undefined' ? Battle : null),
+    Puzzle: () => (typeof Puzzle !== 'undefined' ? Puzzle : null), Colonies: () => (typeof Colonies !== 'undefined' ? Colonies : null),
+    Tourism: () => (typeof Tourism !== 'undefined' ? Tourism : null), Leagues: () => (typeof Leagues !== 'undefined' ? Leagues : null),
+    Meta: () => (typeof Meta !== 'undefined' ? Meta : null), Sim: () => (typeof Sim !== 'undefined' ? Sim : null),
+    UI: () => (typeof UI !== 'undefined' ? UI : null), Tutorial: () => (typeof Tutorial !== 'undefined' ? Tutorial : null),
+    Overlays: () => (typeof Overlays !== 'undefined' ? Overlays : null),
+  };
+  const g = name => { try { return REF[name]() || null; } catch (e) { return null; } };
+  const has = name => !!g(name);
+  const fnOn = o => !!(o && (typeof o.on === 'function' ? o.on() : o.on === true));
+  const medalWord = () => { try { const B = g('Battle'); return B && typeof B.word === 'function' ? B.word('medals', 'Medals') : 'Medals'; } catch (e) { return 'Medals'; } };
+
+  // The reveal order. at: the step (exactly one of rank, level, sectors), unique in this list. also: a further rule of the
+  // system's own (colonies need station level 3 as well). needs: entries that must have been shown first. panel: where its
+  // "new" dot sits until that panel is opened. has(): this game has the system at all.
+  const STEPS = [
+    { id: 'events', at: { rank: 2 }, panel: 'missions', has: () => fnOn(g('LiveOps')),
+      title: 'Events', sub: 'A daily theme with three small tasks, and a weekly event. In Missions, under Events.' },
+    { id: 'interiors', at: { level: 2 }, has: () => has('Interiors'),
+      title: 'Look inside', sub: 'Tap a module, then Look inside to see the people at work.' },
+    { id: 'collection', at: { rank: 3 }, panel: 'collection', has: () => { const P = g('Packs'); try { return !!(P && (typeof P.on === 'function' ? P.on() : P.on)); } catch (e) { return false; } },
+      title: 'The Collection', sub: 'Theme packs that dress your station. Find it under More.' },
+    { id: 'battles', at: { level: 3 }, panel: 'battle', own: true, has: () => { const B = g('Battle'); return !!(B && B.on === true); } },
+    { id: 'season', at: { rank: 4 }, needs: ['events'], panel: 'missions', has: () => fnOn(g('LiveOps')),
+      title: 'Season track', sub: 'A month of steps paid in what you already earn. In Missions, under Events.' },
+    { id: 'puzzle', at: { rank: 5 }, needs: ['events'], panel: 'missions', has: () => fnOn(g('Puzzle')),
+      title: 'Picture of the week', sub: 'Twelve pieces uncovered by playing. In Missions, under Events.' },
+    { id: 'colonies', at: { sectors: 2 }, also: { level: 3 }, own: true, has: () => fnOn(g('Colonies')) },
+    { id: 'medals', at: { rank: 6 }, needs: ['events', 'battles'], panel: 'missions', has: () => fnOn(g('LiveOps')) && !!(g('Battle') && g('Battle').on === true),
+      title: () => `${medalWord()} shop`, sub: () => `Spend ${medalWord().toLowerCase()} won in battles. In Missions, under Events.` },
+    { id: 'sprint', at: { rank: 8 }, needs: ['events'], panel: 'missions', has: () => { const L = g('LiveOps'); return fnOn(L) && typeof L.sprint === 'function'; },
+      title: 'Sprint races', sub: 'Short races against rival stations, a few a day. In Missions, under Events.' },
+    { id: 'resort', at: { level: 4 }, own: true, has: () => fnOn(g('Tourism')) },
+    { id: 'leagues', at: { level: 5 }, own: true, has: () => has('Leagues') },
+  ];
+  const BY = {}; for (const e of STEPS) BY[e.id] = e;
+  const NEW_IN_1221 = { resort: 1, leagues: 1 };     // never shown quietly to an older save
+
+  const now = () => Date.now();
+  const meta = () => g('Meta');
+  const profile = () => { const M = meta(); return M && M.profile ? M.profile : null; };
+  const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
+  // where the player stands: best commander rank, best station level, sectors open
+  function where(p) {
+    const M = meta(); let level = 1;
+    try { level = M && typeof M.bestLevel === 'function' ? M.bestLevel() : 1; } catch (e) { level = 1; }
+    return { rank: (p && p.rank && p.rank.level) || 1, level, sectors: p && Array.isArray(p.unlocked) ? p.unlocked.length : 1 };
+  }
+  const meets = (rule, w) => !rule || Object.keys(rule).every(k => (w[k] || 0) >= rule[k]);
+  const avail = e => { try { return !!e.has(); } catch (x) { return false; } };
+
+  // the save's ladder, made at its first load: a town founded just now starts with nothing shown; an older save keeps
+  // what it could already see
+  function state(p, t) {
+    p = p || profile(); if (!p) return null;
+    if (isObj(p.ladder) && p.ladder.v === 1 && isObj(p.ladder.shown)) return p.ladder;
+    t = t || now();
+    const fresh = !(Number(p.createdAt) > 0) || t - Number(p.createdAt) < 15 * 60e3;
+    const L = { v: 1, n: fresh ? 1 : 2, at: t, shown: {}, fresh: {}, rev: 0, revAt: 0, hold: 0 };
+    if (!fresh) { const w = where(p); for (const e of STEPS) if (!NEW_IN_1221[e.id] && avail(e) && meets(e.at, w) && meets(e.also, w)) L.shown[e.id] = t; }
+    p.ladder = L;
+    return L;
+  }
+  const dirty = () => { try { const M = meta(); if (M && typeof M._dirty === 'function') M._dirty(); } catch (e) { /* saved with the next change */ } };
+
+  // ---------------------------------------------------------------- the questions every gate asks
+  // ok(id): may this system show? true for anything the ladder does not know, and when there is no save yet
+  function ok(id) { const e = BY[id]; if (!e) return true; const L = state(); return !L || !!L.shown[id]; }
+  // due(id): its own rule is met and what it needs has been shown (whether or not it has been shown itself)
+  function due(id) { const e = BY[id], p = profile(); if (!e || !p) return false; const L = state(p), w = where(p); return avail(e) && meets(e.at, w) && meets(e.also, w) && (e.needs || []).every(n => !!L.shown[n] || !BY[n] || !avail(BY[n])); }
+  function next() { const L = state(); if (!L) return null; const e = STEPS.find(x => !L.shown[x.id] && due(x.id)); return e ? e.id : null; }
+  function firstSession() { const L = state(); return !!L && L.n <= 1; }
+  function quietSession() { const L = state(); return !L || L.rev !== L.n; }
+  // lastShown(): the system the ladder showed in this session, or null
+  function lastShown() { const L = state(); if (!L || L.rev !== L.n) return null; for (const id in L.shown) if (L.shown[id] === L.revAt) return id; return null; }
+  function recent(ms) { const L = state(); return !!L && L.revAt > 0 && now() - L.revAt < ms; }
+
+  // ---------------------------------------------------------------- sessions and the one reveal of a session
+  let lastTick = 0;
+  function visible() { try { return typeof document === 'undefined' || document.visibilityState !== 'hidden'; } catch (e) { return true; } }
+  // the moment is the player's: the town is on screen, no title, tour, pop-up or welcome-back screen in front of it
+  function clear() {
+    if (typeof document === 'undefined') return true;            // the economy tests: no screen to wait for
+    try {
+      const U = g('UI'); if (!U || !U.started) return false;
+      const T = g('Tutorial'); if (T && T.active) return false;
+      const O = g('Overlays'); if (O && O.anyOpen()) return false;
+      const scr = document.body.getAttribute('data-screen'); if (scr && scr !== 'game') return false;
+      if (document.querySelector('.bv')) return false;           // a fight or a replay
+    } catch (e) { return false; }
+    return true;
+  }
+  function tick(t) {
+    t = t || now();
+    const p = profile(); if (!p) return null;
+    const L = state(p, t);
+    if (visible()) {
+      if (!(t - (Number(L.at) || 0) < GAP_MS)) { L.n = Math.max(1, Math.floor(Number(L.n) || 1)) + 1; dirty(); }
+      if (t - lastTick > 20e3 || t < lastTick) { L.at = t; lastTick = t; }
+    }
+    const M = meta();
+    if (M && M._welcome && L.hold !== L.n) { L.hold = L.n; dirty(); }   // a visit that opened on the welcome-back screen stays calm
+    if (L.n <= 1 || L.rev === L.n || L.hold === L.n || !visible()) return null;
+    const id = next(); if (!id || !clear()) return null;
+    return reveal(id, t);
+  }
+  const listeners = [];
+  function reveal(id, t) {
+    const L = state(), e = BY[id]; if (!L || !e) return null;
+    L.shown[id] = t || now(); L.rev = L.n; L.revAt = L.shown[id];
+    if (e.panel || !e.own) L.fresh[id] = 1;
+    dirty();
+    try { const S = g('Sim'); if (S && typeof S.emit === 'function') S.emit('ladder', { id }); } catch (x) { /* nobody listening */ }
+    for (const fn of listeners) { try { fn(id); } catch (x) { /* one listener's trouble */ } }
+    if (!e.own) card(e);
+    sync();
+    return id;
+  }
+  const txt = v => (typeof v === 'function' ? v() : v) || '';
+  function card(e) {
+    const O = g('Overlays'); if (!O || typeof O.celebrate !== 'function') return;
+    try { O.celebrate('ladder', { kicker: 'Something new', title: txt(e.title), sub: txt(e.sub), hue: 'ice' }); } catch (x) { /* a card is decoration */ }
+  }
+
+  // ---------------------------------------------------------------- the "new" dot: until the system's panel is first opened
+  function seen(id) { const L = state(); if (L && L.fresh[id]) { delete L.fresh[id]; dirty(); sync(); } }
+  function dot(panel) { const L = state(); if (!L) return false; for (const id in L.fresh) { const e = BY[id]; if (e && e.panel === panel && L.shown[id]) return true; } return false; }
+
+  // ---------------------------------------------------------------- the screen: marks the body, the badge and the guard
+  function sync() {
+    if (typeof document === 'undefined' || !document.body) return;
+    const on = ok('collection');
+    if (document.body.hasAttribute('data-collection') !== on) document.body.toggleAttribute('data-collection', on);
+  }
+  let installed = false;
+  function install(ui) {
+    if (installed || !ui) return; installed = true;
+    const badgeFor = ui.badgeFor;
+    if (typeof badgeFor === 'function') ui.badgeFor = function (id) { const b = badgeFor.call(this, id) || { n: 0, cls: '' }; return !b.n && dot(id) ? { n: true, cls: 'amber' } : b; };
+    const openPanel = ui.openPanel;
+    if (typeof openPanel === 'function') ui.openPanel = function (id) {
+      const defs = typeof PANEL_DEFS !== 'undefined' ? PANEL_DEFS : [], d = defs.find(x => x && x.id === id);
+      if (d && typeof d.locked === 'function') { try { if (d.locked()) return; } catch (x) { /* open as before */ } }
+      for (const e of STEPS) if (e.panel === id) seen(e.id);
+      return openPanel.apply(this, arguments);
+    };
+    sync();
+  }
+  if (typeof window !== 'undefined' && typeof setInterval === 'function') {
+    setInterval(() => { try { const U = g('UI'); if (U && U.started) { install(U); const r = tick(); if (r && typeof U.refreshBadges === 'function') U.refreshBadges(); } } catch (e) { /* the next tick */ } }, 2000);
+  }
+
+  // ---------------------------------------------------------------- the ladder as data (tools/ladder-check.mjs, LADDER.md)
+  const step = e => { const k = Object.keys(e.at)[0]; return { axis: k, n: e.at[k], label: (k === 'rank' ? 'rank ' : k === 'level' ? 'station level ' : '') + e.at[k] + (k === 'sectors' ? ' sectors' : '') }; };
+  function list() {
+    const L = state(), p = profile();
+    return STEPS.map((e, i) => ({ order: i + 1, id: e.id, step: step(e), also: e.also || null, needs: e.needs || [], own: !!e.own, panel: e.panel || '', has: avail(e),
+      title: txt(e.title), due: p ? due(e.id) : false, shown: !!(L && L.shown[e.id]) }));
+  }
+  // _showAll(): every system this game has counts as shown, quietly (no card, no dot): for test tools that check panels of a
+  // grown town (tools/release-gate.mjs, waystation/tools/journey.js and phone-panels.js), never called by the game
+  function _showAll() { const L = state(); if (!L) return; const t = now(); for (const e of STEPS) if (avail(e) && !L.shown[e.id]) L.shown[e.id] = t; L.n = Math.max(2, L.n); dirty(); sync(); }
+  function onReveal(fn) { if (typeof fn === 'function') listeners.push(fn); }
+
+  return { on: true, STEPS, GAP_MS, ok, due, next, firstSession, quietSession, lastShown, recent, tick, seen, dot, list, install, step, state, onReveal, sync, _showAll };
+})();

@@ -146,7 +146,10 @@ const Battle = (() => {
     });
   }
   const townLevel = () => levelOf(baseSector());
-  function unlocked() { const b = P(); return !!b && (b.seen || townLevel() >= R.battleFrom); }
+  // the unlock ladder (ladder.js, LADDER.md): battles open at their town level once the ladder has shown them (never in a first
+  // session, one new system a session); without ladder.js as before
+  function ladderOk() { return typeof Ladder === 'undefined' || !Ladder || !Ladder.on || Ladder.ok('battles'); }
+  function unlocked() { const b = P(); return !!b && (b.seen || townLevel() >= R.battleFrom) && ladderOk(); }
 
   // ---------------------------------------------------------------- money
   // The core's prices are thousandths of the world's price for one tier 1 building (its dock, the first thing every
@@ -1169,7 +1172,7 @@ const Battle = (() => {
     t = t || now();
     settleQueue(t);
     rollSeason(t);
-    if (!b.seen && townLevel() >= R.battleFrom) { b.seen = true; Meta._dirty(); emit('unlocked'); }
+    if (!b.seen && townLevel() >= R.battleFrom && ladderOk()) { b.seen = true; Meta._dirty(); emit('unlocked'); }
     if (b.pending.length && !S.sending && t - S.lastTry > RETRY_MS) sendPending(false);
     pushBase(t);
     if (hasFort()) Fort.tick(t);

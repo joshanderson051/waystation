@@ -180,7 +180,9 @@ const OfferPop = (() => {
   const level = () => { try { return Math.floor(Number(Sim.state.level) || 1); } catch (e) { return 1; } };
   // FEEL-1215: the visit in which this town was founded is its player's first session: no notice in it. A save brought
   // from the cloud keeps its own founding time, so a player on a new device is not new.
-  const firstSession = () => { try { const p = Meta.profile; return !!(p && Number(p.createdAt) >= T0 - 60e3); } catch (e) { return false; } };
+  const firstSession = () => { try { if (typeof Ladder !== 'undefined' && Ladder && Ladder.on && Ladder.firstSession()) return true; const p = Meta.profile; return !!(p && Number(p.createdAt) >= T0 - 60e3); } catch (e) { return false; } };
+  // the unlock ladder (ladder.js): no notice for ten minutes after a new system has been shown, so a level-up brings one new thing
+  const ladderNew = () => { try { return typeof Ladder !== 'undefined' && !!Ladder && Ladder.on && Ladder.recent(10 * 60e3); } catch (e) { return false; } };
   let hushed = false;   // the welcome-back screen opened this visit (OfferPop.hush): it stays a visit without selling
   const busy = () => {
     try {
@@ -204,6 +206,7 @@ const OfferPop = (() => {
     if (api._minPlayMs > 0 && firstSession()) return 'first-session';
     if (s.lossAt && now - s.lossAt < RULES.afterLossMs && now >= s.lossAt) return 'after-a-loss';
     if (hushed && !asked) return 'welcome-back';
+    if (!asked && api._minPlayMs > 0 && ladderNew()) return 'something-new';
     if (asked) { if (shortThisVisit) return 'one-a-visit'; }
     else {
       if (trigger === 'levelup' && level() < RULES.minLevel) return 'too-early';

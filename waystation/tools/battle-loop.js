@@ -80,6 +80,7 @@ let failed = 0;
 
 // ---- functions that run in the page
 function growTown(level) {
+  if (typeof Ladder !== 'undefined' && Ladder._showAll) Ladder._showAll();   // the unlock ladder (LADDER.md): a grown town has seen battles
   const s = Sim.state; s.credits = 5e7; s.rep = Math.max(s.rep, 5); Meta._syncWallet();
   const finish = () => { for (const k in s.cells) { const c = s.cells[k]; c.readyAt = null; delete c.totalMs; delete c.startedAt; delete c.up; } Sim.recomputeLevel(); };
   for (let n = 0; n < 200 && Battle.levelOf() < level; n++) {

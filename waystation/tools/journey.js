@@ -77,6 +77,9 @@ function step(name, ok, detail) { steps.push({ name, ok: !!ok, detail }); consol
   // 3b. the Collection (theme packs): every pack listed with its card, a pack tried on (nothing saved), bought with this
   // game's Antimatter, put on the whole station, the module pictures dyed; then taken off again for the livery steps
   await page.waitForFunction(() => typeof Packs !== 'undefined' && PANEL_DEFS.some(p => p.id === 'collection'), { timeout: 20000 }).catch(() => {});   // loaded after the title (main.js loadPacks)
+  // the unlock ladder (LADDER.md): a new player's first session has no Collection (no button, no More row, no opening it)
+  step('first session: the Collection is not shown yet (the unlock ladder)', await ev(() => typeof Ladder === 'undefined' || (Ladder.firstSession() && !Ladder.ok('collection') && !document.body.hasAttribute('data-collection') && (UI.openPanel('collection'), UI.panel !== 'collection'))));
+  await ev(() => { if (typeof Ladder !== 'undefined') Ladder._showAll(); });   // then as a grown station, to check the panel
   await ev(() => UI.openPanel('collection')); await settle(450);
   const col = await ev(() => ({ panel: UI.panel, cards: document.querySelectorAll('#panel .pk-card').length, pics: document.querySelectorAll('#panel .pk-card img.pk-pic').length, packs: PACKS.length }));
   step('Collection opens with every pack and its card picture', col.panel === 'collection' && col.cards === col.packs && col.pics === col.packs && col.packs === 27, col);

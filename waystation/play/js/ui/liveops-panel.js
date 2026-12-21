@@ -17,6 +17,7 @@ const LiveOpsPanel = (() => {
   const on = () => typeof LiveOps !== 'undefined' && !!LiveOps && LiveOps.on === true;
   if (!on()) return { tabs() { return []; }, render() { }, click() { return false; }, badge() { return 0; }, nextUp() { }, menuRow() { return ''; }, show() { } };
   const MIDDOT = GLYPH.mid;
+  const ladderOk = id => typeof Ladder === 'undefined' || !Ladder || !Ladder.on || Ladder.ok(id);   // the unlock ladder (ladder.js): the season track on its own step
   const S = { allSteps: false, pass: null, passAt: 0, passBusy: false, again: null, F: null, view: null, want: null, at: null, how: {}, inside: false };
 
   // ---------------------------------------------------------------- the look: a few rules of its own, added once (style.css untouched)
@@ -181,7 +182,7 @@ const LiveOpsPanel = (() => {
     let m; try { m = LiveOps.medalShop(); } catch (e) { m = null; }
     const more = (owned || forSale.length ? `<button type="button" class="btn ghost" data-lo-open="season" data-lo-to="pass">${icon('award', 14)}<span>Season Pass${owned ? ` ${MIDDOT} owned` : ''}</span></button>` : '') +
       (m && (m.open || m.shut) ? `<button type="button" class="btn ghost" data-lo-open="shop">${icon('award', 14)}<span>${esc(m.word)} shop</span></button>` : '');
-    h += card('season', 'missions', 'ice', `Season track ${MIDDOT} ${esc(s.month)}`, `Step ${s.step} of ${s.total}${s.step < s.total ? ` ${MIDDOT} ${Fmt.n(s.stepPts - into)} points to the next` : ''}`, sReady, more ? `<div class="lo-card-more">${more}</div>` : '');
+    if (ladderOk('season')) h += card('season', 'missions', 'ice', `Season track ${MIDDOT} ${esc(s.month)}`, `Step ${s.step} of ${s.total}${s.step < s.total ? ` ${MIDDOT} ${Fmt.n(s.stepPts - into)} points to the next` : ''}`, sReady, more ? `<div class="lo-card-more">${more}</div>` : '');
     // the sprint race
     const sp = LiveOps.sprint && LiveOps.sprint();
     if (sp) {
@@ -406,5 +407,6 @@ const LiveOpsPanel = (() => {
 
   // show(view): open one page of the tab (today, week, season, race, puzzle, shop) now if the tab is drawn, else at its next drawing
   function show(view) { S.want = view || 'summary'; if (S.again) S.again(); }   // no view: back to the summary
-  return { tabs: () => [{ id: 'events', label: 'Events', icon: 'calendar' }], render, click, badge, nextUp, menuRow, show };
+  // the unlock ladder (ladder.js): no Events tab at all until the calendar is open (no locked teaser)
+  return { tabs: () => (LiveOps.unlocked() ? [{ id: 'events', label: 'Events', icon: 'calendar' }] : []), render, click, badge, nextUp, menuRow, show };
 })();

@@ -2139,6 +2139,8 @@ button.qol-row:hover .qol-lbl, button.qol-row:focus-visible .qol-lbl { color: va
    outside them may style a .bt- class. The fight screen (ui/battle-view.js) has a section of its own.
    ========================================================================== */
 body:not([data-battle]) .rail-btn[data-panel="battle"] { display: none; }
+/* the unlock ladder (js/ladder.js) marks body[data-collection] once the Collection has been shown: no button before it */
+body:not([data-collection]) .rail-btn[data-panel="collection"] { display: none; }
 :root { --bt-team: var(--rose); }
 .bt-panel .panel-tabs { overflow-x: auto; scrollbar-width: none; }
 .bt-panel .panel-tabs::-webkit-scrollbar { display: none; }

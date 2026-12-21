@@ -196,7 +196,8 @@ const Colonies = (() => {
     const p = Meta.profile; if (!p) return { level: 1, regions: 1 };
     return { level: Meta.bestLevel(), regions: (p.unlocked || []).length };
   }
-  function open() { const r = realm(); return r.level >= R.unlockLevel && r.regions >= R.unlockRegions; }
+  // the unlock ladder (ladder.js, LADDER.md): colonies come on their own step (the second region, the town at level 3)
+  function open() { const r = realm(); return r.level >= R.unlockLevel && r.regions >= R.unlockRegions && (typeof Ladder === 'undefined' || !Ladder || !Ladder.on || Ladder.ok('colonies')); }
   const MAX_SLOTS = R.slotLevels.length + R.slotExtra.length;
   function slots() { if (!open()) return 0; const r = realm(); return R.slotLevels.filter(l => r.level >= l).length + R.slotExtra.filter(e => r.level >= e.level && r.regions >= e.regions).length; }
   // what the next slot wants, in words

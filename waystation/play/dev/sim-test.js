@@ -3270,6 +3270,72 @@ async function testReview1221() {
   }
 }
 
+// ============================================================ the unlock ladder (LADDER.md; js/ladder.js)
+// ladder.js loads as an extra file here only: every other section runs without it, as the economy always has.
+const LADDER_SRC = (() => { const f = path.join(ROOT, 'ladder.js'); return fs.existsSync(f) ? { f: 'ladder.js', code: fs.readFileSync(f, 'utf8') } : null; })();
+function testLadder() {
+  sec('Ladder 1. One new system a session, nothing new in a first session (js/ladder.js, LADDER.md)');
+  if (!LADDER_SRC) { console.log('  (no ladder.js here: skipped)'); return; }
+  const MIN = 60e3;
+  const extra = [LIVEOPS_SRC].concat(PUZZLE_SRC || [], COLONY_SRC || [], [LADDER_SRC]);
+  const W = makeWorld({ seed: 91, start: MON, extra }), M = W.Meta; M.init();
+  const Lad = W.G('Ladder'), LO = W.G('LiveOps'), Pz = PUZZLE_SRC ? W.G('Puzzle') : null, Co = COLONY_SRC ? W.G('Colonies') : null;
+  const p = () => M.profile;
+  const at = W.G('Ladder.STEPS').map(e => Object.keys(e.at).map(k => k + ':' + e.at[k]).join(','));
+  check('every step names one rank, level or sector count, and no two entries share a step', W.G('Ladder.STEPS').every(e => Object.keys(e.at).length === 1) && new Set(at).size === at.length, at);
+  check('the ladder keeps the owner\'s levels: colonies need level 3, the resort 4, leagues 5', JSON.stringify(W.G('Ladder.STEPS').filter(e => ['colonies', 'resort', 'leagues'].includes(e.id)).map(e => (e.also && e.also.level) || e.at.level)) === '[3,4,5]');
+  const lvl = n => { W.Sim.state.level = n; for (const id in p().sectors) p().sectors[id].level = Math.max(p().sectors[id].level || 1, n); };
+  const rank = n => { p().rank.level = n; p().rank.xp = W.RANKS[n - 1].xp; };
+  const session = () => { W.clock.now += Lad.GAP_MS + MIN; return Lad.tick(W.clock.now); };
+  const tick = () => { W.clock.now += MIN; return Lad.tick(W.clock.now); };
+  // a new player: rank 2 and level 2 in the first session
+  check('a town founded now starts in its first session with nothing shown', Lad.firstSession() && Object.keys(p().ladder.shown).length === 0 && p().ladder.n === 1);
+  rank(2); lvl(2); LO._reset(); LO.tick(W.clock.now);
+  const r0 = tick();
+  check('first session: rank 2 reached, but no reveal and the calendar stays shut', r0 === null && !LO.unlocked() && LO.claimable() === 0 && Lad.due('events'), { r0, due: Lad.due('events') });
+  // the second session: one reveal, the calendar opens
+  const r1 = session(); LO._reset(); LO.tick(W.clock.now);
+  check('second session: exactly one new system, Events, and the calendar opens', r1 === 'events' && LO.unlocked() && !!LO.today() && !Lad.firstSession(), r1);
+  check('Events carries a "new" dot on Missions until Missions is opened', Lad.dot('missions') === true && (Lad.seen('events'), Lad.dot('missions') === false));
+  rank(5); LO._reset(); LO.tick(W.clock.now);
+  const r2 = tick();
+  check('a rank-up later in the same session shows nothing more (one a session)', r2 === null && !Lad.ok('season') && !(Pz && Pz.unlocked()) && Lad.due('season'), r2);
+  check('the season track stays out of the claim count until it is shown', (() => { const L = p().liveops; if (!L || !L.month) return false; const pts = L.month.pts; L.month.pts = 0; const c0 = LO.claimable(); L.month.pts = 5000; const c1 = LO.claimable(); L.month.pts = pts; return c0 === c1 && !Lad.ok('season'); })());
+  const r3 = session();
+  check('the next session shows the next due system in ladder order (the season track)', r3 === 'season' && Lad.ok('season') && !Lad.ok('puzzle'), r3);
+  const r4 = session();
+  check('and the one after that the picture of the week', !PUZZLE_SRC || (r4 === 'puzzle' && Pz.unlocked()), r4);
+  // colonies: a second region and level 3, on their own step
+  if (Co && Co.on) {
+    lvl(3); if (!p().unlocked.includes('sable')) p().unlocked.push('sable');
+    check('colonies are due (level 3, two regions) but wait for a new session', Lad.due('colonies') && !Co.unlocked() && tick() === null);
+    const r5 = session();
+    check('the next session shows colonies, and colonies open', r5 === 'colonies' && Co.unlocked(), r5);
+  }
+  // a visit that opens on the welcome-back screen shows nothing new
+  rank(8); M._welcome = { gift: 1, claimed: false };
+  const r6 = session();
+  check('a session that opened with the welcome-back screen shows nothing new', r6 === null && !Lad.ok('sprint') && Lad.due('sprint'), r6);
+  M._welcome = null;
+  const r7 = session();
+  check('the following session shows the next one (sprint races)', r7 === 'sprint' && !!LO.sprint(), r7);
+  // the save keeps the ladder
+  M.save();
+  const W2 = makeWorld({ seed: 92, storage: W.storage, clock: W.clock, extra }); W2.Meta.init();
+  check('the ladder is kept in the save', !!W2.Meta.profile.ladder && W2.Meta.profile.ladder.shown.events > 0 && W2.Meta.profile.ladder.shown.sprint > 0 && W2.G('Ladder').ok('season'));
+
+  sec('Ladder 2. A save from before the ladder keeps what it could see');
+  const W3 = makeWorld({ seed: 93, start: MON, extra }); W3.Meta.init();
+  const p3 = W3.Meta.profile; delete p3.ladder; p3.createdAt = MON - 30 * 86400e3; p3.rank.level = 6; p3.rank.xp = W3.RANKS[5].xp;
+  for (const id in p3.sectors) p3.sectors[id].level = 5; W3.Sim.state.level = 5;
+  const L3 = W3.G('Ladder');
+  const st = L3.state(p3, MON);
+  check('an older save is not in a first session', st.n >= 2 && !L3.firstSession());
+  check('it keeps Events, the season track and the picture of the week quietly (no "new" dots)', L3.ok('events') && L3.ok('season') && (!PUZZLE_SRC || L3.ok('puzzle')) && Object.keys(st.fresh).length === 0);
+  check('the Resort and leagues, new in 1221, are not shown quietly', !st.shown.resort && !st.shown.leagues);
+  check('nothing was revealed for it at its first load', st.rev === 0 && L3.quietSession());
+}
+
 (async function main() {
   console.log(`Port Solace v2 sim-test  (${FILES.join(', ')})`);
   const tests = [testNewProfileAndTutorial, testHoppers, testOffline, testExpeditions, testMissions, testDaily, testRanks, testSectors, testExportImportAndReset, testMigration, testV1Sim, testStore, testConvoyAndMisc, testShippedPreset, testPlots, testAchievements, testLiveries, testMigrateScript, testImportPage, testGifts, testTreasuryStore, testRecovery, testBattleModes, testFort];
@@ -3277,7 +3343,8 @@ async function testReview1221() {
   tests.push(testPuzzle, testPuzzleCap, testColoniesV2);   // realms-1218: js/puzzle.js, colonies v2
   tests.push(testLiveOpsCalendar, testLiveOpsDays, testLiveOpsWeeks, testLiveOpsSeason, testLiveOpsCaps, testSeasonPass, testMedalShop, testPacks, testLiveOpsSprint);   // js/liveops.js
   tests.push(testLeagues, testLeaguesReview);   // js/leagues.js (LEAGUES.md)
-  tests.push(testReview1221);   // release 1221 review fixes
+  tests.push(testReview1221);
+  tests.push(testLadder);   // the unlock ladder (LADDER.md): js/ladder.js   // release 1221 review fixes
   tests.push(testTourism);   // the resort (RESORT.md): js/tourism.js
   tests.push(testColoniesV3);   // colonies-v3: lands, areas, specialties (COLONIES-V3.md)
   for (const t of tests) {
