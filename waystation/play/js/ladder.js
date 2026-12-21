@@ -14,13 +14,17 @@
 // running game, in all eight games.
 // A system introduces itself either with its own card or notice (own: true: battles, colonies, the Resort, leagues) or with
 // the ladder's one short card; either way its way in carries a "new" dot until it is first opened.
-// A save from before the ladder keeps everything it could already see (shown quietly at its first load: no card, no dot),
-// except the Resort and leagues, which are new in release 1221 and come one a session like any other.
+// The ladder paces NEW towns only. A save from before the ladder keeps everything release 1221 let it see, by 1221's own
+// rules and by what the save holds (a pass, a pack, a resort, a league), shown quietly at its first load: no card, no dot.
+// Owning any pack shows the Collection quietly whatever the rank (a pack bought or won must be findable).
 // Nothing here touches the economy: a held system simply has not opened yet (economy tests run without this file).
 //
 // Save: profile.ladder = { v, n (sessions counted), at (last time the game was on screen), shown {id: ms}, fresh {id: 1},
-//       rev (the session that showed something), revAt (ms), hold (a session that opened with the welcome-back screen) }
-// Exports (global): Ladder { on, STEPS, GAP_MS, ok(id), due(id), next(), firstSession(), quietSession(), lastShown(), recent(ms),
+//       rev (the session that showed something), revAt (ms), hold (the session held while a welcome-back gift waits),
+//       old (1: migrated from a save older than the ladder) }
+// A session: the town on screen after GAP_MS without the player's touch (away, or the page idle); the clock going back
+// past the last stamp (a device clock that was ahead) starts one too, so the count never freezes.
+// Exports (global): Ladder { on, STEPS, GAP_MS, ok(id), due(id), next(), firstSession(), quietSession(), lastShown(), recent(ms), since(), rules1221(p, w),
 //                            tick(now), seen(id), dot(panel), list(), install(ui), step(entry) }
 // ============================================================
 'use strict';
@@ -76,7 +80,6 @@ const Ladder = (() => {
     { id: 'leagues', at: { level: 5 }, own: true, has: () => has('Leagues') },
   ];
   const BY = {}; for (const e of STEPS) BY[e.id] = e;
-  const NEW_IN_1221 = { resort: 1, leagues: 1 };     // never shown quietly to an older save
 
   const now = () => Date.now();
   const meta = () => g('Meta');
@@ -90,16 +93,34 @@ const Ladder = (() => {
   }
   const meets = (rule, w) => !rule || Object.keys(rule).every(k => (w[k] || 0) >= rule[k]);
   const avail = e => { try { return !!e.has(); } catch (x) { return false; } };
+  // what the save itself says, read without the other files (Port Solace loads packs.js, tourism.js and leagues.js late)
+  const owns = (p, re) => { try { const o = p && p.entitlements && p.entitlements.owned; return isObj(o) && Object.keys(o).some(k => o[k] && re.test(k)); } catch (e) { return false; } };
+  const packsOwned = p => owns(p, /^pack_/);
+  // Release 1221's rules (all eight games), for a save from before the ladder: what it could already see, plus evidence.
+  function rules1221(p, w) {
+    const S = {}, battles = w.level >= 3 || !!(isObj(p.battle) && p.battle.seen), colonies = w.level >= 3 && w.sectors >= 2;
+    S.interiors = S.collection = 1;                                   // Look inside and the Collection were always there
+    if (w.rank >= 2) S.events = S.season = S.puzzle = S.sprint = 1;  // the calendar, the season track and pass, the picture, sprints
+    if (battles) { S.battles = S.revenge = 1; if (w.rank >= 2) S.medals = 1; }
+    if (colonies) S.colonies = S.area2 = S.area3 = 1;                // colony areas came with colonies
+    if (w.level >= 4) S.resort = 1;
+    if (w.level >= 5) S.leagues = 1;
+    if (owns(p, /^pass(plus)?_/)) S.events = S.season = 1;           // evidence in the save
+    const T = p.tourism; if (isObj(T) && ((isObj(T.list) && Object.keys(T.list).length > 0) || Number(T.told) > 0)) S.resort = 1;
+    const LI = p.leagueIntro; if ((isObj(LI) && (LI.seen || LI.card || LI.at)) || (isObj(p.league) && p.league.joined)) S.leagues = 1;
+    return S;
+  }
 
   // the save's ladder, made at its first load: a town founded just now starts with nothing shown; an older save keeps
-  // what it could already see
+  // everything release 1221 let it see (rules1221), whether or not that file has loaded yet
   function state(p, t) {
     p = p || profile(); if (!p) return null;
     if (isObj(p.ladder) && p.ladder.v === 1 && isObj(p.ladder.shown)) return p.ladder;
     t = t || now();
     const fresh = !(Number(p.createdAt) > 0) || t - Number(p.createdAt) < 15 * 60e3;
     const L = { v: 1, n: fresh ? 1 : 2, at: t, shown: {}, fresh: {}, rev: 0, revAt: 0, hold: 0 };
-    if (!fresh) { const w = where(p); for (const e of STEPS) if (!NEW_IN_1221[e.id] && avail(e) && meets(e.at, w) && meets(e.also, w)) L.shown[e.id] = t; }
+    if (!fresh) { L.old = 1; const S = rules1221(p, where(p)); for (const id in S) if (BY[id]) L.shown[id] = t; }
+    if (packsOwned(p)) L.shown.collection = L.shown.collection || t;
     p.ladder = L;
     return L;
   }
@@ -116,9 +137,16 @@ const Ladder = (() => {
   // lastShown(): the system the ladder showed in this session, or null
   function lastShown() { const L = state(); if (!L || L.rev !== L.n) return null; for (const id in L.shown) if (L.shown[id] === L.revAt) return id; return null; }
   function recent(ms) { const L = state(); return !!L && L.revAt > 0 && now() - L.revAt < ms; }
+  // since(): ms since this save's last reveal (Infinity when none), so a notice held back by one can come after the quiet time
+  function since() { const L = state(); return L && L.revAt > 0 ? Math.max(0, now() - L.revAt) : Infinity; }
 
   // ---------------------------------------------------------------- sessions and the one reveal of a session
-  let lastTick = 0;
+  let lastTick = 0, lastTouch = now();     // the player's last touch, key or return to the tab (memory only)
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    const touch = () => { lastTouch = now(); };
+    for (const ev of ['pointerdown', 'keydown', 'touchstart', 'wheel']) document.addEventListener(ev, touch, { passive: true, capture: true });
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'hidden') touch(); });
+  }
   function visible() { try { return typeof document === 'undefined' || document.visibilityState !== 'hidden'; } catch (e) { return true; } }
   // the moment is the player's: the town is on screen, no title, tour, pop-up or welcome-back screen in front of it
   function clear() {
@@ -136,13 +164,21 @@ const Ladder = (() => {
     t = t || now();
     const p = profile(); if (!p) return null;
     const L = state(p, t);
-    if (visible()) {
+    // a pack owned shows the Collection quietly, whatever the rank and the session (no card, not the session's reveal)
+    if (!L.shown.collection && packsOwned(p)) { L.shown.collection = t; dirty(); }
+    sync();                                                        // a replaced profile (a cloud pull) marks the page again
+    // the economy tests have no page: each tick is the player's own moment
+    const active = typeof document === 'undefined' || t - lastTouch < GAP_MS;
+    if (Number(L.at) > t + 60e3) { L.at = 0; lastTick = 0; }       // the device clock was ahead and came back: a new session
+    if (visible() && active) {
       if (!(t - (Number(L.at) || 0) < GAP_MS)) { L.n = Math.max(1, Math.floor(Number(L.n) || 1)) + 1; dirty(); }
       if (t - lastTick > 20e3 || t < lastTick) { L.at = t; lastTick = t; }
     }
-    const M = meta();
-    if (M && M._welcome && L.hold !== L.n) { L.hold = L.n; dirty(); }   // a visit that opened on the welcome-back screen stays calm
-    if (L.n <= 1 || L.rev === L.n || L.hold === L.n || !visible()) return null;
+    // a welcome-back gift waiting: hold this session's reveal until it is taken, once per welcome
+    const M = meta(), w = M && M._welcome;
+    if (w && !w.claimed && !w.held) { w.held = 1; L.hold = L.n; dirty(); }
+    else if (L.hold === L.n && (!w || w.claimed)) { L.hold = 0; dirty(); }
+    if (L.n <= 1 || L.rev === L.n || L.hold === L.n || !visible() || !active) return null;
     const id = next(); if (!id || !clear()) return null;
     return reveal(id, t);
   }
@@ -204,5 +240,5 @@ const Ladder = (() => {
   function _showAll() { const L = state(); if (!L) return; const t = now(); for (const e of STEPS) if (avail(e) && !L.shown[e.id]) L.shown[e.id] = t; L.n = Math.max(2, L.n); dirty(); sync(); }
   function onReveal(fn) { if (typeof fn === 'function') listeners.push(fn); }
 
-  return { on: true, STEPS, GAP_MS, ok, due, next, firstSession, quietSession, lastShown, recent, tick, seen, dot, list, install, step, state, onReveal, sync, _showAll };
+  return { on: true, STEPS, GAP_MS, ok, due, next, firstSession, quietSession, lastShown, recent, since, rules1221, tick, seen, dot, list, install, step, state, onReveal, sync, _showAll };
 })();

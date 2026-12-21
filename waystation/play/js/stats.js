@@ -4,8 +4,9 @@
 // when the page is hidden: the UTC day, a daily key, the days since the town was founded, the player's rank, how often each
 // panel was opened, which systems first appeared and which ranks were reached that day. No name, email, account, device id
 // or address, and nothing new is stored for it: the daily key is SHA-256(the moment the town was founded, already in the
-// save | the game | the day). It changes every day, so the server can count a player once a day and see day-1 and day-7
-// returns (from the days since founding), and nothing more.
+// save | the day), cut to 128 bits. It changes every day, so the server can count a player once a day and see day-1 and
+// day-7 returns (from the days since founding), and nothing more. The Worker never stores it as sent: it keeps only a keyed
+// hash of it (HMAC with a secret of its own, src/usage.js), for two days, so the counts cannot be matched to a save.
 // Off with Do Not Track or Global Privacy Control, when the player turns it off in Settings, offline, inside a test
 // harness without an account address, and in browsers without crypto.subtle. Never blocks play: every step is guarded
 // and nothing waits on the network.
@@ -17,8 +18,8 @@ const Stats = (() => {
   const PANELS = new Set(['build', 'station', 'market', 'fleet', 'expeditions', 'map', 'missions', 'registry', 'store', 'settings', 'eras',
     'workers', 'roads', 'battle', 'collection', 'resort', 'colonies', 'events', 'leagues', 'puzzle', 'pass', 'medals', 'achievements',
     'daily', 'account', 'interiors', 'fort', 'offers', 'more']);
-  const SYSTEMS = new Set(['events', 'interiors', 'collection', 'battles', 'season', 'puzzle', 'colonies', 'medals', 'sprint', 'resort', 'leagues',
-    'push', 'welcome', 'offers', 'account']);
+  const SYSTEMS = new Set(['events', 'interiors', 'collection', 'battles', 'season', 'puzzle', 'colonies', 'medals', 'area2', 'sprint', 'area3',
+    'revenge', 'resort', 'leagues', 'push', 'welcome', 'offers', 'account']);
   const G = {
     Meta: () => (typeof Meta !== 'undefined' ? Meta : null), Sim: () => (typeof Sim !== 'undefined' ? Sim : null),
     UI: () => (typeof UI !== 'undefined' ? UI : null), Account: () => (typeof Account !== 'undefined' ? Account : null),
@@ -56,11 +57,11 @@ const Stats = (() => {
       return { id: String(Math.floor(at)), first: dayOf(at) };
     } catch (e) { return null; }
   }
-  async function keyFor(id, game, day) {
-    const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${id}|${game}|${day}`));
-    return Array.from(new Uint8Array(buf), x => x.toString(16).padStart(2, '0')).join('');
+  // the game is not in it (the Worker adds it, with the day, to its own keyed hash); 128 bits is plenty to tell installs apart
+  async function keyFor(id, day) {
+    const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`bta-usage|${id}|${day}`));
+    return Array.from(new Uint8Array(buf).slice(0, 16), x => x.toString(16).padStart(2, '0')).join('');
   }
-  function gameId() { const I = g('Info'); return I ? String(I.id) : 'portsolace'; }
 
   // ---------------------------------------------------------------- counting (in memory until the next batch)
   function bucket() {
@@ -97,7 +98,7 @@ const Stats = (() => {
     if (b.day !== today && b.day !== dayOf(now() - 86400e3)) { pend = null; return false; }   // older than yesterday: dropped
     if (!b.n && sentDay === b.day) return false;    // nothing new, and today's player is already counted
     pend = null;
-    let k; try { k = await keyFor(inst.id, gameId(), b.day); } catch (e) { return false; }
+    let k; try { k = await keyFor(inst.id, b.day); } catch (e) { return false; }
     const age = Math.max(0, Math.min(400, Math.round((Date.parse(b.day) - Date.parse(inst.first)) / 86400e3)));
     const body = { v: 1, day: b.day, k, age, level: bestLevel() };
     const pk = Object.keys(b.panels).slice(0, 40); if (pk.length) { body.panels = {}; for (const id of pk) body.panels[id] = b.panels[id]; }
@@ -120,7 +121,7 @@ const Stats = (() => {
   // a hidden page sends with sendBeacon; the hash is worked out ahead, so the beacon leaves before the page goes away
   let readyKey = null;
   async function prime() {
-    try { const inst = install(); if (!inst) return; const d = dayOf(now()); if (!readyKey || readyKey.day !== d) readyKey = { day: d, k: await keyFor(inst.id, gameId(), d) }; } catch (e) { readyKey = null; }
+    try { const inst = install(); if (!inst) return; const d = dayOf(now()); if (!readyKey || readyKey.day !== d) readyKey = { day: d, k: await keyFor(inst.id, d) }; } catch (e) { readyKey = null; }
   }
   function beaconNow() {
     const b = pend;

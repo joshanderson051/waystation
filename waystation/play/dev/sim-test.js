@@ -3342,8 +3342,71 @@ function testLadder() {
   const st = L3.state(p3, MON);
   check('an older save is not in a first session', st.n >= 2 && !L3.firstSession());
   check('it keeps Events, the season track and the picture of the week quietly (no "new" dots)', L3.ok('events') && L3.ok('season') && (!PUZZLE_SRC || L3.ok('puzzle')) && Object.keys(st.fresh).length === 0);
-  check('the Resort and leagues, new in 1221, are not shown quietly', !st.shown.resort && !st.shown.leagues);
+  check('a 1221 save that reached level 5 keeps the Resort and leagues (it could see them under 1221)', !!st.shown.resort && !!st.shown.leagues);
   check('nothing was revealed for it at its first load', st.rev === 0 && L3.quietSession());
+
+  sec('Ladder 3. The ladder paces new towns only: 1221 saves keep what 1221 let them see (review blocker 1)');
+  const DAYMS = 86400e3, ALL = W3.G('Ladder.STEPS').map(e => e.id);
+  // an old save at a given rank, level and region count, migrated at its first load under the ladder
+  const oldSave = (seed, rank, level, regions, more) => {
+    const Wx = makeWorld({ seed, start: MON, extra }); Wx.Meta.init();
+    const px = Wx.Meta.profile; delete px.ladder; px.createdAt = MON - 40 * DAYMS;
+    px.rank.level = rank; px.rank.xp = Wx.RANKS[rank - 1].xp;
+    for (const id in px.sectors) px.sectors[id].level = level; Wx.Sim.state.level = level;
+    const order = Wx.G('typeof SECTOR_ORDER !== "undefined" ? SECTOR_ORDER : []') || [];
+    for (const id of order) { if (px.unlocked.length >= regions) break; if (!px.unlocked.includes(id)) px.unlocked.push(id); }
+    if (more) more(px);
+    const Lx = Wx.G('Ladder'), sx = Lx.state(px, MON);
+    return { Wx, Lx, sx, shown: ALL.filter(id => sx.shown[id]) };
+  };
+  const want = ids => ALL.filter(id => ids.includes(id));
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const R2 = oldSave(301, 2, 2, 1);
+  check('a 1221 save at rank 2 keeps Events, the season track and pass, the picture, sprints, Look inside and the Collection', same(R2.shown, want(['events', 'interiors', 'collection', 'season', 'puzzle', 'sprint'])), R2.shown);
+  const R3 = oldSave(302, 3, 2, 1);
+  check('a 1221 save at rank 3 keeps the same (nothing it could see is held back)', same(R3.shown, want(['events', 'interiors', 'collection', 'season', 'puzzle', 'sprint'])), R3.shown);
+  const R6 = oldSave(303, 6, 3, 2);
+  check('a 1221 save at rank 6, level 3, two regions also keeps battles, the medal shop, revenge, colonies and their areas', same(R6.shown, want(['events', 'interiors', 'collection', 'battles', 'season', 'puzzle', 'colonies', 'medals', 'area2', 'sprint', 'area3', 'revenge'])), R6.shown);
+  const R9 = oldSave(304, 9, 3, 3);
+  check('a 1221 save at rank 9 keeps the same, and not the Resort (level 4) or leagues (level 5) it never reached', same(R9.shown, R6.shown) && !R9.sx.shown.resort && !R9.sx.shown.leagues, R9.shown);
+  const L5 = oldSave(305, 10, 5, 3);
+  check('a 1221 save at level 5 keeps every system, the Resort and leagues included', same(L5.shown, ALL), L5.shown);
+  for (const [name, o] of [['rank 2', R2], ['rank 3', R3], ['rank 6', R6], ['rank 9', R9], ['level 5', L5]]) {
+    const got = []; for (let i = 0; i < 4; i++) { o.Wx.clock.now += o.Lx.GAP_MS + MIN; const x = o.Lx.tick(o.Wx.clock.now); if (x) got.push(x); }
+    check(`the ${name} save: no card or dot for what it had, not a first session, and only steps it had not reached come later`, Object.keys(o.sx.fresh).length === 0 && !o.Lx.firstSession() && got.every(id => !o.shown.includes(id)), got);
+  }
+  const ok6 = R6.Wx.G('LiveOps');
+  check('the migrated save\'s own gates open at once (the calendar at rank 6)', !ok6 || !ok6.on || (ok6._reset && (ok6._reset(), ok6.tick(R6.Wx.clock.now), ok6.unlocked())));
+  const EV = oldSave(306, 1, 1, 1, px => { px.entitlements.owned.pass_2026_12 = true; px.entitlements.owned.pack_test = true; px.tourism = { v: 1, told: 1, list: {} }; px.leagueIntro = { seen: 1 }; });
+  check('evidence in the save keeps a system whatever the rank: a pass (Events, season), a pack (Collection), a resort, a league', ['events', 'season', 'collection', 'resort', 'leagues'].every(id => EV.sx.shown[id]), EV.shown);
+
+  sec('Ladder 4. Packs, the welcome-back hold, the clock (review items 3, 5 and later items)');
+  const W5 = makeWorld({ seed: 95, start: MON, extra }); W5.Meta.init();
+  const M5 = W5.Meta, L5x = W5.G('Ladder'), p5 = () => M5.profile;
+  const tick5 = () => { W5.clock.now += MIN; return L5x.tick(W5.clock.now); };
+  const session5 = () => { W5.clock.now += L5x.GAP_MS + MIN; return L5x.tick(W5.clock.now); };
+  tick5();
+  p5().entitlements.owned.pack_test = true;
+  const rp = tick5();
+  check('owning a pack shows the Collection quietly in a new town\'s first session: no card, no dot, not the session\'s reveal', rp === null && L5x.ok('collection') && !p5().ladder.fresh.collection && p5().ladder.rev === 0 && L5x.firstSession(), { rp, l: p5().ladder });
+  p5().rank.level = 2; p5().rank.xp = W5.RANKS[1].xp;
+  const re = session5();
+  check('the next session still shows its one new system (Events)', re === 'events', re);
+  p5().rank.level = 4; p5().rank.xp = W5.RANKS[3].xp;
+  M5._welcome = { gift: 1, claimed: false };
+  const h1 = session5(), h2 = tick5();
+  check('a waiting welcome-back gift holds the session\'s reveal', h1 === null && h2 === null && Lad5Due(), { h1, h2 });
+  function Lad5Due() { return L5x.due('season') && !L5x.ok('season'); }
+  M5._welcome.claimed = true;
+  const h3 = tick5();
+  check('taking the gift releases the hold in the same session: the season track shows', h3 === 'season', h3);
+  const h4 = session5();
+  check('the same welcome (taken) never holds again', p5().ladder.hold !== p5().ladder.n, { h4, l: p5().ladder });
+  M5._welcome = null;
+  check('since(): the time from the last reveal, for a notice held back by it', L5x.since() >= 0 && L5x.since() < L5x.GAP_MS + 5 * MIN);
+  const n0 = p5().ladder.n; p5().ladder.at = W5.clock.now + 5 * DAYMS;
+  tick5();
+  check('a device clock that was ahead and came back starts a new session (the count does not freeze)', p5().ladder.n === n0 + 1 && p5().ladder.at <= W5.clock.now, { n0, n: p5().ladder.n });
 }
 
 (async function main() {
