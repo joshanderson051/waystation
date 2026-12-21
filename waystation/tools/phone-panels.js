@@ -107,7 +107,10 @@ function auditScreen(minTap, scope) {
       const defs = await page.evaluate(() => PANEL_DEFS.map(p => p.id));
       for (const id of defs) {
         // the Resort (RESORT.md) shows nothing before station level 4: it is audited as a level 4 station that has seen it
-        if (id === 'resort') await page.evaluate(() => { const p = Meta.profile, T = p.tourism; if (!T || Tourism.unlocked()) return; T.told = T.seen = Date.now(); p.sectors[p.activeSector].level = Math.max(4, p.sectors[p.activeSector].level || 1); Tourism.tick(Date.now()); ResortPanel.sync(); });
+        // (1223: a resort beside the station, as a save from 1221 keeps it; a new town's opens with Aurelia Gate)
+        if (id === 'resort') await page.evaluate(() => { const p = Meta.profile, T = p.tourism; if (!T || Tourism.unlocked()) return; T.home = 'station'; T.told = T.seen = Date.now(); p.sectors[p.activeSector].level = Math.max(4, p.sectors[p.activeSector].level || 1); Tourism.tick(Date.now()); ResortPanel.sync(); });
+        // the specialties (SPECIALTY.md) show one sector's works after the ladder's step: audited with the home sector's known
+        if (id === 'specialty') await page.evaluate(() => { const S = Meta.profile.specialty; if (!S || Specialty.anyOpen()) return; S.known.home = Date.now(); SpecialtyPanel.sync(); });
         await page.evaluate(id => UI.openPanel(id), id); await sleep(450);
         if (!await page.evaluate(id => UI.panel === id, id)) { problems.push(`panel ${id}: did not open`); continue; }
         await page.evaluate(() => UI.setPeek && UI.setPeek(false)); await sleep(250);

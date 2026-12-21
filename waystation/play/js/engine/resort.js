@@ -11,6 +11,10 @@
 // stands faint and breathes; one not yet built is an empty pad. A liner's arrival lights the landing for a moment.
 // A tap anywhere on the wing opens the panel (engine/input.js emits 'resort-click'; ui/tourism.js opens it).
 // Reads Tourism.wing() and Sim.state; never writes them. Nothing shows before the resort opens.
+// Specialties (1223): two more pads for heritage attractions (a resort built before the venues were named keeps them).
+// Where the data asks for it (TOURISM.look.tourStar, Port Solace's Aurelia Gate) and a tour venue stands (attraction
+// tour: true), domed tour ships cross the sky past the sector's star, behind the station: one with every liner and a
+// quiet one now and then. Drawn by the engine until the tour-ship picture comes (SPECIALTY-ART.md).
 // Classic script: exports the global `EngineResort`.
 // ============================================================
 'use strict';
@@ -18,9 +22,9 @@
 const EngineResort = (() => {
   const ST = EngineStage, CELL = ST.CELL;
   // deck cells around the landing (dr, dc): the landing, then the five attraction slots in TOURISM.attractions order
-  const LANDING = [0, 0], SLOTS = [[-1, 0], [1, 0], [0, 1], [-1, 1], [1, 1]];
+  const LANDING = [0, 0], SLOTS = [[-1, 0], [1, 0], [0, 1], [-1, 1], [1, 1], [0, 2], [1, 2]];
   const depthZ = d => Math.round(d * 100);
-  const S = { on: false, deck: null, glow: null, sign: null, recs: [], key: '', anchor: null, cells: new Set(), bridge: null, liners: -1, pulseT0: 0, lastCheck: 0, look: null };
+  const S = { on: false, deck: null, glow: null, sign: null, recs: [], key: '', anchor: null, cells: new Set(), bridge: null, liners: -1, pulseT0: 0, lastCheck: 0, look: null, tour: null, tours: [], tourOn: false, nextTour: 0 };
   const wingOf = () => { try { return typeof Tourism !== 'undefined' && Tourism.on ? Tourism.wing() : null; } catch (e) { return null; } };
   const color = (v, d) => (ST && typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? parseInt(v.slice(1), 16) : d);
 
@@ -61,7 +65,7 @@ const EngineResort = (() => {
     // lit outer rim and a slab dropping on the two camera-facing sides, so the wing reads as part of the same platform
     const L = S.look, deck = color(L.deck, 0x141922), panel = color(L.panel, 0x1D232D), rim = color(L.rim, 0x3A4458), side = color(L.side, 0x0E1117), walk = color(L.bridge, panel);
     const g = S.deck; g.visible = true;
-    const all = [LANDING].concat(SLOTS), cells = new Set(all.map(([dr, dc]) => `${a.r + dr},${a.c + dc}`)), has = (r, c) => cells.has(`${r},${c}`);
+    const all = [LANDING].concat(SLOTS.slice(0, Math.max(5, w.slots.length))), cells = new Set(all.map(([dr, dc]) => `${a.r + dr},${a.c + dc}`)), has = (r, c) => cells.has(`${r},${c}`);
     for (const k of cells) S.cells.add(k);
     // the bridge: a covered walk from the nearest module on the core's row to the landing, in the same plating
     const occ = (r, c) => !!(s.grid[r] && s.grid[r][c]);
@@ -163,8 +167,10 @@ const EngineResort = (() => {
       const w = s ? wingOf() : null;
       const p = s && s.plot, key = w && s ? JSON.stringify([w.slots.map(x => [x.lvl, x.building]), w.stars, s.hub, p ? [p.r0, p.c0, p.r1, p.c1] : 0, s.sector || '', w.title, s.hub && s.grid[s.hub.r] ? s.grid[s.hub.r].map(x => (x ? 1 : 0)).join('') : '']) : '';
       if (key !== S.key) { const was = !!S.anchor; S.key = key; if (w) rebuild(w, s); else clear(); if (was !== !!S.anchor && typeof EngineWorld !== 'undefined') EngineWorld.rebuild(); }
-      if (w) { if (S.liners >= 0 && w.liners > S.liners) S.pulseT0 = t; S.liners = w.liners; }
+      if (w) { if (S.liners >= 0 && w.liners > S.liners) { S.pulseT0 = t; if (S.tourOn) launchTour(t); } S.liners = w.liners; }
+      S.tourOn = !!(w && w.tour && w.look && w.look.tourStar);
     }
+    if (S.tour || S.tourOn) drawTours(t);
     if (!S.anchor) return;
     for (const rec of S.recs) {
       if (!rec.ready) place(rec);
@@ -173,6 +179,42 @@ const EngineResort = (() => {
     // a liner's arrival: the landing glows for two seconds
     const k = S.pulseT0 ? Math.max(0, 1 - (t - S.pulseT0) / 2000) : 0;
     S.glow.alpha = 0.18 + 0.5 * k;
+  }
+
+  // ---------------------------------------------------------------- domed tour ships past the star (Port Solace's Aurelia Gate)
+  // In the sky layer behind the station, placed against the star where the space backdrop put it (EngineSpace.planetSpot),
+  // so they pass it at any screen size. Each ship: a hull, a glass dome with people in it, a warm engine glow.
+  function tourLayer() {
+    if (S.tour || !ST.layers || !ST.layers.space || !ST.layers.space.mid) return S.tour;
+    S.tour = new PIXI.Graphics(); S.tour.eventMode = 'none';
+    ST.layers.space.mid.root.addChild(S.tour);
+    return S.tour;
+  }
+  function launchTour(t) { S.tours.push({ t0: t, dur: 16000 + (S.tours.length % 3) * 2500, lane: S.tours.length % 3 }); if (S.tours.length > 4) S.tours.shift(); }
+  function drawTours(t) {
+    const g = tourLayer(); if (!g) return;
+    g.clear();
+    const spot = typeof EngineSpace !== 'undefined' && EngineSpace.planetSpot ? EngineSpace.planetSpot() : null;
+    if (!S.tourOn || !spot) { g.visible = false; return; }
+    g.visible = true;
+    if (t >= S.nextTour) { launchTour(t); S.nextTour = t + 21000; }
+    const L = S.look || {}, star = g.parent.toLocal({ x: spot.x, y: spot.y }), k = Math.hypot(g.parent.worldTransform.a, g.parent.worldTransform.b) || 1;
+    const R = Math.max(18, spot.r / k), dome = color(L.tourDome, 0xCFE8FF), hull = color(L.tourHull, 0xE9EDF5), glow = color(L.tourStar, 0xC084FF);
+    S.tours = S.tours.filter(x => t - x.t0 < x.dur);
+    for (const x of S.tours) {
+      const e = (t - x.t0) / x.dur, off = [0.6, 1.25, 1.9][x.lane];
+      // a gentle arc from lower left to upper right, passing under and beside the star
+      const ax = star.x - R * 7, ay = star.y + R * (1.6 + off), bx = star.x + R * 7, by = star.y + R * (0.2 + off * 0.5);
+      const px = ax + (bx - ax) * e, py = ay + (by - ay) * e - Math.sin(e * Math.PI) * R * 0.8, fade = Math.min(1, e / 0.08, (1 - e) / 0.08);
+      const sz = (8 + x.lane * 1.5) / k * 1.2;
+      g.ellipse(px - sz * 1.9, py + sz * 0.2, sz * 0.9, sz * 0.32).fill({ color: 0xFFC46D, alpha: 0.35 * fade });          // engine glow
+      g.ellipse(px, py + sz * 0.25, sz * 1.6, sz * 0.42).fill({ color: hull, alpha: 0.95 * fade });                            // hull
+      g.ellipse(px, py + sz * 0.25, sz * 1.6, sz * 0.42).stroke({ width: 0.8 / k, color: glow, alpha: 0.6 * fade });
+      g.arc(px, py + sz * 0.1, sz * 0.95, Math.PI, 0).closePath().fill({ color: dome, alpha: 0.42 * fade });                    // glass dome
+      g.arc(px, py + sz * 0.1, sz * 0.95, Math.PI, 0).stroke({ width: 0.9 / k, color: 0xFFFFFF, alpha: 0.75 * fade });
+      for (let i = 0; i < 4; i++) g.circle(px - sz * 0.55 + i * sz * 0.37, py - sz * 0.12, sz * 0.12).fill({ color: [0xF2C46D, 0xE0607E, 0x7EE2A8, 0x9CC8FF][i], alpha: 0.95 * fade });   // people under the glass
+      g.circle(px + sz * 1.45, py + sz * 0.25, sz * 0.12).fill({ color: glow, alpha: fade });                                  // a violet nav light
+    }
   }
 
   // a world point on the wing (its deck, its bridge or one of its pictures)

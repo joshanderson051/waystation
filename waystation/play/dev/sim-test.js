@@ -2951,15 +2951,19 @@ function testTourism() {
   const A = makeWorld({ storage, clock }); A.Meta.init(); A.placeNear('dock'); A.placeNear('solar'); A.advance(10 * MIN); A.Meta.save();
   const B = makeWorld({ storage, clock, extra: TOURISM_SRC }); B.Meta.init();
   const T = B.G('Tourism'), P = () => B.Meta.profile, TP = () => P().tourism;
-  check('tourism.js is on where the data has TOURISM, with five attractions', T.on === true && T.attractions.length === 5, { on: T.on, n: T.attractions.length });
+  check('tourism.js is on where the data has TOURISM, with five attractions (venues; heritage ones besides)', T.on === true && T.attractions.filter(a => !a.heritage).length === 5, { on: T.on, n: T.attractions.length });
   check('an old save gets profile.tourism with the defaults', TP() && TP().v === 1 && TP().told === 0 && TP().seen === 0 && Object.keys(TP().list).length === 0 && TP().bank === 0, TP());
   check('nothing else in the old save changes', strip(P()) === strip(A.Meta.profile));
   // a broken block is cleaned
-  const a0 = T.attractions[0].id, a1 = T.attractions[1].id;
+  // the first two venues with no level rule of their own (a lodging venue opens at level 5, 1223)
+  const i0 = T.attractions.findIndex(a => !a.needLevel && !a.heritage), i1 = T.attractions.findIndex((a, i) => i > i0 && !a.needLevel && !a.heritage);
+  const a0 = T.attractions[i0].id, a1 = T.attractions[i1].id;
   P().tourism = { v: 9, list: { [a0]: { lvl: 7, up: 2 }, atlantis: { lvl: 1 }, [a1]: { lvl: 0 } }, bank: -4, stats: null, reviews: [{ i: 999 }, 'x'], happy: 4 };
   B.Meta._fixup(P(), clock.now);
   check('fixup: unknown attractions and empty builds go, values are clamped', Object.keys(TP().list).join() === a0 && TP().list[a0].lvl === 3 && TP().list[a0].up === null && TP().bank === 0 && TP().happy === 1 && TP().reviews.length === 0 && TP().stats.built === 0, TP());
   P().tourism = null; B.Meta._fixup(P(), clock.now);
+  check('a town with no resort yet builds it in the eighth sector (1223), not beside the station', !T.rules.home || (TP().home === T.rules.home && T.home() === T.rules.home), TP().home);
+  TP().home = 'station';   // the rows below: today's resort, beside the station (a save from 1221 keeps it there until it moves)
 
   // locked until the best town level is 4: nothing shows, nothing is said
   const s = B.Sim.state; s.credits = 5e6;
@@ -2980,7 +2984,7 @@ function testTourism() {
   check('no stars and no liners with nothing built', T.stars() === 0 && TP().nextAt === 0 && T.view().guests === 0);
 
   // building: money (3 times the building it looks like) and goods, one at a time, a timer, skippable
-  const att0 = T.attractions[0], like0 = B.MODULES[att0.art], v0 = T.view().attractions[0];
+  const att0 = T.attractions[i0], like0 = B.MODULES[att0.art], v0 = T.view().attractions.find(x => x.id === a0);
   check('level 1 costs three times the building it looks like', v0.next.cost === Math.round(like0.cost * 3 / 50) * 50, { cost: v0.next.cost, like: like0.cost });
   for (const g in v0.next.goods.goods.reduce((o, x) => (o[x.good] = x.qty, o), {})) s.stock[g] = 1000;
   const cr0 = s.credits, stock0 = JSON.parse(JSON.stringify(s.stock));
@@ -2988,7 +2992,7 @@ function testTourism() {
   check('build(): pays money and goods and starts a 30-minute timer', b0.ok && s.credits === cr0 - v0.next.cost && v0.next.goods.goods.every(g => s.stock[g.good] === stock0[g.good] - g.qty) && TP().list[a0].up === 1 && TP().list[a0].readyAt === clock.now + 30 * MIN, { b0, paid: cr0 - s.credits });
   check('one build at a time', !T.canBuild(a1).ok && /busy/i.test(T.canBuild(a1).why), T.canBuild(a1));
   check('a push timer for the build, under a kind the push Worker knows', T.timers().some(x => x.kind === 'upgrade' && x.dueAt === TP().list[a0].readyAt));
-  const am0 = P().am = 500, sk = T.view().attractions[0].skipAM, k0 = T.skip(a0);
+  const am0 = P().am = 500, sk = T.view().attractions.find(x => x.id === a0).skipAM, k0 = T.skip(a0);
   check('skip(): the normal skip price in Antimatter finishes it', k0.ok && P().am === am0 - sk && TP().list[a0].lvl === 1 && TP().stats.built === 1, { k0, sk, am: P().am });
   check('one attraction: 1 star', T.stars() === 1 && TP().nextAt === clock.now + 30 * MIN);
 
@@ -3008,14 +3012,14 @@ function testTourism() {
   clock.now = mon; TP().at = mon; TP().nextAt = mon + 30 * MIN;
   check('Monday is not Tourist season; Friday to Sunday are', !T.season() && T.season() === false && (() => { const c = clock.now; clock.now = mon + 4 * DAY; const f = T.season(); clock.now = mon + 6 * DAY + 14 * HOUR; const su = T.season(); clock.now = mon + 7 * DAY; const m2 = T.season(); clock.now = c; return f && su && !m2; })());
   const pay3 = T.payOf(3), g3 = T.guestsOf(3);
-  check('a liner at 3 stars: 20 guests paying 12% of 30 minutes of town income', g3 === 20 && pay3 === Math.round(400 * 30 * 0.12), { pay3, g3 });
+  check('a liner at 3 stars: 20 guests paying 20% of 30 minutes of town income (1223: up from 12%)', g3 === 20 && pay3 === Math.round(400 * 30 * 0.2), { pay3, g3 });
   B.advance(30 * MIN + 1000);
   check('after 30 minutes a liner has called and paid into the bank', TP().liners === 1 && TP().bank === pay3 && TP().stats.guests === 20 && TP().reviews.length === 1, { liners: TP().liners, bank: TP().bank });
   const rv = T.view().reviews[0];
   check('its review is fixed text from the data, with the stars of the day', rv && typeof rv.text === 'string' && rv.text.length > 5 && rv.stars === 3);
   B.advance(24 * HOUR);
   const cap = T.capOf(3);
-  check('away a day: the bank stops at 8 hours of fees', TP().bank === cap && cap === Math.round(400 * 60 * 8 * 0.12), { bank: TP().bank, cap });
+  check('away a day: the bank stops at 8 hours of fees', TP().bank === cap && cap === Math.round(400 * 60 * 8 * 0.2), { bank: TP().bank, cap });
   check('a push timer for a full bank appears only while it is filling', !T.timers().some(x => x.id === 'resort:bank'));
   check('the badge counts a bank worth collecting', T.badge() === 1);
   const cr1 = s.credits, col = T.collect();
@@ -3025,27 +3029,28 @@ function testTourism() {
   // the season: Friday UTC
   clock.now = mon + 4 * DAY + 9 * HOUR; TP().at = clock.now; TP().nextAt = clock.now + 1000; TP().bank = 0;
   B.advance(2000);
-  check('Tourist season: half as many guests again, and their fees', T.guestsOf(3) === 30 && TP().bank === Math.round(400 * 30 * 0.12 * 1.5), { g: T.guestsOf(3), bank: TP().bank });
+  check('Tourist season: half as many guests again, and their fees', T.guestsOf(3) === 30 && TP().bank === Math.round(400 * 30 * 0.2 * 1.5), { g: T.guestsOf(3), bank: TP().bank });
   // a clock set back pays nothing twice
   const bank2 = TP().bank, lin2 = TP().liners; clock.now -= 6 * HOUR; B.Meta.tick(clock.now); clock.now += 6 * HOUR; B.Meta.tick(clock.now);
-  check('a clock set back and forward again pays nothing twice', TP().liners <= lin2 + 1 && TP().bank <= bank2 + Math.round(400 * 30 * 0.12 * 1.5), { liners: TP().liners - lin2, bank: TP().bank - bank2 });
+  check('a clock set back and forward again pays nothing twice', TP().liners <= lin2 + 1 && TP().bank <= bank2 + Math.round(400 * 30 * 0.2 * 1.5), { liners: TP().liners - lin2, bank: TP().bank - bank2 });
 
-  // balance: fees as a share of the town's bank income (RESORT.md: about 10 to 15% at 3 stars)
+  // balance: fees as a share of the town's bank income (1223, the owner's "lots of profit": 35% at 5 stars, 52% in season)
   const share = s3 => T.payOf(s3) * (60 / T.rules.linerMinutes) / (TP().ref * 60);
   clock.now = mon; const sh3 = share(3), sh5 = share(5), sh1 = share(1);
-  check('3 stars pay about 12% of the town\'s bank income, 5 stars 20%, 1 star 3%', near(sh3, 0.12, 0.005) && near(sh5, 0.2, 0.005) && near(sh1, 0.03, 0.005), { sh1, sh3, sh5 });
+  check('3 stars pay about 20% of the town\'s bank income, 5 stars 35%, 1 star 6%', near(sh3, 0.2, 0.005) && near(sh5, 0.35, 0.005) && near(sh1, 0.06, 0.005), { sh1, sh3, sh5 });
+  { const c = clock.now; clock.now = mon + 5 * DAY; const shs = share(5); clock.now = c; check('...and 5 stars in Tourist season about 52%', near(shs, 0.525, 0.006), shs); }
   // fees follow the town: the largest bank income seen, never less
   TP().ref = 0; B.Meta.tick(clock.now += 11e3);
   const live = B.Sim.totals().rate * B.Meta._rateBonus();
-  check('fees are reckoned from the town\'s bank income while the game runs', near(TP().ref, live, 0.01) || (live < T.rules.minRef && T.payOf(3) === Math.round(T.rules.minRef * 30 * 0.12)), { ref: TP().ref, live });
+  check('fees are reckoned from the town\'s bank income while the game runs', near(TP().ref, live, 0.01) || (live < T.rules.minRef && T.payOf(3) === Math.round(T.rules.minRef * 30 * 0.2)), { ref: TP().ref, live });
   const big = TP().ref; TP().ref = big + 1000; B.Meta.tick(clock.now += 11e3);
   check('... and never fall when the town reads lower (a young region)', TP().ref === big + 1000);
 
   // no Math.random: two seeds, the same resort
   const run = seed => {
     const W2 = makeWorld({ clock: { now: START }, seed, extra: TOURISM_SRC }); W2.Meta.init(); const T2 = W2.G('Tourism'), p = W2.Meta.profile;
-    p.sectors[p.activeSector].level = 4; p.tourism.ref = 300; W2.Sim.state.credits = 1e7;
-    for (const a of T2.attractions) { for (const g in a.goods) W2.Sim.state.stock[g] = 999; T2.build(a.id); W2.advance(13 * HOUR); }
+    p.sectors[p.activeSector].level = 4; p.tourism.home = 'station'; p.tourism.ref = 300; W2.Sim.state.credits = 1e7;
+    for (const a of T2.attractions) { if (a.needLevel) p.sectors[p.activeSector].level = a.needLevel; for (const g in a.goods) W2.Sim.state.stock[g] = 999; T2.build(a.id); W2.advance(13 * HOUR); }
     W2.advance(3 * DAY);
     return JSON.stringify({ t: p.tourism, credits: Math.round(W2.Sim.state.credits) });
   };
@@ -3059,6 +3064,207 @@ function testTourism() {
   // a game without tourism.js keeps the block as it is
   const D2 = makeWorld({ storage, clock }); D2.Meta.init();
   check('a game without tourism.js leaves profile.tourism alone', JSON.stringify(D2.Meta.profile.tourism) === JSON.stringify(C.Meta.profile.tourism));
+}
+
+// ============================================================ the sector specialties (SPECIALTY.md; js/specialty.js)
+// specialty.js loads as an extra file here only (as tourism.js): every section above and the pacing bots run without it.
+const SPECIALTY_SRC = (() => { const f = path.join(ROOT, 'specialty.js'); return fs.existsSync(f) ? [{ f: 'specialty.js', code: fs.readFileSync(f, 'utf8') }] : null; })();
+function testSpecialty() {
+  sec('Specialties: the data, the save, opening with the sector, building, the bank, the tend tap, Collect all, balance');
+  if (!SPECIALTY_SRC) { console.log('  (no specialty.js here: skipped)'); return; }
+  // a game without the SPECIALTY block: off, and every hook a no-op
+  const noData = SOURCES.map(x => x.f === 'data2.js' ? { f: x.f, code: x.code.replace(/\nconst SPECIALTY = [\s\S]*$/, '\n') } : x);
+  const N = makeWorld({ sources: noData, extra: SPECIALTY_SRC }); N.Meta.init();
+  const SN = N.G('Specialty');
+  check('a game without SPECIALTY: off, every hook a no-op, the save untouched', SN.on === false && SN.works() === null && SN.timers().length === 0 && SN.badge() === 0 && SN.collectAll() === 0 && !('specialty' in N.Meta.profile));
+
+  const storage = makeStorage(), clock = { now: Date.UTC(2026, 11, 14, 9, 0, 0) };
+  const A = makeWorld({ storage, clock }); A.Meta.init(); A.placeNear('dock'); A.placeNear('solar'); A.advance(10 * MIN); A.Meta.save();
+  const W = makeWorld({ storage, clock, extra: SPECIALTY_SRC }); W.Meta.init();
+  const SP = W.G('Specialty'), GOODS = W.G('GOODS'), p = W.Meta.profile, s = W.Sim.state, X = sid => p.specialty.list[sid];
+  const works = SP.sectors.filter(id => !SP.specs[id].resort);
+  check('every sector has its specialty: seven works and the resort in the eighth', SP.on && SP.sectors.length === 8 && works.length === 7 && !!SP.specs.aurelia && SP.specs.aurelia.resort === true, SP.sectors);
+  check('each works has five parts, each drawn from a building of the game, and a tend line', works.every(id => SP.specs[id].parts.length === 5 && SP.specs[id].parts.every(a => !!W.MODULES[a.like || a.art]) && SP.specs[id].tend.length > 3));
+  check('its product is goods of the game', works.every(id => Object.keys(SP.specs[id].goods).length > 0 && Object.keys(SP.specs[id].goods).every(g => !!GOODS[g])));
+  const shareSum = works.reduce((a, id) => a + SP.specs[id].share, 0);
+  check('the mine earns 8% of bank income at full, the works 6%, the others 5%: all seven about 39%', SP.specs.kessler.share === 0.08 && SP.specs.marrow.share === 0.06 && near(shareSum, 0.39, 0.005), shareSum);
+  check('an old save gets profile.specialty with the defaults, nothing else changes', p.specialty && p.specialty.v === 1 && Object.keys(p.specialty.list).length === 0 && (() => { const o = JSON.parse(JSON.stringify(p)), q = JSON.parse(JSON.stringify(A.Meta.profile)); for (const x of [o, q]) { delete x.specialty; delete x.savedAt; delete x.lastSeenAt; for (const id in x.sectors) for (const k in x.sectors[id].cells) delete x.sectors[id].cells[k].at; } return JSON.stringify(o) === JSON.stringify(q); })());
+  // a broken block is cleaned
+  const K = SP.specs.kessler, k0 = K.parts[0].id, k1 = K.parts[1].id, g0 = Object.keys(K.goods)[0];
+  p.specialty = { v: 3, ref: -5, known: { atlantis: 1, kessler: 'x' }, fresh: { home: 1 }, list: { kessler: { parts: { [k0]: { lvl: 9 }, nope: { lvl: 1 }, [k1]: { lvl: 0 } }, bank: -3, goods: { [g0]: -1, fish: 4 }, stats: null }, aurelia: {}, atlantis: {} } };
+  W.Meta._fixup(p, clock.now);
+  check('fixup: unknown sectors, parts and goods go, empty builds go, values are clamped', Object.keys(X('kessler').parts).join() === k0 && X('kessler').parts[k0].lvl === 3 && X('kessler').bank === 0 && X('kessler').goods[g0] === 0 && !('fish' in X('kessler').goods) && !p.specialty.list.aurelia && !p.specialty.list.atlantis && Object.keys(p.specialty.known).length === 0 && Object.keys(p.specialty.fresh).length === 0, p.specialty);
+  p.specialty = null; W.Meta._fixup(p, clock.now);
+
+  // only where the sector is owned
+  s.credits = 5e7; W.record('specialty');
+  W.Meta.tick(clock.now += 2000);
+  check('a sector not owned: no works, nothing to build, no badge, no push', !SP.open('kessler') && SP.works('kessler') === null && !SP.canBuild('kessler', k0).ok && SP.badge() === 0 && SP.timers().length === 0);
+  p.unlocked.push('kessler');
+  check('owned (and, here, no ladder): the works may be built; nothing is earned with nothing standing', SP.open('kessler') && SP.canBuild('kessler', k0).ok && SP.rateOf('kessler') === 0 && SP.works('kessler').slots.length === 5);
+  // building: three times the building it is drawn from, goods, a 30-minute timer, one at a time, skippable
+  const v0 = SP.view('kessler').parts[0], like = W.MODULES[K.parts[0].art];
+  check('level 1 costs three times the building it is drawn from', v0.next.cost === Math.round(like.cost * 3 / 50) * 50, { cost: v0.next.cost, like: like.cost });
+  for (const g of v0.next.goods.goods) s.stock[g.good] = 1000;
+  const cr0 = s.credits, b0 = SP.build('kessler', k0);
+  check('build(): pays money and goods and starts a 30-minute timer', b0.ok && s.credits === cr0 - v0.next.cost && X('kessler').parts[k0].up === 1 && X('kessler').parts[k0].readyAt === clock.now + 30 * MIN, b0);
+  check('one build at a time in a specialty', !SP.canBuild('kessler', k1).ok && /busy/i.test(SP.canBuild('kessler', k1).why));
+  check('a push timer for the build, under a kind the push Worker knows', SP.timers().some(x => x.kind === 'upgrade' && x.dueAt === X('kessler').parts[k0].readyAt));
+  p.am = 500; const sk = SP.view('kessler').parts[0].skipAM, k = SP.skip('kessler', k0);
+  check('skip(): the normal skip price in Antimatter finishes it', k.ok && p.am === 500 - sk && X('kessler').parts[k0].lvl === 1 && X('kessler').stats.built === 1, k);
+
+  // the bank: a share of the best bank income, in proportion to the levels standing
+  p.specialty.ref = 1200; const sx = X('kessler'); sx.bank = 0; sx.goods = {}; sx.at = clock.now; sx.tendAt = 0;
+  const rate1 = SP.rateOf('kessler');
+  check('one part at level 1: 1/15 of the mine\'s 8% of bank income', near(rate1, 1200 * 0.08 / 15, 1e-9), rate1);
+  W.advance(HOUR);
+  check('an hour away: an hour of output, money and goods', near(sx.bank, rate1 * 60, 0.5) && Object.keys(K.goods).every(g => near(sx.goods[g], K.goods[g] * 1, 0.01)), { bank: sx.bank, goods: sx.goods });
+  W.advance(2 * DAY);
+  const cap = SP.capOf('kessler');
+  check('away two days: the bank stops at 8 hours', near(sx.bank, cap, 0.5) && near(cap, rate1 * 60 * 8, 1), { bank: sx.bank, cap });
+  check('a bank worth collecting counts on the badge', SP.badge() === 1);
+  const st0 = W.Sim.totals(), room = st0.storage - st0.stockTotal, crA = s.credits, col = SP.collect('kessler');
+  check('collect(): the money becomes credits and the goods go into stock as far as storage holds them', col.ok && col.money === Math.floor(cap) && s.credits === crA + col.money && Object.values(col.goods).reduce((a, b) => a + b, 0) <= Math.max(0, room), { col, room });
+  // the tend tap: +25% for 24 hours, never less than 100%, nothing lost
+  sx.bank = 0; sx.at = clock.now;
+  const t1 = SP.tend('kessler');
+  check('tend(): free, in good order for 24 hours', t1.ok && sx.tendAt === clock.now && SP.view('kessler').good && !SP.view('kessler').canTend);
+  check('a second tend while in good order does nothing', !SP.tend('kessler').ok && sx.stats.tends === 1);
+  W.advance(HOUR);
+  check('in good order: +25% an hour', near(sx.bank, rate1 * 60 * 1.25, 0.5), sx.bank);
+  sx.bank = 0; clock.now = sx.tendAt + 22 * HOUR; sx.at = clock.now; W.advance(4 * HOUR);
+  check('across the end of good order: 2 hours at 125%, 2 at 100%', near(sx.bank, rate1 * 60 * (2 * 1.25 + 2), 0.5), sx.bank);
+  sx.bank = 0; sx.at = clock.now; W.advance(HOUR);
+  check('after it: exactly 100%, never less', near(sx.bank, rate1 * 60, 0.5) && !SP.view('kessler').good && SP.view('kessler').canTend, sx.bank);
+  sx.bank = cap * 1.1; W.advance(HOUR);
+  check('a bank over the cap (good order ran out) keeps what it holds', near(sx.bank, cap * 1.1, 0.01));
+  // the clock
+  sx.bank = 0; const atC = sx.at; SP.settle('kessler', clock.now - 3 * DAY);
+  check('a clock set back: nothing comes in, the latest moment counted stays', sx.bank === 0 && sx.at === atC);
+  SP.settle('kessler', clock.now + MIN);
+  check('...and forward again: only the minute past it', near(sx.bank, rate1, 0.05), sx.bank);
+  // Collect all: every open specialty's bank
+  p.unlocked.push('sable');
+  const S2 = SP.specs.sable; for (const a of S2.parts) for (const g in a.goods) s.stock[g] = 9999;
+  SP.build('sable', S2.parts[0].id); W.advance(31 * MIN);
+  X('sable').bank = 0; X('sable').at = clock.now; sx.bank = 0; sx.at = clock.now; W.advance(2 * HOUR);
+  const want = Math.floor(X('sable').bank) + Math.floor(sx.bank), crB = s.credits, all = SP.collectAll();
+  check('Collect all empties every specialty\'s bank', all === want && s.credits === crB + want && X('sable').bank < 1 && sx.bank < 1, { all, want });
+
+  // the full mine: five parts at level 3, the whole 8%; its income is never part of the bank income it is reckoned from
+  const rate0 = W.Sim.totals().rate;
+  for (const a of K.parts) sx.parts[a.id] = { lvl: 3, up: null, readyAt: null, totalMs: 0 };
+  check('the full mine (15 levels) earns 8% of the best bank income', near(SP.rateOf('kessler'), 1200 * 0.08, 1e-9) && SP.levelsOf('kessler').lv === 15, SP.rateOf('kessler'));
+  check('no compounding: the town\'s bank income is the same with the specialty built', W.Sim.totals().rate === rate0, { rate0, now: W.Sim.totals().rate });
+  // the shares of every specialty at full, and the resort at five stars (DESIGN.md: about +75%; the owner's 35% for the resort)
+  const full = works.reduce((a, id) => a + SP.specs[id].share, 0), resort5 = 0.35;
+  check('every specialty at full and a five-star resort: about 74% on top of bank income, 91% in Tourist season, 98% tended', near(full + resort5, 0.74, 0.006) && near(full + resort5 * 1.5, 0.915, 0.006) && near(full * 1.25 + resort5, 0.8375, 0.006), { full, resort5 });
+  // no Math.random: two seeds, the same specialty
+  const run = seed => {
+    const W2 = makeWorld({ clock: { now: Date.UTC(2026, 11, 14, 9) }, seed, extra: SPECIALTY_SRC }); W2.Meta.init(); const S3 = W2.G('Specialty'), q = W2.Meta.profile;
+    q.unlocked.push('kessler'); q.specialty.ref = 500; W2.Sim.state.credits = 1e8;
+    for (const a of S3.specs.kessler.parts) { for (const g in a.goods) W2.Sim.state.stock[g] = 999; S3.build('kessler', a.id); W2.advance(13 * HOUR); if (a === S3.specs.kessler.parts[2]) S3.tend('kessler'); }
+    W2.advance(3 * DAY);
+    return JSON.stringify(q.specialty);
+  };
+  const r1 = run(1), r2 = run(99);
+  check('no Math.random in the specialties: two seeds give the same works', JSON.parse(r1).list.kessler.stats.built === 5 && r1 === r2);
+  // the save keeps it; a game without the file leaves it alone
+  W.Meta.save();
+  const C = makeWorld({ storage, clock, extra: SPECIALTY_SRC }); C.Meta.init();
+  check('saved and loaded: parts, bank and good order', JSON.stringify(C.Meta.profile.specialty.list.kessler.parts) === JSON.stringify(sx.parts) && C.Meta.profile.specialty.list.kessler.tendAt === sx.tendAt);
+  const D2 = makeWorld({ storage, clock }); D2.Meta.init();
+  check('a game without specialty.js leaves profile.specialty alone', JSON.stringify(D2.Meta.profile.specialty) === JSON.stringify(C.Meta.profile.specialty));
+
+  // the ladder: nothing in the first session; the system with three sectors (after colonies); one more a quiet session
+  if (LADDER_SRC) {
+    sec('Specialties and the ladder: three sectors, one card, then one specialty a quiet session, where the player is');
+    const L0 = makeWorld({ seed: 31, start: MON, extra: SPECIALTY_SRC.concat([LADDER_SRC]) }); L0.Meta.init();
+    const Lad = L0.G('Ladder'), S4 = L0.G('Specialty'), q = () => L0.Meta.profile, st = L0.Sim.state;
+    const session = () => { L0.clock.now += Lad.GAP_MS + MIN; const r = Lad.tick(L0.clock.now); S4.tick(L0.clock.now); return r; };
+    const tick = () => { L0.clock.now += MIN; const r = Lad.tick(L0.clock.now); S4.tick(L0.clock.now); return r; };
+    for (const id of ['sable', 'kessler']) q().unlocked.push(id);
+    const f1 = tick();
+    check('a first session with three sectors: nothing shows, no specialty is open', f1 === null && !S4.anyOpen() && S4.badge() === 0 && Lad.due('specialties'));
+    st.sector = 'kessler';                                        // the player is at the mine (only the reveal reads it)
+    const r1 = session();
+    check('the next session: the system\'s step, and the specialty of the sector the player is in', r1 === 'specialties' && S4.open('kessler') && !S4.open('home') && S4.badge() === true, { r1, known: q().specialty.known });
+    const k1 = tick();
+    check('nothing more that session', k1 === null && Object.keys(q().specialty.known).length === 1);
+    st.sector = 'home';
+    session();
+    check('a later quiet session in another owned sector: its specialty, with a dot and no card', S4.open('home') && q().specialty.fresh.home === 1 && Object.keys(q().specialty.known).length === 2);
+    st.sector = 'sable'; tick();
+    check('one a session: a second sector waits for the next', !S4.open('sable'));
+    session(); st.sector = 'home';
+    check('...and arrives in it', S4.open('sable'));
+    S4.seen('home'); S4.seen('kessler'); S4.seen('sable');
+    check('seen() clears the dots', q().specialty.fresh && Object.keys(q().specialty.fresh).length === 0 && S4.badge() !== true);
+  }
+}
+
+// ============================================================ the resort at Aurelia Gate (SPECIALTY.md; js/tourism.js, 1223)
+function testAurelia() {
+  sec('Aurelia Resort: only at the eighth sector, the level 5 hotel, the move card for today\'s resort, heritage, the Star Casino\'s words');
+  if (!TOURISM_SRC) { console.log('  (no tourism.js here: skipped)'); return; }
+  const W = makeWorld({ seed: 8, extra: TOURISM_SRC }); W.Meta.init(); W.placeNear('dock');
+  const T = W.G('Tourism'), p = W.Meta.profile, s = W.Sim.state, TP = () => p.tourism, home = T.rules.home;
+  if (!home) { console.log('  (no eighth sector here: skipped)'); return; }
+  check('a new town\'s resort belongs to the eighth sector', T.home() === home && TP().home === home);
+  for (const id in p.sectors) p.sectors[id].level = 4; W.Meta.tick(W.clock.now += 2000);
+  check('level 4 no longer opens it (that sector is not owned)', !T.unlocked() && T.wing() === null && !T.tell() && TP().told === 0);
+  p.unlocked.push(home); W.Meta.tick(W.clock.now += 2000);
+  check('owning the sector opens it: one "open" notice', T.unlocked() && TP().told > 0);
+  const lodge = T.attractions.find(a => a.needLevel), venue = T.attractions.find(a => !a.needLevel && !a.heritage);
+  s.credits = 1e8; for (const a of T.attractions) for (const g in a.goods) s.stock[g] = 9999;
+  const away = T.canBuild(venue.id);
+  check('elsewhere: every venue shows, none can be built ("Built only at ...")', !away.ok && away.there === true && T.wing() === null && T.view().here === false, away);
+  const sector = s.sector; s.sector = home;                       // at the eighth sector's station (only here() reads it)
+  check('there: the venues can be built and the wing stands', T.canBuild(venue.id).ok && T.wing() !== null && T.wing().slots.length === T.attractions.filter(a => !a.heritage).length);
+  if (lodge) {
+    const c5 = T.canBuild(lodge.id);
+    check(`the ${lodge.name} opens at station level 5 of that sector, and says so`, !c5.ok && c5.need === 5 && /level 5/.test(c5.why), c5);
+    p.sectors[home] = p.sectors[home] || {}; const lvWas = p.sectors[home].level; p.sectors[home].level = 5;
+    check('...and at level 5 it can be built', T.canBuild(lodge.id).ok);
+    p.sectors[home].level = lvWas || 1;
+    TP().list[lodge.id] = { lvl: 1, up: null, readyAt: null, totalMs: 0 };
+    check('one already standing is never locked again (its level 2)', T.canBuild(lodge.id).ok);
+    check('it counts double toward the levels the stars ask for', !lodge.double || T.nextStar().have.lv === 2);
+    delete TP().list[lodge.id];
+  }
+  s.sector = sector;
+  // heritage attractions: offered to nobody new
+  const her = T.attractions.filter(a => a.heritage);
+  if (her.length) check('heritage attractions are not offered to a new resort (not in the panel, not buildable)', her.every(a => !T.view().attractions.some(x => x.id === a.id) && !T.canBuild(a.id).ok));
+
+  // today's resort (a 1221 save with attractions built, level 4, the eighth sector not owned): stays where it is, earning
+  const O = makeWorld({ seed: 9, extra: TOURISM_SRC }); O.Meta.init();
+  const TO = O.G('Tourism'), po = O.Meta.profile, so = O.Sim.state;
+  for (const id in po.sectors) po.sectors[id].level = 4;
+  const ids = TO.attractions.slice(0, 3).map(a => a.id).concat(her.map(a => a.id));
+  po.tourism = { v: 1, told: O.clock.now - DAY, seen: 1, list: Object.fromEntries(ids.map((id, i) => [id, { lvl: i === 0 ? 2 : 1, up: null, readyAt: null, totalMs: 0 }])), bank: 500, ref: 400, happy: 0.6, liners: 12, at: O.clock.now, nextAt: O.clock.now + 30 * MIN, reviews: [{ i: 0, at: O.clock.now, stars: 3, n: 20 }] };
+  O.Meta._fixup(po, O.clock.now);
+  check('a save with a resort keeps it beside the station, open and earning as before', po.tourism.home === 'station' && TO.unlocked() && TO.here() && TO.wing() !== null && !TO.canMove());
+  if (her.length) check('...its heritage attractions stand and can still be levelled', her.every(a => TO.view().attractions.some(x => x.id === a.id && x.heritage) && (TO.canBuild(a.id).ok || /busy|Needs/.test(TO.canBuild(a.id).why))));
+  const before = JSON.stringify({ list: po.tourism.list, liners: po.tourism.liners, reviews: po.tourism.reviews, stars: TO.stars() }), bank0 = po.tourism.bank, pay0 = Math.round(400 * 30 * [0, 0.03, 0.07, 0.12, 0.16, 0.2][TO.stars()]);
+  check('the new shares only go up: every star count pays more than 1221 did', TO.payOf(TO.stars()) >= pay0 && [1, 2, 3, 4, 5].every(n => TO.rules.shares[n] > [0, 0.03, 0.07, 0.12, 0.16, 0.2][n]), { now: TO.payOf(TO.stars()), was: pay0 });
+  po.unlocked.push(home);
+  check('once it owns the eighth sector: the move is offered, once', TO.canMove() && TO.askMove() === true && TO.askMove() === false);
+  const mv = TO.move();
+  check('move(): free and instant, everything kept (attractions, levels, liners, reviews, stars, the bank)', mv.ok && po.tourism.home === home && JSON.stringify({ list: po.tourism.list, liners: po.tourism.liners, reviews: po.tourism.reviews, stars: TO.stars() }) === before && po.tourism.bank >= bank0 && !TO.canMove(), mv);
+  check('after the move the wing stands only at the eighth sector', TO.wing() === null && (so.sector = home, TO.wing() !== null));
+  so.sector = 'home';
+  O.Meta.save(); const O2 = makeWorld({ storage: O.storage, clock: O.clock, extra: TOURISM_SRC }); O2.Meta.init();
+  check('the move is kept in the save', O2.Meta.profile.tourism.home === home);
+
+  // the Star Casino's words (DESIGN.md): no betting words in its name, text or any review; an income venue like the others
+  const casino = T.attractions.find(a => a.id === 'casino');
+  if (casino) {
+    const bad = /\b(bets?|betting|wagers?|gambl\w*|stakes?|odds|jackpots?|win|wins|winning|lucky|luck|chance|slots?|poker|roulette|dice|cards?|chips?)\b/i;
+    const reviews = W.G('TOURISM').reviews.map(r => `${r.text} ${r.by || ''}`);
+    check('the Star Casino: its name from words.casino, and no betting word in its name, its text or any review', casino.name === (T.words.casino || casino.name) && !bad.test(casino.name) && !bad.test(casino.text) && reviews.every(r => !bad.test(r)), reviews.filter(r => bad.test(r)));
+    check('...and nothing random about it: no rules of its own, the same formula as every venue', Object.keys(casino).every(k => ['id', 'name', 'art', 'goods', 'text'].includes(k)));
+  }
 }
 
 // ============================================================ colonies-v3: lands, areas, specialties, six colonies (COLONIES-V3.md)
@@ -3262,7 +3468,7 @@ async function testReview1221() {
       const C2 = R2.G('Colonies'), T2 = R2.G('Tourism'), q = R2.Meta.profile;
       for (const id in q.sectors) q.sectors[id].level = 4;
       q.colonies.list = C2.sites.slice(0, 3).map((l, i) => ({ site: l.id, status: 'settled', lvl: 3, at: R2.clock.now, foundedAt: R2.clock.now + i, suppliedUntil: R2.clock.now + 48 * HOUR, eventAt: R2.clock.now + 40 * HOUR }));
-      R2.Meta._fixup(q, R2.clock.now); q.tourism.ref = 0;
+      R2.Meta._fixup(q, R2.clock.now); q.tourism.ref = 0; q.tourism.home = 'station';   // today's resort, open at level 4
       T2.tick(R2.clock.now += 20e3);
       const want = R2.Sim.totals().rate * R2.Meta._rateBonus() / C2.rateBonus();
       check('the resort\'s fee base leaves the colony bonus out', C2.rateBonus() > 1.1 && near(q.tourism.ref, Math.round(want * 100) / 100, 0.02), { ref: q.tourism.ref, want, col: C2.rateBonus() });
@@ -3283,7 +3489,8 @@ function testLadder() {
   const p = () => M.profile;
   const at = W.G('Ladder.STEPS').map(e => Object.keys(e.at).map(k => k + ':' + e.at[k]).join(','));
   check('every step names one rank, level or sector count, and no two entries share a step', W.G('Ladder.STEPS').every(e => Object.keys(e.at).length === 1) && new Set(at).size === at.length, at);
-  check('the ladder keeps the owner\'s levels: colonies need level 3, the resort 4, leagues 5', JSON.stringify(W.G('Ladder.STEPS').filter(e => ['colonies', 'resort', 'leagues'].includes(e.id)).map(e => (e.also && e.also.level) || e.at.level)) === '[3,4,5]');
+  check('the ladder keeps the owner\'s steps: colonies need level 3, the resort the eighth sector (1223), leagues level 5', JSON.stringify(W.G('Ladder.STEPS').filter(e => ['colonies', 'resort', 'leagues'].includes(e.id)).map(e => (e.also && e.also.level) || e.at.level || 's' + e.at.sectors)) === '[3,"s8",5]');
+  check('specialties: three sectors, after colonies, new since 1221', (() => { const e = W.G('Ladder.STEPS').find(x => x.id === 'specialties'); return !!e && e.at.sectors === 3 && (e.needs || []).includes('colonies') && e.since > 1221; })());
   const lvl = n => { W.Sim.state.level = n; for (const id in p().sectors) p().sectors[id].level = Math.max(p().sectors[id].level || 1, n); };
   const rank = n => { p().rank.level = n; p().rank.xp = W.RANKS[n - 1].xp; };
   const session = () => { W.clock.now += Lad.GAP_MS + MIN; return Lad.tick(W.clock.now); };
@@ -3370,7 +3577,8 @@ function testLadder() {
   const R9 = oldSave(304, 9, 3, 3);
   check('a 1221 save at rank 9 keeps the same, and not the Resort (level 4) or leagues (level 5) it never reached', same(R9.shown, R6.shown) && !R9.sx.shown.resort && !R9.sx.shown.leagues, R9.shown);
   const L5 = oldSave(305, 10, 5, 3);
-  check('a 1221 save at level 5 keeps every system, the Resort and leagues included', same(L5.shown, ALL), L5.shown);
+  const OLD = ALL.filter(id => !W3.G('Ladder.STEPS').find(e => e.id === id).since);   // systems 1221 had (specialties are new: a card later, as for anyone)
+  check('a 1221 save at level 5 keeps every system 1221 had, the Resort and leagues included', same(L5.shown, OLD), L5.shown);
   for (const [name, o] of [['rank 2', R2], ['rank 3', R3], ['rank 6', R6], ['rank 9', R9], ['level 5', L5]]) {
     const got = []; for (let i = 0; i < 4; i++) { o.Wx.clock.now += o.Lx.GAP_MS + MIN; const x = o.Lx.tick(o.Wx.clock.now); if (x) got.push(x); }
     check(`the ${name} save: no card or dot for what it had, not a first session, and only steps it had not reached come later`, Object.keys(o.sx.fresh).length === 0 && !o.Lx.firstSession() && got.every(id => !o.shown.includes(id)), got);
@@ -3419,6 +3627,7 @@ function testLadder() {
   tests.push(testReview1221);
   tests.push(testLadder);   // the unlock ladder (LADDER.md): js/ladder.js   // release 1221 review fixes
   tests.push(testTourism);   // the resort (RESORT.md): js/tourism.js
+  tests.push(testSpecialty, testAurelia);   // the sector specialties and the resort at Aurelia Gate (SPECIALTY.md): js/specialty.js, js/tourism.js
   tests.push(testColoniesV3);   // colonies-v3: lands, areas, specialties (COLONIES-V3.md)
   for (const t of tests) {
     try { await t(); } catch (e) { results.fail++; results.failures.push(`${t.name}: threw ${e && e.stack}`); console.log(`  THREW ${e && e.stack}`); }
