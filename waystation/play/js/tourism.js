@@ -18,13 +18,22 @@
 // before: Tourism.on is false and every hook is a no-op. Time: Meta.now(), as build timers use, so liners keep coming
 // while the game is closed. No Math.random here: a seeded test run must not change course because this file exists.
 //
+// Specialties (SPECIALTY.md, 1223): the resort is the specialty of the eighth sector (TOURISM.rules.home, 'aurelia'). A town
+// founded now builds it only there, once it owns that sector (and the ladder has shown it); a save that already had today's
+// resort (built, told, or at level 4 under 1221's rules) keeps it beside the station, earning as before, until it owns that
+// sector and moves it (move(): free, instant, everything kept). Up to five venues; an attraction marked heritage (a resort
+// built before the venues were named) stands and earns for whoever built it and is not offered to anyone else. A venue
+// with needLevel opens at that level of the home sector's station (an attraction already built is never locked again; a
+// resort still beside the station keeps 1221's rule and builds it without the wait);
+// one marked double counts twice toward the levels the stars ask for.
+//
 // Exports (global): Tourism
 // ============================================================
 'use strict';
 
 const Tourism = (() => {
   const D = typeof TOURISM !== 'undefined' && TOURISM && Array.isArray(TOURISM.attractions) && TOURISM.attractions.length ? TOURISM : null;
-  const off = { on: false, fixup() { }, tick() { }, timers() { return []; }, badge() { return 0; }, unlocked() { return false; }, wing() { return null; }, tell() { return false; } };
+  const off = { on: false, fixup() { }, tick() { }, timers() { return []; }, badge() { return 0; }, unlocked() { return false; }, wing() { return null; }, tell() { return false; }, canMove() { return false; }, askMove() { return false; }, home() { return ''; } };
   if (!D) return off;
 
   const MIN = 60e3, HOUR = 3600e3, DAY = 86400e3;
@@ -37,7 +46,7 @@ const Tourism = (() => {
     costMul: 3,                  // level 1 costs this many times the building it looks like (its `like`)
     levelCostMul: [2, 5],        // level 2 and 3: this many times the level 1 cost (as buildings)
     goodsMul: [1, 2, 4],         // its goods at level 1, 2 and 3
-    shares: [0, 0.03, 0.07, 0.12, 0.16, 0.2],   // fees as a share of the town's bank income, by stars
+    shares: [0, 0.06, 0.12, 0.2, 0.28, 0.35],   // fees as a share of the town's bank income, by stars (1223: up from 3/7/12/16/20%)
     guests: [0, 8, 14, 20, 26, 32],             // guests a liner brings, by stars
     seasonMul: 1.5,              // Tourist season: guests and fees
     seasonDays: [4, 5, 6],       // Friday, Saturday and Sunday (Monday 0, UTC)
@@ -45,7 +54,9 @@ const Tourism = (() => {
     // a star for each step met, in order: different attractions, their levels together, happiness (0 to 1)
     stars: [{ n: 1, lv: 1, happy: 0 }, { n: 2, lv: 2, happy: 0 }, { n: 3, lv: 4, happy: 0.4 }, { n: 4, lv: 8, happy: 0.55 }, { n: 5, lv: 13, happy: 0.7 }],
     reviews: 6,                  // the reviews the panel keeps
+    home: 'aurelia',             // the sector the resort belongs to (1223); a game without that sector keeps it beside the station
   }, D.rules || {});
+  if (typeof SECTORS === 'undefined' || !SECTORS || !SECTORS[R.home]) R.home = '';
   const W = Object.assign({
     title: 'Resort', place: 'resort', guests: 'guests', guest: 'guest', liner: 'Liner', liners: 'liners',
     bank: 'Guest fees', season: 'Tourist season', seasonText: 'Every weekend: half as many guests again.',
@@ -53,8 +64,13 @@ const Tourism = (() => {
     levelLine: 'The Resort opens: tap the new wing.',
     arrived: '{liner} arrived: {n} {guests}', bankFull: 'The Resort: guest fees are full', built: '{name} is ready',
     empty: 'Build an attraction and liners start to come.',
+    moveTitle: 'Move the {title} to {place}', moveText: 'Free and instant. Every attraction, level, star, review and the fees in the bank come with it.',
+    moveYes: 'Move it', buildThere: 'Built only at {place}', heritage: 'Heritage',
   }, D.words || {});
-  const ATTR = D.attractions.filter(a => a && typeof a.id === 'string' && typeof a.name === 'string').slice(0, 5);
+  // the venues (at most five) and the heritage attractions (at most two) a resort built before the venues were named keeps
+  const isAttr = a => a && typeof a.id === 'string' && typeof a.name === 'string';
+  const ATTR = D.attractions.filter(a => isAttr(a) && !a.heritage).slice(0, 5).concat(D.attractions.filter(a => isAttr(a) && a.heritage).slice(0, 2))
+    .map(a => (a.id === 'casino' && typeof W.casino === 'string' && W.casino ? Object.assign({}, a, { name: W.casino }) : a));   // the casino's sign is one word in data (words.casino)
   const BY = {}; for (const a of ATTR) BY[a.id] = a;
   const REVIEWS = (Array.isArray(D.reviews) ? D.reviews : []).filter(r => r && typeof r.text === 'string');
 
@@ -69,6 +85,10 @@ const Tourism = (() => {
 
   // ---------------------------------------------------------------- the save (profile.tourism), defaults only
   const fresh = () => ({ v: 1, told: 0, seen: 0, list: {}, bank: 0, at: 0, nextAt: 0, liners: 0, ref: 0, happy: 0, reviews: [], stats: { built: 0, levels: 0, liners: 0, guests: 0, collected: 0, collects: 0 } });
+  const bestOf = p => { let L = 1; if (p && isObj(p.sectors)) for (const id in p.sectors) L = Math.max(L, num(p.sectors[id] && p.sectors[id].level, 1)); return L; };
+  // the mirror (1223 review): every venue also stands under keep, the same object, so a stale 1221 tab (whose fixup deletes
+  // venues it does not know and leaves keep alone) or a rollback never destroys one: the next load here takes it back
+  function mirror(T) { if (T && isObj(T.list) && isObj(T.keep)) for (const id in T.list) T.keep[id] = T.list[id]; }
   // Called from Meta._fixup on every load, import and cloud pull. A save from before the resort gets the defaults; what is
   // there is cleaned so nothing below doubts it. Nothing else in the profile changes.
   function fixup(p, t) {
@@ -81,24 +101,56 @@ const Tourism = (() => {
     if (!isObj(T.stats)) T.stats = F.stats;
     for (const k in F.stats) T.stats[k] = Math.max(0, Math.floor(num(T.stats[k])));
     if (!isObj(T.list)) T.list = {};
+    // T.keep: venues this copy of the game does not know (a newer release's, or a save from one), kept exactly as they were
+    // and never counted here, so an older tab or a rollback never destroys them; a copy that knows one takes it back
+    // (1223: and every venue this copy knows is mirrored there, mirror() below, for the 1221 tabs that know no keep)
+    if (!isObj(T.keep)) T.keep = {};
+    for (const id of Object.keys(T.keep)) {
+      const x = T.keep[id];
+      if (!isObj(x)) { delete T.keep[id]; continue; }
+      if (BY[id]) { if (!isObj(T.list[id])) T.list[id] = x; delete T.keep[id]; }
+    }
     for (const id of Object.keys(T.list)) {
       const x = T.list[id];
-      if (!BY[id] || !isObj(x)) { delete T.list[id]; continue; }
+      if (!isObj(x)) { delete T.list[id]; continue; }
+      if (!BY[id]) { T.keep[id] = x; delete T.list[id]; continue; }
       x.lvl = Math.max(0, Math.min(3, Math.floor(num(x.lvl))));
       x.up = x.up == null ? null : Math.max(1, Math.min(3, Math.floor(num(x.up, x.lvl + 1))));
       if (x.up != null && x.up <= x.lvl) x.up = null;
       x.readyAt = x.up == null ? null : num(x.readyAt, t);
       x.totalMs = x.up == null ? 0 : Math.max(0, num(x.totalMs));
-      if (x.lvl === 0 && x.up == null) delete T.list[id];   // a build that lost its timer and never stood: nothing was there
+      if (x.lvl === 0 && x.up == null) { delete T.list[id]; delete T.keep[id]; }   // a build that lost its timer and never stood: nothing was there
     }
     if (!Array.isArray(T.reviews)) T.reviews = [];
     T.reviews = T.reviews.filter(r => isObj(r) && Number.isInteger(r.i) && r.i >= 0 && r.i < REVIEWS.length).slice(0, R.reviews)
       .map(r => ({ i: r.i, at: Math.max(0, num(r.at)), stars: Math.max(1, Math.min(5, Math.floor(num(r.stars, 1)))), n: Math.max(0, Math.floor(num(r.n))) }));
     if (T.bank > 0 && T.ref <= 0) T.bank = 0;
+    // where the resort stands (1223): 'station' (beside the station, in every sector: today's resort, kept where it is) or the
+    // home sector. Decided once: a save with any resort evidence (built, told, or level 4 under 1221's rules) keeps it beside
+    // the station until it moves; every other town builds it in the home sector.
+    if (T.home !== 'station' && T.home !== R.home) T.home = !R.home || Object.keys(T.list).length > 0 || T.told > 0 || bestOf(p) >= R.unlockLevel ? 'station' : R.home;
+    // decided with what stands: attractions standing (built by a 1221 or 1222 tab beside the station) while the town does
+    // not own the home sector keep the resort beside the station, where they were built and earn
+    const standing = Object.keys(T.list).some(id => T.list[id].lvl >= 1 || T.list[id].up != null);
+    if (R.home && T.home === R.home && standing && !(Array.isArray(p.unlocked) && p.unlocked.includes(R.home))) T.home = 'station';
+    for (const k of ['moved', 'asked']) T[k] = Math.max(0, num(T[k]));
+    mirror(T);
   }
 
   // ---------------------------------------------------------------- reading the rules
-  function open() { const p = Meta.profile; return !!p && Meta.bestLevel() >= R.unlockLevel; }
+  // the unlock ladder (ladder.js, LADDER.md): the resort comes on its own step (the eighth sector), one new system a session
+  // a resort beside the station (today's) opens at level 4; one in the home sector once the town owns that sector
+  const ladderOk = () => typeof Ladder === 'undefined' || !Ladder || !Ladder.on || Ladder.ok('resort');
+  const owns = id => { const p = Meta.profile; return !!p && Array.isArray(p.unlocked) && p.unlocked.includes(id); };
+  const homeOf = () => { const T = P(); return T && T.home === R.home && R.home ? R.home : 'station'; };
+  function open() { const p = Meta.profile; if (!p) return false; const h = homeOf(); return (h === 'station' ? Meta.bestLevel() >= R.unlockLevel : owns(h)) && ladderOk(); }
+  // the player is where the resort is: anywhere for one beside the station, in the home sector otherwise
+  const here = () => { const h = homeOf(); return h === 'station' || !!(Sim.state && Sim.state.sector === h); };
+  const placeName = () => { const h = homeOf(), d = h !== 'station' ? SECTORS[h] : (R.home ? SECTORS[R.home] : null); return d ? d.name : ''; };
+  // the station level a venue's needLevel is measured at: the home sector's (the best level for a resort beside the station)
+  const homeLevel = () => { const p = Meta.profile, h = homeOf(); if (!p) return 1; return h === 'station' ? Meta.bestLevel() : num(p.sectors && p.sectors[h] && p.sectors[h].level, 1); };
+  // the move to the home sector: offered to a resort beside the station once the town owns that sector
+  function canMove() { const T = P(); return !!T && !!R.home && T.home === 'station' && owns(R.home) && open(); }
   const levelOf = id => { const T = P(), x = T && T.list[id]; return x ? x.lvl : 0; };
   const costBase = a => { const like = typeof MODULES !== 'undefined' && MODULES[a.like || a.art]; return num(a.cost, like ? like.cost * R.costMul : 3000); };
   const costOf = (a, toLvl) => Math.round(costBase(a) * (toLvl <= 1 ? 1 : R.levelCostMul[Math.min(1, toLvl - 2)]) / 50) * 50;
@@ -112,7 +164,7 @@ const Tourism = (() => {
   // what makes the stars: different attractions standing, their levels together, happiness
   function counts() {
     const T = P(); let n = 0, lv = 0;
-    if (T) for (const id in T.list) { const x = T.list[id]; if (x.lvl >= 1) { n++; lv += x.lvl; } }
+    if (T) for (const id in T.list) { const x = T.list[id]; if (x.lvl >= 1) { n++; lv += x.lvl * (BY[id] && BY[id].double ? 2 : 1); } }
     return { n, lv };
   }
   function starsOf(c, happy) { let s = 0; for (const st of R.stars) { if (c.n >= st.n && c.lv >= st.lv && happy >= st.happy) s++; else break; } return s; }
@@ -218,6 +270,9 @@ const Tourism = (() => {
     if (!a || !T || !s) return { ok: false, why: 'Unknown attraction' };
     if (!open()) return { ok: false, why: `Opens at station level ${R.unlockLevel}` };
     const lvl = levelOf(id); if (lvl >= 3) return { ok: false, why: 'Top level' };
+    if (lvl < 1 && a.heritage && !(T.list[id] && T.list[id].up != null)) return { ok: false, why: 'Not offered' };
+    if (lvl < 1 && num(a.needLevel) > 1 && homeOf() !== 'station' && homeLevel() < a.needLevel) return { ok: false, why: `Opens at station level ${a.needLevel}`, need: a.needLevel };
+    if (!here()) return { ok: false, why: fill(W.buildThere, { place: placeName() }), there: true };
     const b = busy(); if (b) return { ok: false, why: b === id ? 'Building now' : `Builders busy: ${BY[b].name}` };
     const to = lvl + 1, bill = goodsBill(goodsOf(a, to)), total = costOf(a, to) + bill.money;
     if (s.credits < total) return { ok: false, why: `Needs ${Fmt0(total)} credits`, cost: total, bill };
@@ -228,12 +283,15 @@ const Tourism = (() => {
     const out = { open: open(), need: R.unlockLevel, words: W, rules: R, stars: s, next: nextStar(), count: c, season: season(t), seasonEdge: seasonEdge(t),
       bank: T ? Math.floor(T.bank) : 0, cap: capOf(Math.max(1, s)), full: s >= 1 && T && T.bank >= capOf(s) - 0.5,
       nextAt: T && s >= 1 ? T.nextAt : 0, guests: guestsOf(s, t), pay: payOf(s, t), perHour: Math.round(payOf(s, t) * 60 / R.linerMinutes), happy: T ? T.happy : 0,
-      liners: T ? T.liners : 0, totalGuests: T ? T.stats.guests : 0, busy: busy(), attractions: [], reviews: [] };
+      liners: T ? T.liners : 0, totalGuests: T ? T.stats.guests : 0, busy: busy(), attractions: [], reviews: [],
+      home: homeOf(), here: here(), place: placeName(), canMove: canMove() };
     for (const a of ATTR) {
       const x = T && T.list[a.id], lvl = x ? x.lvl : 0, up = x && x.up != null ? x.up : null, to = lvl < 3 && up == null ? lvl + 1 : null;
+      if (a.heritage && lvl < 1 && up == null) continue;   // heritage: only for whoever built it
       out.attractions.push({ id: a.id, a, lvl, up, readyAt: x && x.readyAt, totalMs: x ? x.totalMs : 0,
         skipAM: x && x.readyAt != null && x.readyAt > t ? Meta.skipCost(x.readyAt - t) : 0,
-        next: to ? { lvl: to, cost: costOf(a, to), goods: goodsBill(goodsOf(a, to)), ms: buildMs(to) } : null, can: to ? canBuild(a.id) : { ok: false } });
+        next: to ? { lvl: to, cost: costOf(a, to), goods: goodsBill(goodsOf(a, to)), ms: buildMs(to) } : null, can: to ? canBuild(a.id) : { ok: false },
+        heritage: !!a.heritage, need: lvl < 1 && num(a.needLevel) > 1 && homeOf() !== 'station' ? a.needLevel : 0 });
     }
     if (T) for (const r of T.reviews) { const rv = REVIEWS[r.i]; if (rv) out.reviews.push({ text: rv.text, by: rv.by || '', stars: r.stars, at: r.at, n: r.n }); }
     return out;
@@ -246,7 +304,7 @@ const Tourism = (() => {
     s.credits -= chk.cost; Sim.earn(-chk.cost, 'resort'); Meta._syncWallet();
     for (const g of chk.bill.goods) s.stock[g.good] -= g.have;
     settle(t);                                            // the liners so far at the stars there were
-    const x = T.list[id] || (T.list[id] = { lvl: 0, up: null, readyAt: null, totalMs: 0 });
+    const x = T.list[id] || (T.list[id] = { lvl: 0, up: null, readyAt: null, totalMs: 0 }); mirror(T);
     x.up = chk.to; x.totalMs = buildMs(chk.to); x.readyAt = t + x.totalMs;
     Meta._dirty(); emit('building', { id, lvl: chk.to }); Sim.emit('change'); Meta.save();
     return { ok: true, cost: chk.cost, ms: x.totalMs };
@@ -274,6 +332,16 @@ const Tourism = (() => {
   }
   // the first open of the panel clears the "new" dot
   function seen() { const T = P(); if (T && !T.seen) { T.seen = now(); Meta._dirty(); } }
+  // move today's resort to the home sector: free, instant, the same save (levels, bank, stars, reviews carry)
+  function move() {
+    if (!canMove()) return { ok: false, why: 'Nothing to move' };
+    const T = P(), t = now(); settle(t);
+    T.home = R.home; T.moved = t; T.asked = T.asked || t;
+    Meta._dirty(); emit('moved', { home: R.home }); Sim.emit('change'); Meta.save();
+    return { ok: true, home: R.home };
+  }
+  // the one card that offers the move: true the one time it may show
+  function askMove() { const T = P(); if (!T || T.asked || !canMove()) return false; T.asked = now(); Meta._dirty(); return true; }
 
   // ---------------------------------------------------------------- hooks the rest of the game calls
   // notify.js: under kinds the push Worker already knows (no Worker change)
@@ -295,14 +363,16 @@ const Tourism = (() => {
   }
   // engine/resort.js: what stands on the wing (only once open)
   function wing() {
-    const T = P(); if (!T || !open()) return null;
-    return { slots: ATTR.map(a => { const x = T.list[a.id]; return { id: a.id, art: a.art, lvl: x ? x.lvl : 0, building: !!(x && x.up != null), name: a.name }; }),
-      stars: stars(), look: D.look || {}, liners: T.liners, full: badge() === 1, title: W.title };
+    const T = P(); if (!T || !open() || !here()) return null;
+    const show = ATTR.filter(a => !a.heritage || (T.list[a.id] && (T.list[a.id].lvl >= 1 || T.list[a.id].up != null)));
+    return { slots: show.map(a => { const x = T.list[a.id]; return { id: a.id, art: a.art, lvl: x ? x.lvl : 0, building: !!(x && x.up != null), name: a.name }; }),
+      stars: stars(), look: D.look || {}, liners: T.liners, full: badge() === 1, title: W.title, home: homeOf(), tour: ATTR.some(a => a.tour && T.list[a.id] && T.list[a.id].lvl >= 1) };
   }
   const liveStats = () => { const T = P(), st = (T && T.stats) || {}; return { built: st.built | 0, liners: st.liners | 0, collects: st.collects | 0 }; };
 
   Sim.on('tourism', () => Meta._dirty());
   return { on: true, rules: R, words: W, attractions: ATTR, unlocked: open, open, fixup, tick, settle, tell, seen, view, stars, nextStar, season, canBuild, build, skip, collect, timers, badge, wing, liveStats,
+    home: homeOf, here, canMove, move, askMove,
     // for the checks (sim-test): the fee and guests at a star count now
     payOf: s => payOf(s, now()), guestsOf: s => guestsOf(s, now()), capOf };
 })();

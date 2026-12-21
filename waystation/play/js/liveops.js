@@ -57,6 +57,9 @@ const LiveOps = (() => {
 
   // ---------------------------------------------------------------- tuning: every number a player meets
   const UNLOCK_RANK = 2;                       // the calendar opens with the first promotion, after the tour
+  // The unlock ladder (ladder.js, LADDER.md): the calendar, then later its season track, sprint races and the medal shop, each
+  // only once the ladder has shown it (never in a first session, one new thing a session). Without ladder.js: as before.
+  const ladderOk = id => typeof Ladder === 'undefined' || !Ladder || !Ladder.on || Ladder.ok(id);
   const TASK_EVENT_PTS = 5;                    // a themed-day task claimed adds this to the week's event points
   const STEP_PTS = 35, STEPS = 30;             // the season track: 30 steps of 35 points (a player who plays every day ends it in the month's last week)
   const PTS = { task: 10, chest: 10, milestone: 15, build: 2, win: 3 };   // season points per source
@@ -313,7 +316,7 @@ const LiveOps = (() => {
   const TRIAL_MS = 3 * DAY;
   const SHOP_PRICE = { trial: 15, livery: 60, drive: 12 };   // income: 6 + 6 per hour
   const INCOME_HOURS = [2, 3, 4];
-  const shopOpen = () => battlesOpen() && typeof Battle.addMedals === 'function' && unlocked();
+  const shopOpen = () => battlesOpen() && typeof Battle.addMedals === 'function' && unlocked() && ladderOk('medals');
   function trialCandidates() {
     if (packsOn()) { try { return Packs.list().filter(x => !Packs.owned(x.id)).map(x => ({ kind: 'pack', id: x.id, name: x.name })); } catch (e) { return []; } }
     const lv = baseLiveries();
@@ -525,7 +528,7 @@ const LiveOps = (() => {
   }
 
   // ---------------------------------------------------------------- progress, bonuses and points from play
-  function unlocked() { const p = profile(); return !!p && ((p.rank && p.rank.level) || 1) >= UNLOCK_RANK; }
+  function unlocked() { const p = profile(); return !!p && ((p.rank && p.rank.level) || 1) >= UNLOCK_RANK && ladderOk('events'); }
   function measure(D, c, i) {
     const task = taskOf(D, i);
     if (task.key === 'stars') { try { return battles() && typeof Battle.daily === 'function' ? num(Battle.daily().stars) : 0; } catch (e) { return 0; } }   // battle.js counts the UTC day's stars itself
@@ -629,8 +632,8 @@ const LiveOps = (() => {
     if (D) { D.goals.forEach((g, i) => { if (!D.claimed[i] && D.prog[i] >= g) add(claimTask(i, true)); }); if (!D.chest && D.claimed.every(Boolean)) add(claimChest(true)); }
     milestones().forEach((m, i) => { if (m.reached && !m.claimed) add(claimMilestone(i, true)); });
     const M = L.month;
-    if (M) for (let s = 1; s <= STEPS; s++) if (!M.claimed[s - 1] && M.pts >= s * STEP_PTS) add(claimStep(s, true));
-    if (M && hasPass(M.key)) for (let s = 1; s <= STEPS; s++) if (!M.prem[s - 1] && M.pts >= s * STEP_PTS) add(claimPass(s, true));
+    if (M && ladderOk('season')) for (let s = 1; s <= STEPS; s++) if (!M.claimed[s - 1] && M.pts >= s * STEP_PTS) add(claimStep(s, true));
+    if (M && ladderOk('season') && hasPass(M.key)) for (let s = 1; s <= STEPS; s++) if (!M.prem[s - 1] && M.pts >= s * STEP_PTS) add(claimPass(s, true));
     if (sprintReady()) add(claimSprint(true));
     if (out.n) done(false);
     return out;
@@ -687,7 +690,7 @@ const LiveOps = (() => {
   }
   const ordinal = n => n + (n % 10 === 1 && n % 100 !== 11 ? 'st' : n % 10 === 2 && n % 100 !== 12 ? 'nd' : n % 10 === 3 && n % 100 !== 13 ? 'rd' : 'th');
   const prizeOf = r => (r && r.done && r.prog > 0 ? SPRINT_PRIZES[Math.max(1, Math.min(SPRINT_PRIZES.length, r.place)) - 1] : null);
-  function sprintReady() { const L = profile() && profile().liveops, r = L && L.sprint && L.sprint.run; return !!(r && r.done && !r.claimed && prizeOf(r) && unlocked()); }
+  function sprintReady() { const L = profile() && profile().liveops, r = L && L.sprint && L.sprint.run; return !!(r && r.done && !r.claimed && prizeOf(r) && unlocked() && ladderOk('sprint')); }
   function claimSprint(quiet) {
     const L = profile() && profile().liveops, s = L && L.sprint, r = s && s.run; if (!r || !r.done || r.claimed) return null;
     r.claimed = 1;
@@ -700,7 +703,7 @@ const LiveOps = (() => {
   function settleSprint() { return sprintReady() && claimSprint(true) ? 1 : 0; }
   function canSprint(t) {
     t = t || now();
-    const L = profile() && profile().liveops; if (!L || !unlocked()) return { ok: false, why: 'locked' };
+    const L = profile() && profile().liveops; if (!L || !unlocked() || !ladderOk('sprint')) return { ok: false, why: 'locked' };
     const s = L.sprint, r = s && s.run;
     if (r && !r.done) return { ok: false, why: 'running' };
     if (s && s.key === dayKey(t) && s.starts >= SPRINT.perDay) return { ok: false, why: 'used' };
@@ -720,7 +723,7 @@ const LiveOps = (() => {
   }
   // the Events tab's race card
   function sprint() {
-    const L = profile() && profile().liveops; if (!L) return null;
+    const L = profile() && profile().liveops; if (!L || !ladderOk('sprint')) return null;
     const t = now(), s = L.sprint, r = s && s.run, key = dayKey(t), used = s && s.key === key ? s.starts : 0;
     const out = { perDay: SPRINT.perDay, left: Math.max(0, SPRINT.perDay - used), hours: SPRINT.ms / 3600e3, goal: sprintGoal(townLevel()), prizes: SPRINT_PRIZES, caps: CAPS.sprint,
       paid: s ? Object.assign({}, s.paid) : ledger(), resetsAt: dayStart(t) + DAY, can: canSprint(t), run: null };
@@ -742,8 +745,8 @@ const LiveOps = (() => {
     D.goals.forEach((g, i) => { if (!D.claimed[i] && D.prog[i] >= g) n++; });
     if (!D.chest && D.claimed.every(Boolean)) n++;
     n += milestones().filter(m => m.reached && !m.claimed).length;
-    if (M) for (let s = 1; s <= STEPS; s++) if (!M.claimed[s - 1] && M.pts >= s * STEP_PTS) n++;
-    if (M && hasPass(M.key)) for (let s = 1; s <= STEPS; s++) if (!M.prem[s - 1] && M.pts >= s * STEP_PTS) n++;
+    if (M && ladderOk('season')) for (let s = 1; s <= STEPS; s++) if (!M.claimed[s - 1] && M.pts >= s * STEP_PTS) n++;
+    if (M && ladderOk('season') && hasPass(M.key)) for (let s = 1; s <= STEPS; s++) if (!M.prem[s - 1] && M.pts >= s * STEP_PTS) n++;
     if (sprintReady()) n++;
     return n;
   }

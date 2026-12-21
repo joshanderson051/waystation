@@ -716,7 +716,8 @@ const Panels = {
       }
       if (typeof Battle !== 'undefined' && Battle.on && typeof BattlePanel !== 'undefined' && BattlePanel.buildShelf) {   /*bt:build*/ // the Defences shelf: pieces that guard against raids (ui/battle-panel.js)
         // UX 1219: before battles open the shelf folds to its heading, like a locked tier; once open it stands open
-        const bs = BattlePanel.buildShelf(), m = !Battle.unlocked() && bs.match(/^<h3 class="[^"]*"[^>]*>([\s\S]*?)<\/h3>/);
+        // the unlock ladder (ladder.js, LADDER.md): no shelf at all before battles open (no locked teaser)
+        const bs = Battle.unlocked() ? BattlePanel.buildShelf() : '', m = false;
         if (!m) h += bs;
         else {
           const isOpen = openT.has('def');
@@ -814,10 +815,10 @@ const Panels = {
       // A6.3: the 512 render as a 160px hero with the name over its lower edge; the static card is the fallback
       const heroImg = Art.img('modules', lvlArtId(m.id, lvl), 150, { alt: d.name, eager: true });   /*lv:hero*/
       // Look inside (ui/interiors.js): the module's cutaway at this level, for the modules that have one
-      const look = typeof Interiors !== 'undefined' && Interiors.has(m.id) ? `<div class="actions mod-look"><button type="button" class="btn" data-act="interior" data-interior="${esc(m.id)}" data-lvl="${lvl}">${icon('eye', 14)}<span>Look inside</span></button></div>` : '';
+      const look = typeof Interiors !== 'undefined' && (typeof Ladder === 'undefined' || !Ladder.on || Ladder.ok('interiors')) && Interiors.has(m.id) ? `<div class="actions mod-look"><button type="button" class="btn" data-act="interior" data-interior="${esc(m.id)}" data-lvl="${lvl}">${icon('eye', 14)}<span>Look inside</span></button></div>` : '';
       // theme packs (ui/collection.js): this module alone, or the whole station. Its button sits with Look inside, under
       // the picture, both before the description
-      /*pk*/ const dress = typeof Packs !== 'undefined' && Packs.on() && Panels.collection ? `<div class="actions mod-look"><button type="button" class="btn" data-act="dress">${icon('rep', 14)}<span>Change its look</span></button></div>` : '';
+      /*pk*/ const dress = typeof Packs !== 'undefined' && Packs.on() && Panels.collection && (typeof Ladder === 'undefined' || !Ladder.on || Ladder.ok('collection')) ? `<div class="actions mod-look"><button type="button" class="btn" data-act="dress">${icon('rep', 14)}<span>Change its look</span></button></div>` : '';
       let h = heroImg
         ? `<div class="mod-hero" data-fam="${famOf(m.id)}">${heroImg}<div class="mod-hero-cap"><div class="name">${esc(d.name)} ${lvlTicks(lvl)}</div><div class="card-side"><div class="cost">${Fmt.n(Sim.costOf(m.id, s))}</div>${pips(d.power)}</div></div></div>${look}${dress}<p class="mod-desc">${esc(d.desc)}</p>`
         : `<div class="card bcard static" data-mod="${m.id}" data-fam="${famOf(m.id)}"><i class="spine"></i>${plate(m.id, 24)}<div class="card-main"><div class="name">${esc(d.name)} ${lvlTicks(lvl)}</div><div class="desc wrap">${esc(d.desc)}</div></div>` +
@@ -1033,7 +1034,7 @@ const Panels = {
 
   // ---------------------------------------------------------- Expeditions (4.6, 5.2)
   expeditions(host, ctx) {
-    /*col:tabs*/ const col = typeof Colonies !== 'undefined' && Colonies.on && typeof ColonyPanel !== 'undefined';   // a Colonies tab (ui/colonies.js)
+    /*col:tabs*/ const col = typeof Colonies !== 'undefined' && Colonies.on && (typeof Colonies.unlocked !== 'function' || Colonies.unlocked()) && typeof ColonyPanel !== 'undefined';   // a Colonies tab (ui/colonies.js), only once colonies are open (the unlock ladder: no locked tab)
     let tab = 'voyages';
     const F = frame(host, { id: 'expeditions', title: 'Expeditions', sub: '', tabs: col ? ColonyPanel.tabs() : null, tab }, ctx), sig = {};
     const render = () => {
@@ -1568,6 +1569,8 @@ const Panels = {
       h += shelf('Notifications', null, { hue: 'var(--ice)' });
       h += notifyRows() + offersRow();
       /*op*/ if (typeof OfferPop !== 'undefined' && OfferPop.available()) h += sw('offerPop', !OfferPop.isOff(), 'Store offers', 'A notice about one Store offer at a level-up or a new region, or a one-time offer, at most once a day');
+      // js/stats.js (STATS.md): anonymous usage counts, on unless switched off here, Do Not Track or Global Privacy Control
+      /*st*/ if (typeof Stats !== 'undefined') h += sw('stats', !st.noStats && !Stats.privacyOff(), 'Anonymous usage counts', Stats.privacyOff() ? 'Off: this browser asks sites not to track it.' : 'Daily counts of which panels are opened, with no name, account or device id. Helps us improve the game.', { disabled: Stats.privacyOff() });
       h += shelf('Save data', null, { hue: 'var(--amber)' });
       h += `<div class="actions"><button type="button" class="btn" data-act="export">${icon('export', 14)}<span>Export save</span></button><button type="button" class="btn" data-act="import">${icon('import', 14)}<span>Import save</span></button><button type="button" class="btn" data-act="restore">${icon('reroll', 14)}<span>Restore purchases</span></button></div>`;
       // the text box only once Export or Import is pressed (UX 1219: a shorter Settings)
@@ -1609,6 +1612,7 @@ const Panels = {
       if (sw) {
         const id = sw.dataset.switch, on = !sw.classList.contains('on');
         if (id === 'offerPop') { if (typeof OfferPop !== 'undefined') OfferPop.setOff(!on); ctx.sound.click(); sig.st = ''; render(); return; }
+        if (id === 'stats') { if (sw.disabled) return; ctx.ui.setSetting('noStats', !on); ctx.sound.click(); sig.st = ''; render(); return; }
         if (id === 'offersPush') {
           if (sw.disabled || typeof Gate === 'undefined') return;
           const p = on ? Gate.offers.allow() : Gate.offers.stop();   // allow() runs inside the click: the system prompt needs the gesture

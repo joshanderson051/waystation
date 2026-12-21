@@ -114,6 +114,7 @@ const Meta = {
     if (typeof LiveOps !== 'undefined' && LiveOps.on) LiveOps.fixup(p, now);   /*lo:fixup*/ // the live-ops calendar (liveops.js): profile.liveops, defaults only
     if (typeof Puzzle !== 'undefined' && Puzzle.on) Puzzle.fixup(p, now);   /*pz:fixup*/ // the landmark puzzle (puzzle.js): profile.puzzle, defaults only
     if (typeof Tourism !== 'undefined' && Tourism.on) Tourism.fixup(p, now);   /*rs:fixup*/ // the resort (tourism.js): profile.tourism, defaults only
+    if (typeof Specialty !== 'undefined' && Specialty.on) Specialty.fixup(p, now);   /*sp:fixup*/ // the sector specialties (specialty.js): profile.specialty, defaults only
     return p;
   },
 
@@ -856,6 +857,11 @@ const Meta = {
   // May `key` (resort, leagues, colonies, packs) be told this session? true unless a grown save has not yet reached its turn.
   newsTurn(key) {
     const p = this.profile; if (!p) return true;
+    // the unlock ladder (ladder.js, LADDER.md) paces the Resort and leagues itself; other news (colony areas, building packs)
+    // never shares a session with a system the ladder has just shown
+    if (typeof Ladder !== 'undefined' && Ladder && Ladder.on) {
+      try { if (key === 'resort' || key === 'leagues') return Ladder.ok(key); if (!Ladder.quietSession() && Ladder.lastShown() !== ({ colonies: 'colonies', packs: 'collection' })[key]) return false; } catch (e) { /* as before */ }
+    }
     const r = p.news && typeof p.news === 'object' ? p.news : this._newsSession(p, this.now());
     if (!r || !r.vet) return true;
     const need = key === 'colonies' ? (Number(r.lvl) >= 5 ? 3 : 2) : NEWS_LADDER[key] || 1;
@@ -1510,6 +1516,7 @@ const Meta = {
     if (typeof Battle !== 'undefined' && Battle.on) Battle.tick(now);   /*bt:tick*/ // training, the season, results still to send
     if (typeof LiveOps !== 'undefined' && LiveOps.on) LiveOps.tick(now);   /*lo:tick*/ // the themed day, the weekly event, the season track (liveops.js)
     if (typeof Tourism !== 'undefined' && Tourism.on) Tourism.tick(now);   /*rs:tick*/ // attractions, liners, guest fees (tourism.js)
+    if (typeof Specialty !== 'undefined' && Specialty.on) Specialty.tick(now);   /*sp:tick*/ // the sector specialties: builds, output, good order (specialty.js)
     if (typeof Puzzle !== 'undefined' && Puzzle.on) Puzzle.tick(now);   /*pz:tick*/ // the picture of the week: pieces from play (puzzle.js)
     if (now - a.lastSave >= TIMERS.AUTOSAVE_MS) this.save(now);
   },

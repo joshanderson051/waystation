@@ -196,7 +196,8 @@ const Colonies = (() => {
     const p = Meta.profile; if (!p) return { level: 1, regions: 1 };
     return { level: Meta.bestLevel(), regions: (p.unlocked || []).length };
   }
-  function open() { const r = realm(); return r.level >= R.unlockLevel && r.regions >= R.unlockRegions; }
+  // the unlock ladder (ladder.js, LADDER.md): colonies come on their own step (the second region, the town at level 3)
+  function open() { const r = realm(); return r.level >= R.unlockLevel && r.regions >= R.unlockRegions && (typeof Ladder === 'undefined' || !Ladder || !Ladder.on || Ladder.ok('colonies')); }
   const MAX_SLOTS = R.slotLevels.length + R.slotExtra.length;
   function slots() { if (!open()) return 0; const r = realm(); return R.slotLevels.filter(l => r.level >= l).length + R.slotExtra.filter(e => r.level >= e.level && r.regions >= e.regions).length; }
   // what the next slot wants, in words
@@ -213,9 +214,12 @@ const Colonies = (() => {
     return p.unlocked.length >= need ? { ok: true } : { ok: false, why: `Needs ${need} sectors open` };
   }
   // v3: an area is open when its land's first site is (area 1), or when the area before it has a colony at level 2
+  // the unlock ladder (ladder.js, LADDER.md): second areas come at rank 7, third areas at rank 9 (depth for the late game)
+  const areaShown = k => typeof Ladder === 'undefined' || !Ladder || !Ladder.on || (k >= 2 ? Ladder.ok('area3') : Ladder.ok('area2'));
   function areaOpen(site) {
     const k = IDX[site.id] || 0, land = LAND[site.id] || site;
     if (!k) return siteOpen(land, SITES.indexOf(land));
+    if (!areaShown(k)) return { ok: false, why: '', held: true };
     const prev = AREAS[land.id][k - 1], c = P(), x = c && c.list.find(y => y.site === prev.id);
     return x && x.status === 'settled' && x.lvl >= R.areaOpensAt ? { ok: true } : { ok: false, why: fill(W.moreAreas, { name: prev.name }) };
   }
@@ -271,7 +275,7 @@ const Colonies = (() => {
           // v3: a new area of the land, once, as one line in the log (no popup) and the "new" dot on the tab
           if (was < R.areaOpensAt && x.lvl >= R.areaOpensAt) {
             const land = LAND[x.site], nx = land && AREAS[land.id][(IDX[x.site] || 0) + 1];
-            if (nx && !c.list.some(y => y.site === nx.id)) {
+            if (nx && !c.list.some(y => y.site === nx.id) && areaShown((IDX[x.site] || 0) + 1)) {
               c.fresh = Math.max(c.fresh || 0, t);
               if (Sim.state) Sim.log(fill(W.newArea, { land: landName(land), area: nx.name }), 'good');
               emit('area', { site: nx.id, land: land.id });

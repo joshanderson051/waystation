@@ -1957,6 +1957,9 @@ body[data-motion="reduced"] #condition::before, body[data-motion="reduced"] #con
   .cele-wrap { top: calc(var(--sb-h) + 10px); height: auto; width: calc(100% - 20px); }
   .cele-band { padding: 12px 14px 14px; }
   .collect-fab { bottom: calc(var(--dock-h) + 12px); min-height: 48px; }
+  /* release 1222: an open panel sheet (not peeking) or a sheet covers the map, so Collect all hides with it; before, it peeked out
+     between the sheet and a notice card (the fort tab at 360x560) as a sliver too small to tap */
+  body[data-panel]:not([data-peek]) .collect-fab, body[data-sheet] .collect-fab { display: none; }
   #toasts .toast:not(:last-child) { display: none; }
 }
 
@@ -2139,6 +2142,8 @@ button.qol-row:hover .qol-lbl, button.qol-row:focus-visible .qol-lbl { color: va
    outside them may style a .bt- class. The fight screen (ui/battle-view.js) has a section of its own.
    ========================================================================== */
 body:not([data-battle]) .rail-btn[data-panel="battle"] { display: none; }
+/* the unlock ladder (js/ladder.js) marks body[data-collection] once the Collection has been shown: no button before it */
+body:not([data-collection]) .rail-btn[data-panel="collection"] { display: none; }
 :root { --bt-team: var(--rose); }
 .bt-panel .panel-tabs { overflow-x: auto; scrollbar-width: none; }
 .bt-panel .panel-tabs::-webkit-scrollbar { display: none; }

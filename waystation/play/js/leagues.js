@@ -85,9 +85,10 @@ const Leagues = (() => {
   }
 
   // ---------------------------------------------------------------- pacing: hidden until the station is grown
-  function unlocked() { const M = meta(); try { return !!(M && typeof M.bestLevel === 'function' && M.bestLevel() >= UNLOCK_LEVEL); } catch (e) { return false; } }
+  // the unlock ladder (ladder.js, LADDER.md): leagues come on their own step (level 5), never with another new system
+  function unlocked() { const M = meta(); try { return !!(M && typeof M.bestLevel === 'function' && M.bestLevel() >= UNLOCK_LEVEL) && (typeof Ladder === 'undefined' || !Ladder || !Ladder.on || Ladder.ok('leagues')); } catch (e) { return false; } }
   // a save made in this page's session is a first session: no card then (the dot and the row are enough)
-  const firstSession = () => { const M = meta(); return !!(M && M.profile && Number(M.profile.createdAt) >= SESSION_T0 - 60e3); };
+  const firstSession = () => { if (typeof Ladder !== 'undefined' && Ladder && Ladder.on && Ladder.firstSession()) return true; const M = meta(); return !!(M && M.profile && Number(M.profile.createdAt) >= SESSION_T0 - 60e3); };
   function introRec() {
     const M = meta(); if (!M || M.newer) return null;
     const p = M.profile; if (p.leagueIntro !== undefined && !isObj(p.leagueIntro)) return null;

@@ -139,6 +139,7 @@ const Notify = (() => {
     }
     if (typeof Colonies !== 'undefined' && Colonies.on) out.push(...Colonies.timers());   /*col:push*/ // under kinds the push Worker knows (colonies.js)
     if (typeof Tourism !== 'undefined' && Tourism.on) out.push(...Tourism.timers());   /*rs:push*/ // under kinds the push Worker knows (tourism.js)
+    if (typeof Specialty !== 'undefined' && Specialty.on) out.push(...Specialty.timers());   /*sp:push*/ // the same kinds (specialty.js)
     if (testAt && now - testAt < TEST_WINDOW_MS) out.push({ id: 'test', kind: 'test', title: 'Test notification', dueAt: testAt });
     const visible = !all && hasDoc() && document.visibilityState === 'visible';
     const horizon = now + (visible ? NEAR_MS : 1000);

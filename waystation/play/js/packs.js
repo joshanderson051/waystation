@@ -520,6 +520,7 @@ const Packs = (() => {
   // mark gets its pack quietly) and whenever a rank or a daily reward comes in.
   function checkRewards(quiet) {
     const m = meta(); if (!m || !on()) return;
+    if (typeof Ladder !== 'undefined' && Ladder && Ladder.on && !Ladder.ok('collection')) quiet = true;   // the Collection not shown yet (ladder.js): the pack waits there quietly
     const rank = (m.profile.rank && m.profile.rank.level) || 1, streak = (m.profile.daily && m.profile.daily.streak) || 0;
     for (const p of list()) {
       const e = p.earn; if (!e || owned(p.id)) continue;

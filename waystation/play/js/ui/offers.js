@@ -180,7 +180,9 @@ const OfferPop = (() => {
   const level = () => { try { return Math.floor(Number(Sim.state.level) || 1); } catch (e) { return 1; } };
   // FEEL-1215: the visit in which this town was founded is its player's first session: no notice in it. A save brought
   // from the cloud keeps its own founding time, so a player on a new device is not new.
-  const firstSession = () => { try { const p = Meta.profile; return !!(p && Number(p.createdAt) >= T0 - 60e3); } catch (e) { return false; } };
+  const firstSession = () => { try { if (typeof Ladder !== 'undefined' && Ladder && Ladder.on && Ladder.firstSession()) return true; const p = Meta.profile; return !!(p && Number(p.createdAt) >= T0 - 60e3); } catch (e) { return false; } };
+  // the unlock ladder (ladder.js): no notice for ten minutes after a new system has been shown, so a level-up brings one new thing
+  const ladderNew = () => { try { return typeof Ladder !== 'undefined' && !!Ladder && Ladder.on && Ladder.recent(10 * 60e3); } catch (e) { return false; } };   // = QUIET_MS below
   let hushed = false;   // the welcome-back screen opened this visit (OfferPop.hush): it stays a visit without selling
   const busy = () => {
     try {
@@ -204,6 +206,7 @@ const OfferPop = (() => {
     if (api._minPlayMs > 0 && firstSession()) return 'first-session';
     if (s.lossAt && now - s.lossAt < RULES.afterLossMs && now >= s.lossAt) return 'after-a-loss';
     if (hushed && !asked) return 'welcome-back';
+    if (!asked && api._minPlayMs > 0 && ladderNew()) return 'something-new';
     if (asked) { if (shortThisVisit) return 'one-a-visit'; }
     else {
       if (trigger === 'levelup' && level() < RULES.minLevel) return 'too-early';
@@ -348,9 +351,16 @@ const OfferPop = (() => {
     return { shown: true, offer: p.offer.id, isNew: p.isNew };
   }
   // a moment that came while something was open (a battle's result sheet, a panel) waits for the town to be clear again
-  const later = (trigger, n = 0) => setTimeout(() => {
-    consider(trigger).then(res => { if (res && !res.shown && BUSY.has(res.why) && n < RULES.retries) later(trigger, n + 1); }, () => { /* the store's own trouble */ });
-  }, n ? RULES.retryMs : RULES.delayMs);
+  // A moment refused because the unlock ladder just showed something new comes back once, when the quiet time is over.
+  const QUIET_MS = 10 * 60e3;
+  const quietLeft = () => { try { const t = typeof Ladder !== 'undefined' && Ladder && typeof Ladder.since === 'function' ? Ladder.since() : Infinity; return Math.max(0, QUIET_MS - t); } catch (e) { return 0; } };
+  const later = (trigger, n = 0, wait) => setTimeout(() => {
+    consider(trigger).then(res => {
+      if (!res || res.shown) return;
+      if (BUSY.has(res.why) && n < RULES.retries) later(trigger, n + 1);
+      else if (res.why === 'something-new' && n < RULES.retries) later(trigger, RULES.retries, quietLeft() + 2000);   // once
+    }, () => { /* the store's own trouble */ });
+  }, wait != null ? wait : n ? RULES.retryMs : RULES.delayMs);
   // The player tapped something they cannot pay for in the premium currency: the toast that says so offers the Store, and
   // (once a visit) the notice names an offer that brings some. Answers what consider answers.
   function short() { return consider('short'); }

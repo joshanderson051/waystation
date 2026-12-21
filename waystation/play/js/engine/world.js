@@ -435,7 +435,9 @@ const EngineWorld = (() => {
     S.station = cells.length ? { x0, y0, x1, y1 } : null;
     const gc = [ISO.toWorld(0, 0), ISO.toWorld(S.cols, 0), ISO.toWorld(S.cols, S.rows), ISO.toWorld(0, S.rows)];
     S.gridBox = { x0: Math.min(...gc.map(p => p.x)), y0: Math.min(...gc.map(p => p.y)), x1: Math.max(...gc.map(p => p.x)), y1: Math.max(...gc.map(p => p.y)) };
-    CAM.setStation(typeof EngineResort !== 'undefined' && EngineResort.frame ? EngineResort.frame(S.station, s) : S.station, S.gridBox);   /*rs:frame*/ // the resort wing is framed with the station (engine/resort.js)
+    // the resort wing is framed with the station (engine/resort.js)   /*rs:frame*/
+    const framed = typeof EngineResort !== 'undefined' && EngineResort.frame ? EngineResort.frame(S.station, s) : S.station;
+    CAM.setStation(typeof EngineSpecialty !== 'undefined' && EngineSpecialty.frame ? EngineSpecialty.frame(framed, s) : framed, S.gridBox);   /*sp:frame*/ // and the specialty works (engine/specialty.js)
     const stationKey = S.station ? [x0, y0, x1, y1, S.cols, S.rows].join(',') : '';
     if (stationKey !== S.stationKey) { S.stationKey = stationKey; EngineSpace.setStation(); }
 

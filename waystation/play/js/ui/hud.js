@@ -1360,7 +1360,8 @@ const UI = {
     const lgOn = typeof Leagues !== 'undefined' && Leagues.visible && Leagues.visible();
     const lgRow = lgOn ? `<button type="button" class="more-row" data-league="1" style="--hue:var(--amber)"><span class="more-ic">${icon('people', 22)}</span><span class="more-lbl">League</span>${Leagues.isNew && Leagues.isNew() ? '<span class="rail-badge amber dot"></span>' : ''}<span class="more-chev">${icon('chevron-right', 16)}</span></button>` : '';
     const more = PANEL_DEFS.filter(p => MORE_PANELS.includes(p.id));
-    const rows = colRow + more.filter(p => p.id === 'resort').map(panelRow).join('') + lgRow + more.filter(p => p.id !== 'resort').map(panelRow).join('');
+    const isOpen = p => !(typeof p.locked === 'function' && p.locked());   // a panel the unlock ladder holds back (ladder.js) has no row yet
+    const rows = colRow + more.filter(p => p.id === 'resort' && isOpen(p)).map(panelRow).join('') + lgRow + more.filter(p => p.id !== 'resort' && isOpen(p)).map(panelRow).join('');
     Overlays.sheet({ id: 'more', hue: 'amber', html: `<div class="sheet-kicker">Bridge</div><h2 class="sheet-title">More</h2><div class="more-grid">${rows}</div>`, actions: [] });
     const grid = $('#sheet .more-grid');
     if (grid) grid.addEventListener('click', e => { if (e.target.closest('[data-colonies]')) { Overlays.closeSheet(); if (typeof ColonyPanel !== 'undefined') ColonyPanel.show(); return; } if (e.target.closest('[data-league]')) { Overlays.closeSheet(); if (typeof Leagues !== 'undefined') Leagues.open(this); return; } const b = e.target.closest('[data-go]'); if (!b) return; Overlays.closeSheet(); this.openPanel(b.dataset.go); });

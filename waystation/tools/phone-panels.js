@@ -6,12 +6,13 @@
 //   start the server:  MSYS_NO_PATHCONV=1 node waystation/serve.js --port 8791 --base waystation
 //   run:               node tools/phone-panels.js [baseUrl] [outDir] [WxH,WxH,...]
 //     baseUrl default http://localhost:8791/waystation/   outDir default play/dev/shots
-//     sizes default 320x568,360x640,375x667,375x812,430x932,568x320,667x375,812x375
+//     sizes default 320x568,360x560,360x640,375x667,375x812,430x932,568x320,667x375,812x375
+//   PP_LIST=1 prints the name of every screen audited (to compare two branches' counts)
 // Exits 1 when any size has a problem. A localhost page cannot reach the live account service (/presence): that console
 // error is left out.
 const puppeteer = require('puppeteer-core');
 const fs = require('fs'), path = require('path');
-const [, , BASE = 'http://localhost:8791/waystation/', OUT = path.join(__dirname, '..', 'play', 'dev', 'shots'), SIZES = '320x568,360x640,375x667,375x812,430x932,568x320,667x375,812x375'] = process.argv;
+const [, , BASE = 'http://localhost:8791/waystation/', OUT = path.join(__dirname, '..', 'play', 'dev', 'shots'), SIZES = '320x568,360x560,360x640,375x667,375x812,430x932,568x320,667x375,812x375'] = process.argv;
 const CHROME = ['C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Microsoft/Edge/Application/msedge.exe'].find(p => fs.existsSync(p));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const MIN_TAP = 44;
@@ -63,13 +64,13 @@ function auditScreen(minTap, scope) {
     const ctx = await browser.createBrowserContext(), page = await ctx.newPage();
     await page.setViewport({ width: W, height: H, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
     await page.evaluateOnNewDocument(() => { try { localStorage.setItem('bta.flags', JSON.stringify({ requireSignIn: { app: false, web: false }, push: false })); } catch (e) { /* blocked storage */ } });   /* the sign-in gate and the notification card (js/gate.js) are off for this walk: gate.js reads this override on localhost only; the gate itself is walked by tools/signin-push-check.mjs in the buildtheages repository */
-    const errs = [], problems = []; let audits = 0;
+    const errs = [], problems = [], names = []; let audits = 0;
     page.on('pageerror', e => errs.push('page error: ' + e.message.slice(0, 160)));
     page.on('console', m => { if (m.type() === 'error' && !/presence|CORS|ERR_FAILED/.test(m.text())) errs.push('console: ' + m.text().slice(0, 160)); });
     const shot = async name => page.screenshot({ path: path.join(OUT, `panels-${size}-${name}.png`) });
     const audit = async (where, scope) => {
       await page.evaluate(() => { const t = document.getElementById('toasts'); if (t) t.style.visibility = 'hidden'; });
-      const a = await page.evaluate(auditScreen, MIN_TAP, scope || ''); audits++;
+      const a = await page.evaluate(auditScreen, MIN_TAP, scope || ''); audits++; names.push(where);
       await page.evaluate(() => { const t = document.getElementById('toasts'); if (t) t.style.visibility = ''; });
       if (a.overflow) problems.push(`${where}: horizontal overflow, ${a.overflow} px wide`);
       for (const s of a.small) problems.push(`${where}: small target ${s}`);
@@ -101,13 +102,20 @@ function auditScreen(minTap, scope) {
       }
       // the Battle panel opens from station level 3; a fresh station is opened to it here (as a player who has seen it) so its
       // tabs are audited too
-      await page.evaluate(() => { if (typeof Battle !== 'undefined' && Battle.on && !Battle.unlocked() && Meta.profile.battle) Meta.profile.battle.seen = true; });
+      // 1222's ladder took away the locked teaser tabs (Events before rank 2, Colonies before level 3 with two sectors), which
+      // is why 1222 audited two screens fewer (34 -> 32; 1223's specialty panel made it 33): the station is given rank 2,
+      // level 3 and a second sector here so the Events and Colonies tabs are audited again
+      await page.evaluate(() => { const p = Meta.profile; p.rank.level = Math.max(2, p.rank.level || 1); p.sectors[p.activeSector].level = Math.max(3, p.sectors[p.activeSector].level || 1); if (!p.sectors.sable && typeof Sim.makeState === 'function') { p.sectors.sable = Sim.makeState('sable'); if (!p.unlocked.includes('sable')) p.unlocked.push('sable'); } if (p.colonies) p.colonies.told = p.colonies.told || Date.now(); });   // as a player who has met colonies: no opening card over the panels
+      await page.evaluate(() => { if (typeof Battle !== 'undefined' && Battle.on && !Battle.unlocked() && Meta.profile.battle) Meta.profile.battle.seen = true; if (typeof Ladder !== 'undefined' && Ladder._showAll) Ladder._showAll(); });   // and every system the unlock ladder holds back (LADDER.md)
       // theme packs come after the title is up (main.js loadPacks): their Collection joins the panels when they are in
       await page.waitForFunction(() => PANEL_DEFS.some(p => p.id === 'collection') && PANEL_DEFS.some(p => p.id === 'resort'), { timeout: 20000, polling: 100 }).catch(() => problems.push('the Collection (theme packs) or the Resort did not load'));
       const defs = await page.evaluate(() => PANEL_DEFS.map(p => p.id));
       for (const id of defs) {
         // the Resort (RESORT.md) shows nothing before station level 4: it is audited as a level 4 station that has seen it
-        if (id === 'resort') await page.evaluate(() => { const p = Meta.profile, T = p.tourism; if (!T || Tourism.unlocked()) return; T.told = T.seen = Date.now(); p.sectors[p.activeSector].level = Math.max(4, p.sectors[p.activeSector].level || 1); Tourism.tick(Date.now()); ResortPanel.sync(); });
+        // (1223: a resort beside the station, as a save from 1221 keeps it; a new town's opens with Aurelia Gate)
+        if (id === 'resort') await page.evaluate(() => { const p = Meta.profile, T = p.tourism; if (!T || Tourism.unlocked()) return; T.home = 'station'; T.told = T.seen = Date.now(); p.sectors[p.activeSector].level = Math.max(4, p.sectors[p.activeSector].level || 1); Tourism.tick(Date.now()); ResortPanel.sync(); });
+        // the specialties (SPECIALTY.md) show one sector's works after the ladder's step: audited with the home sector's known
+        if (id === 'specialty') await page.evaluate(() => { const S = Meta.profile.specialty; if (!S || Specialty.anyOpen()) return; S.known.home = Date.now(); SpecialtyPanel.sync(); });
         await page.evaluate(id => UI.openPanel(id), id); await sleep(450);
         if (!await page.evaluate(id => UI.panel === id, id)) { problems.push(`panel ${id}: did not open`); continue; }
         await page.evaluate(() => UI.setPeek && UI.setPeek(false)); await sleep(250);
@@ -159,9 +167,71 @@ function auditScreen(minTap, scope) {
         for (const t of tabs.slice(1)) { await page.$eval(`#panel .ptab[data-tab="${t}"]`, b => b.click()); await sleep(280); await audit(`panel ${id} tab ${t}`); }
       }
       await page.evaluate(() => UI.closePanel()); await sleep(300);
+
+      // 1223: the specialties with every sector owned (seven sector tabs and the resort's), a works with output and the
+      // free tend (Collect the one primary button, Tend beside it), the resort's "Built only at" panel away from its
+      // sector, and the seven-pad wing of a resort from before 1223 (five venues and its two heritage attractions)
+      const secs = await page.evaluate(() => {
+        if (typeof Specialty === 'undefined' || !Specialty.on) return [];
+        const p = Meta.profile, S = p.specialty, t = Date.now();
+        if (p.tourism) p.tourism.asked = p.tourism.asked || t;   // the move card has been offered (it would cover these screens)
+        for (const sid of Specialty.sectors) { if (!p.unlocked.includes(sid)) p.unlocked.push(sid); if (!Specialty.specs[sid].resort) S.known[sid] = S.known[sid] || t; }
+        const sid = p.activeSector, sp = Specialty.specs[sid];
+        if (sp && !sp.resort) {
+          const X = S.list[sid] || (S.list[sid] = { parts: {}, bank: 0, goods: {}, at: t, tendAt: 0, stats: { built: 0, levels: 0, collected: 0, collects: 0, tends: 0 } });
+          X.parts[sp.parts[0].id] = { lvl: 2, up: null, readyAt: null, totalMs: 0 }; X.parts[sp.parts[1].id] = { lvl: 1, up: null, readyAt: null, totalMs: 0 };
+          S.ref = Math.max(S.ref || 0, 600); X.tendAt = 0; X.bank = 900; X.at = t;
+        }
+        SpecialtyPanel.sync();
+        return Specialty.list().filter(x => !x.resort).map(x => x.sector);
+      });
+      if (secs.length < 7) problems.push(`specialty: ${secs.length} sector tabs, not 7`);
+      if (secs.length) {
+        await page.evaluate(() => UI.openPanel('specialty')); await sleep(450);
+        await page.evaluate(() => UI.setPeek && UI.setPeek(false)); await sleep(250);
+        const acts = await page.evaluate(() => ({ collect: !!document.querySelector('#panel .sp-top [data-sp-act="collect"]'), tend: !!document.querySelector('#panel .sp-top [data-sp-act="tend"]'), primary: document.querySelectorAll('#panel .sp-top .btn.primary').length, tabs: document.querySelectorAll('#panel .sp-tab').length }));
+        if (!acts.collect || !acts.tend) problems.push(`specialty: Collect ${acts.collect} and Tend ${acts.tend} should both show`);
+        if (acts.primary !== 1) problems.push(`specialty: ${acts.primary} primary buttons at the top, not one (Collect)`);
+        if (acts.tabs < 8) problems.push(`specialty: ${acts.tabs} tabs, not the seven sectors and the resort`);
+        await shot('specialty-collect-tend'); await audit('specialty Collect and Tend');
+        for (const sid of secs) {
+          const sel = `#panel .sp-tab[data-sp-sec="${sid}"]`;
+          if (!await page.$(sel)) { problems.push(`specialty: no tab for ${sid}`); continue; }
+          await page.$eval(sel, b => b.click()); await sleep(300);
+          if (sid === secs[secs.length - 1]) await shot('specialty-tab-last');
+          await audit(`specialty tab ${sid}`);
+        }
+        await page.evaluate(() => UI.closePanel()); await sleep(300);
+      }
+      const away = await page.evaluate(() => {
+        if (typeof Tourism === 'undefined' || !Tourism.on || !Tourism.rules.home) return null;
+        const T = Meta.profile.tourism; T.home = Tourism.rules.home; T.told = T.seen = Date.now(); ResortPanel.sync();
+        return Tourism.here() ? 'here' : 'away';
+      });
+      if (away === 'away') {
+        await page.evaluate(() => UI.openPanel('resort')); await sleep(450);
+        await page.evaluate(() => UI.setPeek && UI.setPeek(false)); await sleep(250);
+        if (!await page.evaluate(() => /Built only at/.test(document.querySelector('#panel') ? document.querySelector('#panel').textContent : ''))) problems.push('resort: no "Built only at" line away from its sector');
+        await shot('resort-built-only-at'); await audit('resort Built only at');
+        await page.evaluate(() => UI.closePanel()); await sleep(300);
+      } else if (away) problems.push(`resort: expected to be away from its sector, was ${away}`);
+      const pads = await page.evaluate(() => {
+        if (typeof Tourism === 'undefined' || !Tourism.on) return -1;
+        const T = Meta.profile.tourism; T.home = 'station'; T.list = {};
+        for (const a of Tourism.attractions) T.list[a.id] = { lvl: a.heritage ? 1 : 2, up: null, readyAt: null, totalMs: 0 };
+        Tourism.tick(Date.now()); ResortPanel.sync();
+        const w = Tourism.wing(); return w ? w.slots.length : 0;
+      });
+      if (pads >= 0) {
+        if (pads !== 7) problems.push(`resort wing: ${pads} pads, not 7 (five venues and two heritage)`);
+        await page.waitForFunction(() => typeof EngineResort !== 'undefined' && EngineResort.shown, { timeout: 5000, polling: 100 }).catch(() => problems.push('resort wing: not on the map'));
+        await page.evaluate(() => { const c = typeof EngineResort !== 'undefined' && EngineResort.centre(); if (c) { EngineCamera.facade.zoom = 1.15; EngineCamera.facade.x = c.x - 40; EngineCamera.facade.y = c.y - 10; } if (typeof Overlays !== 'undefined' && Overlays.closeModal) Overlays.closeModal(); }); await sleep(900);
+        await shot('resort-wing-seven'); await audit('world with the seven-pad resort wing');
+      }
     } catch (e) { problems.push('stopped: ' + (e.stack || e.message).split('\n').slice(0, 2).join(' | ')); }
     const all = [...new Set([...problems, ...errs])]; total += all.length;
     console.log(`[${all.length ? 'FAIL' : 'PASS'}] Port Solace ${size}: ${audits} screens audited, ${all.length} problems`);
+    if (process.env.PP_LIST) console.log('    screens: ' + names.join(' | '));
     for (const p of all.slice(0, 60)) console.log('    ' + p);
     await ctx.close();
   }
