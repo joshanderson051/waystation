@@ -1134,7 +1134,7 @@ const SPECIALTY = {
     "sable": {
       "kind": "reservoir",
       "name": "Stormworks",
-      "text": "Vanes in the dust storms catch charge and metal grit.",
+      "text": "Vanes in Sable's ion storms catch charge and metal grit.",
       "tend": "Clear the filters",
       "share": 0.05,
       "product": {
@@ -1156,7 +1156,7 @@ const SPECIALTY = {
         },
         {
           "id": "dust_filters",
-          "name": "Dust Filters",
+          "name": "Ion Filters",
           "art": "refinery",
           "goods": {
             "alloy": 20,

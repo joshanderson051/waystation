@@ -23,7 +23,10 @@
 // no-op). Time: Meta.now(); no Math.random. Read by ui/specialty.js (the panel) and engine/specialty.js (the works on the map).
 //
 // Save: profile.specialty = { v, ref, known {sector: ms}, fresh {sector: 1}, knownN, list { <sector>: { parts { id: { lvl,
-//       up, readyAt, totalMs } }, bank, goods { good: n }, at, tendAt, stats { built, levels, collected, collects, tends } } } }
+//       up, readyAt, totalMs } }, keep { id: part }, bank, goods { good: n }, at, tendAt, stats { built, levels, collected,
+//       collects, tends } } }, keep { <sector>: ... } }. keep (both levels): what this copy of the game does not know (a newer
+//       release's sector or part, or a save from one) is parked there exactly as it was, never counted, and taken back by a
+//       copy that knows it, so an older tab or a rollback never destroys it.
 // Exports (global): Specialty
 // ============================================================
 'use strict';
@@ -49,7 +52,7 @@ const Specialty = (() => {
   }, D.rules || {});
   const W = Object.assign({
     title: 'Specialties', works: 'works', bank: 'Output', tend: 'Tend', tended: 'In good order', tendText: 'Tend once a day: +25% for 24 hours. Never less than 100%.',
-    newLine: 'New in {sector}: {name}. Tap its works beside the station.', built: '{name} is ready', bankFull: '{name}: output is full',
+    newLine: 'New in {sector}: {name}. Tap its works beside the station.', built: '{name} is ready', bankFull: '{name}: output is full', allFull: '{title}: output is full',
     empty: 'Build a part and the works start to earn.',
   }, D.words || {});
   const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -85,22 +88,35 @@ const Specialty = (() => {
     const S = isObj(p.specialty) ? p.specialty : (p.specialty = { v: 1, ref: 0, known: {}, fresh: {}, knownN: 0, list: {} });
     if (S.v !== 1) S.v = 1;
     S.ref = Math.max(0, num(S.ref)); S.knownN = Math.max(0, Math.floor(num(S.knownN)));
-    for (const k of ['known', 'fresh', 'list']) if (!isObj(S[k])) S[k] = {};
-    for (const id of Object.keys(S.known)) if (!SPEC[id] || SPEC[id].resort || !(num(S.known[id]) > 0)) delete S.known[id];
+    for (const k of ['known', 'fresh', 'list', 'keep']) if (!isObj(S[k])) S[k] = {};
+    // a sector this copy does not know keeps its "known" mark (nothing reads it here); the resort's is never kept here
+    for (const id of Object.keys(S.known)) if ((SPEC[id] && SPEC[id].resort) || !(num(S.known[id]) > 0)) delete S.known[id];
     for (const id of Object.keys(S.fresh)) if (!S.known[id]) delete S.fresh[id];
+    for (const sid of Object.keys(S.keep)) {                   // parked by an older copy: back into the list once known here
+      const X = S.keep[sid]; if (!isObj(X)) { delete S.keep[sid]; continue; }
+      if (SPEC[sid] && !SPEC[sid].resort) { if (!isObj(S.list[sid])) S.list[sid] = X; delete S.keep[sid]; }
+    }
     for (const sid of Object.keys(S.list)) {
       const X = S.list[sid], sp = SPEC[sid];
-      if (!sp || sp.resort || !isObj(X)) { delete S.list[sid]; continue; }
+      if (!isObj(X) || (sp && sp.resort)) { delete S.list[sid]; continue; }
+      if (!sp) { S.keep[sid] = X; delete S.list[sid]; continue; }   // a newer release's sector: parked, untouched
       const F = freshSpec();
       for (const k of ['bank', 'at', 'tendAt']) X[k] = Math.max(0, num(X[k]));
       if (!isObj(X.stats)) X.stats = F.stats;
       for (const k in F.stats) X.stats[k] = Math.max(0, Math.floor(num(X.stats[k])));
       if (!isObj(X.goods)) X.goods = {};
-      for (const g of Object.keys(X.goods)) { if (!(g in sp.goods)) delete X.goods[g]; else X.goods[g] = Math.max(0, num(X.goods[g])); }
+      // goods this copy does not make stay as they are (a newer release's product), cleaned only if they are not a count
+      for (const g of Object.keys(X.goods)) { if (g in sp.goods) X.goods[g] = Math.max(0, num(X.goods[g])); else if (!(num(X.goods[g], -1) >= 0)) delete X.goods[g]; }
       if (!isObj(X.parts)) X.parts = {};
+      if (!isObj(X.keep)) X.keep = {};
+      for (const id of Object.keys(X.keep)) {
+        const x = X.keep[id]; if (!isObj(x)) { delete X.keep[id]; continue; }
+        if (sp.by[id]) { if (!isObj(X.parts[id])) X.parts[id] = x; delete X.keep[id]; }
+      }
       for (const id of Object.keys(X.parts)) {
         const x = X.parts[id];
-        if (!sp.by[id] || !isObj(x)) { delete X.parts[id]; continue; }
+        if (!isObj(x)) { delete X.parts[id]; continue; }
+        if (!sp.by[id]) { X.keep[id] = x; delete X.parts[id]; continue; }   // a newer release's part: parked, untouched
         x.lvl = Math.max(0, Math.min(3, Math.floor(num(x.lvl))));
         x.up = x.up == null ? null : Math.max(1, Math.min(3, Math.floor(num(x.up, x.lvl + 1))));
         if (x.up != null && x.up <= x.lvl) x.up = null;
@@ -194,8 +210,10 @@ const Specialty = (() => {
     let sid = null;
     // the first: in the session the ladder showed the system (or any quiet one after it, should that session have passed
     // without a tick here), the sector the player is in, else the third sector's, else the first owned
-    if (!WORKS.some(id => num(S.known[id]) > 0)) { if ((typeof L.lastShown === 'function' && L.lastShown() === R.revealStep) || L.quietSession()) sid = can(here) ? here : can(R.first) ? R.first : WORKS.find(can) || null; }
-    else if (WORKS.some(id => num(S.known[id]) > 0) && L.quietSession() && can(here)) sid = here;
+    // a quiet session counts only when nothing else on the ladder is due (that system's session comes first)
+    const quiet = () => L.quietSession() && !(typeof L.next === 'function' && L.next());
+    if (!WORKS.some(id => num(S.known[id]) > 0)) { if ((typeof L.lastShown === 'function' && L.lastShown() === R.revealStep) || quiet()) sid = can(here) ? here : can(R.first) ? R.first : WORKS.find(can) || null; }
+    else if (quiet() && can(here)) sid = here;
     if (!sid) return;
     S.known[sid] = t; S.fresh[sid] = 1; S.knownN = n; Meta._dirty();
     // a log line for each after the first (the first came with the ladder's card)
@@ -288,12 +306,12 @@ const Specialty = (() => {
   }
   // money into credits, goods into stock (as much as storage holds; the rest waits in the bank)
   function collect(sid) {
-    const X = specOf(sid); if (!X || !Sim.state || !open(sid)) return { ok: false, why: 'Nothing to collect' };
+    const X = specOf(sid), sp = SPEC[sid]; if (!X || !Sim.state || !open(sid)) return { ok: false, why: 'Nothing to collect' };
     settle(sid, now());
     const s = Sim.state, money = Math.floor(X.bank), got = {};
     let room = Infinity;
     try { const T = Sim.totals(); room = Math.max(0, num(T.storage) - num(T.stockTotal)); } catch (e) { room = Infinity; }
-    for (const g in X.goods) { const q = Math.min(Math.floor(X.goods[g]), Math.floor(room)); if (q > 0 && s.stock && g in s.stock) { s.stock[g] += q; X.goods[g] -= q; room -= q; got[g] = q; } }
+    for (const g in sp.goods) { if (!(num(X.goods[g]) > 0)) continue; const q = Math.min(Math.floor(X.goods[g]), Math.floor(room)); if (q > 0 && s.stock && g in s.stock) { s.stock[g] += q; X.goods[g] -= q; room -= q; got[g] = q; } }
     if (money < 1 && !Object.keys(got).length) return { ok: false, why: 'Nothing yet' };
     if (money >= 1) { X.bank -= money; s.credits += money; Sim.earn(money, 'specialty'); Meta._syncWallet(); X.stats.collected += money; }
     X.stats.collects++;
@@ -301,20 +319,22 @@ const Specialty = (() => {
     return { ok: true, money, goods: got };
   }
   // Collect all (the HUD's button): every open specialty's money; goods too
-  function collectAll() { let total = 0; for (const sid of opened()) { const X = specOf(sid); if (X && (X.bank >= 1 || Object.keys(X.goods).some(g => X.goods[g] >= 1))) { const r = collect(sid); if (r.ok) total += r.money; } } return total; }
+  function collectAll() { let total = 0; for (const sid of opened()) { const X = specOf(sid); if (X && (X.bank >= 1 || Object.keys(SPEC[sid].goods).some(g => num(X.goods[g]) >= 1))) { const r = collect(sid); if (r.ok) total += r.money; } } return total; }
   // what Collect all would bring now (money only)
   function banked() { let n = 0; const t = now(); for (const sid of opened()) { const X = specOf(sid); if (X) { settle(sid, t); n += Math.floor(X.bank); } } return n; }
   function seen(sid) { const S = P(); if (S && S.fresh[sid]) { delete S.fresh[sid]; Meta._dirty(); } }
 
   // ---------------------------------------------------------------- hooks the rest of the game calls
+  // one "output is full" for all the specialties (the first bank to fill), not one each
   function timers() {
-    const out = [], t = now();
+    const out = [], t = now(); let full = 0, fullName = '', n = 0;
     for (const sid of opened()) {
       const X = specOf(sid), sp = SPEC[sid]; if (!X) continue;
       for (const id in X.parts) { const x = X.parts[id]; if (x.up != null && x.readyAt > t) out.push({ id: `specialty:${sid}:${id}`, kind: 'upgrade', title: fill(W.built, { name: sp.by[id].name }), dueAt: x.readyAt }); }
       const rate = rateOf(sid) * tendMul(X, t), cap = capOf(sid, t);
-      if (rate > 0 && X.bank < cap) out.push({ id: `specialty:${sid}:bank`, kind: 'expedition', title: fill(W.bankFull, { name: sp.name }), dueAt: t + Math.ceil((cap - X.bank) / rate) * MIN });
+      if (rate > 0 && X.bank < cap) { const at = t + Math.ceil((cap - X.bank) / rate) * MIN; n++; if (!full || at < full) { full = at; fullName = sp.name; } }
     }
+    if (full) out.push({ id: 'specialty:bank', kind: 'expedition', title: n > 1 ? fill(W.allFull, { title: W.title }) : fill(W.bankFull, { name: fullName }), dueAt: full });
     return out;
   }
   // a dot while a specialty is new, then a count of banks worth collecting (half full)

@@ -195,7 +195,7 @@ const EngineResort = (() => {
     const g = tourLayer(); if (!g) return;
     g.clear();
     const spot = typeof EngineSpace !== 'undefined' && EngineSpace.planetSpot ? EngineSpace.planetSpot() : null;
-    if (!S.tourOn || !spot) { g.visible = false; return; }
+    if (!S.tourOn || !spot || ST.reduced || ST.tier === 0) { g.visible = false; return; }   // none under reduced motion or the lowest tier
     g.visible = true;
     if (t >= S.nextTour) { launchTour(t); S.nextTour = t + 21000; }
     const L = S.look || {}, star = g.parent.toLocal({ x: spot.x, y: spot.y }), k = Math.hypot(g.parent.worldTransform.a, g.parent.worldTransform.b) || 1;

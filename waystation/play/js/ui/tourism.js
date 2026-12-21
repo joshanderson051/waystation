@@ -193,6 +193,8 @@ const ResortPanel = (() => {
   function moveCard() {
     if (!on() || typeof Tourism.askMove !== 'function' || !ready() || (typeof Overlays !== 'undefined' && Overlays.anyOpen && Overlays.anyOpen())) return;
     if (typeof Ladder !== 'undefined' && Ladder && Ladder.on && typeof Ladder.recent === 'function' && Ladder.recent(10 * 60e3)) return;   // never beside a new system
+    // only in a quiet session (nothing new shown in it) with nothing else on the ladder due
+    if (typeof Ladder !== 'undefined' && Ladder && Ladder.on && ((typeof Ladder.quietSession === 'function' && !Ladder.quietSession()) || (typeof Ladder.next === 'function' && Ladder.next()))) return;
     if (!Tourism.canMove() || !Tourism.askMove()) return;
     const W = Tourism.words, place = Tourism.view().place;
     UI.confirm(fill(W.moveTitle, { title: W.title, place }), esc(W.moveText), moveNow, { yes: W.moveYes, no: 'Later', tag: W.title });

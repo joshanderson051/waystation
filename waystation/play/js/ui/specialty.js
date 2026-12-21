@@ -51,6 +51,7 @@ const SpecialtyPanel = (() => {
 .sp-top .meter { height: 8px; }
 .sp-acts { display: flex; flex-wrap: wrap; gap: 8px; }
 .sp-acts .btn { min-height: 44px; flex: 1 1 140px; }
+.sp-acts .btn.sp-tend { flex: 0 1 auto; background: transparent; border-color: var(--edge); color: var(--ink-2); font-weight: 500; }
 .sp-note { font: 400 12px/1.4 var(--font-body); color: var(--ink-2); margin: 0 0 8px; }
 .sp-card { position: relative; display: grid; grid-template-columns: 64px 1fr; gap: 6px 12px; padding: 10px 12px 10px 16px; margin-bottom: 8px; background: var(--glass-2); border: 1px solid var(--edge); border-radius: 3px; --spine: var(--amber); }
 .sp-card.empty { --spine: var(--edge-2, var(--edge)); }
@@ -84,8 +85,8 @@ const SpecialtyPanel = (() => {
       if (v.goods.length) h += `<div class="sp-line">${v.goods.map(g => `<span class="sp-g">${icon(g.good, 12)}<span>${Fmt.n(g.have)} ${esc(goodName(g.good))}</span></span>`).join(` ${M()} `)}<span class="num">+${v.goods.map(g => Fmt.n(g.perHour)).join(' / ')} an hour</span></div>`;
       const acts = [];
       const hasGoods = v.goods.some(g => g.have >= 1);
-      acts.push(`<button type="button" class="btn${v.bank >= 1 || hasGoods ? ' primary' : ''}" data-sp-act="collect"${v.bank >= 1 || hasGoods ? '' : ' disabled'}>${icon('collect', 14)}<span>Collect ${M()} ${Fmt.n(v.bank)}<small> cr</small></span></button>`);
-      if (v.canTend) acts.push(`<button type="button" class="btn" data-sp-act="tend">${icon('check', 14)}<span>${esc(v.tendVerb)} ${M()} free</span></button>`);
+      acts.push(`<button type="button" class="btn primary" data-sp-act="collect"${v.bank >= 1 || hasGoods ? '' : ' disabled'}>${icon('collect', 14)}<span>Collect ${M()} ${Fmt.n(v.bank)}<small> cr</small></span></button>`);
+      if (v.canTend) acts.push(`<button type="button" class="btn ghost sp-tend" data-sp-act="tend">${icon('check', 14)}<span>${esc(v.tendVerb)} ${M()} free</span></button>`);
       h += `<div class="sp-acts">${acts.join('')}</div></div>`;
     }
     return h + `</div>`;

@@ -159,6 +159,7 @@ const EngineSpecialty = (() => {
   function drawFx(t) {
     const g = S.fx; g.clear();
     if (!S.anchor || S.kind !== 'mine' || !S.haulers.length) return;
+    if (ST.reduced || ST.tier === 0) return;                   // reduced motion or the lowest tier: the works stand still
     const I = ST.ISO, a = S.anchor, L = S.look || {};
     const dest = I.centre(a.r, a.c - 1), start = I.centre(a.r - 3, a.c - 6);
     const hull = color(L.hauler, 0xC9D2E0), rock = color(L.rock, 0x8A7F72), lamp = color(L.glow, 0xFFD9A0);
