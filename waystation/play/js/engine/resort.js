@@ -190,10 +190,23 @@ const EngineResort = (() => {
     ST.layers.space.mid.root.addChild(S.tour);
     return S.tour;
   }
+  // the tour ships' photographs (pack ids spec_tour_ship, spec_tour_ship_b), once the pack has them; the drawing until then
+  const TOUR_PICS = ['spec_tour_ship', 'spec_tour_ship_b'];
+  function tourTex(i) {
+    const id = TOUR_PICS[i % TOUR_PICS.length], ids = ST.assets.ids('modules'); if (!ids || !ids.includes(id)) return null;
+    const url = ST.assets.url('modules', id, 256), tex = ST.assets.texture(url); if (!tex) ST.assets.load(url);
+    return tex;
+  }
+  function tourSprite(i) {
+    const list = S.tourSprites || (S.tourSprites = []);
+    if (!list[i]) { const sp = new PIXI.Sprite(); sp.anchor.set(0.5); sp.eventMode = 'none'; sp.visible = false; S.tour.parent.addChild(sp); list[i] = sp; }
+    return list[i];
+  }
   function launchTour(t) { S.tours.push({ t0: t, dur: 16000 + (S.tours.length % 3) * 2500, lane: S.tours.length % 3 }); if (S.tours.length > 4) S.tours.shift(); }
   function drawTours(t) {
     const g = tourLayer(); if (!g) return;
     g.clear();
+    for (const sp of S.tourSprites || []) sp.visible = false;
     const spot = typeof EngineSpace !== 'undefined' && EngineSpace.planetSpot ? EngineSpace.planetSpot() : null;
     if (!S.tourOn || !spot || ST.reduced || ST.tier === 0) { g.visible = false; return; }   // none under reduced motion or the lowest tier
     g.visible = true;
@@ -201,12 +214,15 @@ const EngineResort = (() => {
     const L = S.look || {}, star = g.parent.toLocal({ x: spot.x, y: spot.y }), k = Math.hypot(g.parent.worldTransform.a, g.parent.worldTransform.b) || 1;
     const R = Math.max(18, spot.r / k), dome = color(L.tourDome, 0xCFE8FF), hull = color(L.tourHull, 0xE9EDF5), glow = color(L.tourStar, 0xC084FF);
     S.tours = S.tours.filter(x => t - x.t0 < x.dur);
-    for (const x of S.tours) {
+    for (let n = 0; n < S.tours.length; n++) {
+      const x = S.tours[n];
       const e = (t - x.t0) / x.dur, off = [0.6, 1.25, 1.9][x.lane];
       // a gentle arc from lower left to upper right, passing under and beside the star
       const ax = star.x - R * 7, ay = star.y + R * (1.6 + off), bx = star.x + R * 7, by = star.y + R * (0.2 + off * 0.5);
       const px = ax + (bx - ax) * e, py = ay + (by - ay) * e - Math.sin(e * Math.PI) * R * 0.8, fade = Math.min(1, e / 0.08, (1 - e) / 0.08);
       const sz = (8 + x.lane * 1.5) / k * 1.2;
+      const tex = tourTex(x.lane);
+      if (tex) { const sp = tourSprite(n); sp.texture = tex; sp.scale.set(sz * 7 / tex.width); sp.position.set(px, py); sp.rotation = -0.1; sp.alpha = fade; sp.visible = true; continue; }
       g.ellipse(px - sz * 1.9, py + sz * 0.2, sz * 0.9, sz * 0.32).fill({ color: 0xFFC46D, alpha: 0.35 * fade });          // engine glow
       g.ellipse(px, py + sz * 0.25, sz * 1.6, sz * 0.42).fill({ color: hull, alpha: 0.95 * fade });                            // hull
       g.ellipse(px, py + sz * 0.25, sz * 1.6, sz * 0.42).stroke({ width: 0.8 / k, color: glow, alpha: 0.6 * fade });

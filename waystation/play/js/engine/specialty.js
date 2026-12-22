@@ -52,7 +52,19 @@ const EngineSpecialty = (() => {
     if (S.side) { S.side.clear(); S.side.visible = false; }
     if (S.glow) S.glow.alpha = 0;
     if (S.fx) S.fx.clear();
-    S.haulers = []; S.sparks = [];
+    for (const sp of S.tugs || []) sp.destroy();
+    S.haulers = []; S.sparks = []; S.tugs = [];
+  }
+  // the haulers' photograph (pack id spec_ore_tug, a tug with its rock), once the pack has it; the drawing until then
+  function tugTex() {
+    const ids = ST.assets.ids('modules'); if (!ids || !ids.includes('spec_ore_tug')) return null;
+    const url = ST.assets.url('modules', 'spec_ore_tug', 256), tex = ST.assets.texture(url); if (!tex) ST.assets.load(url);
+    return tex;
+  }
+  function tugSprite(i) {
+    if (!S.tugs) S.tugs = [];
+    if (!S.tugs[i]) { const sp = new PIXI.Sprite(); sp.anchor.set(0.5); sp.eventMode = 'none'; sp.zIndex = S.fx.zIndex; S.fx.parent.addChild(sp); S.tugs[i] = sp; }
+    return S.tugs[i];
   }
 
   function rebuild(w, s) {
@@ -158,14 +170,18 @@ const EngineSpecialty = (() => {
   // the moving things: haulers (a tug and its rock, or a cart and its load) and drill sparks, drawn each frame in one Graphics
   function drawFx(t) {
     const g = S.fx; g.clear();
+    for (const sp of S.tugs || []) sp.visible = false;
     if (!S.anchor || S.kind !== 'mine' || !S.haulers.length) return;
     if (ST.reduced || ST.tier === 0) return;                   // reduced motion or the lowest tier: the works stand still
     const I = ST.ISO, a = S.anchor, L = S.look || {};
     const dest = I.centre(a.r, a.c - 1), start = I.centre(a.r - 3, a.c - 6);
     const hull = color(L.hauler, 0xC9D2E0), rock = color(L.rock, 0x8A7F72), lamp = color(L.glow, 0xFFD9A0);
-    for (const h of S.haulers) {
+    const tug = tugTex();
+    for (let n = 0; n < S.haulers.length; n++) {
+      const h = S.haulers[n];
       const k = ((t / 14000) + h.t0) % 1, e = k < 0.85 ? k / 0.85 : 1, fade = k < 0.08 ? k / 0.08 : k > 0.85 ? Math.max(0, 1 - (k - 0.85) / 0.15) : 1;
       const x = start.x + (dest.x - start.x) * e, y = start.y + (dest.y - start.y) * e + Math.sin(e * Math.PI) * -18;
+      if (tug) { const sp = tugSprite(n); sp.texture = tug; sp.scale.set(44 / tug.width); sp.position.set(x, y); sp.alpha = fade; sp.visible = true; continue; }
       const dx = dest.x - start.x, dy = dest.y - start.y, len = Math.hypot(dx, dy) || 1, ux = dx / len, uy = dy / len;
       // the load behind, on a line
       const rx = x - ux * 16, ry = y - uy * 16;
