@@ -86,10 +86,13 @@ const ColonyPanel = (() => {
 .col-card small, .col-site small, .col-top small, .col-card .lvl-n, .col-row small, .col-row .lvl-n { font-size: 12px; }
 .col-back { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; margin: 0 0 8px; padding: 0 14px 0 8px; }
 .col-back .ic { transform: scaleX(-1); }
-.col-map { position: relative; width: 100%; aspect-ratio: 34 / 36; max-height: 420px; margin: 0 0 8px; border-radius: 6px; overflow: hidden; border: 1px solid var(--edge);
+.col-map { position: relative; width: 100%; aspect-ratio: 34 / 36; min-height: 390px; max-height: 420px; margin: 0 0 8px; border-radius: 6px; overflow: hidden; border: 1px solid var(--edge);
   background: radial-gradient(1px 1px at 12% 22%, rgba(255,255,255,.7), transparent 60%), radial-gradient(1px 1px at 38% 68%, rgba(255,255,255,.55), transparent 60%), radial-gradient(1px 1px at 64% 14%, rgba(255,255,255,.6), transparent 60%), radial-gradient(1px 1px at 82% 52%, rgba(255,255,255,.5), transparent 60%), radial-gradient(1.5px 1.5px at 24% 88%, rgba(255,255,255,.6), transparent 60%), radial-gradient(1px 1px at 92% 84%, rgba(255,255,255,.5), transparent 60%), radial-gradient(120% 90% at 30% 20%, rgba(70,90,160,.28), transparent 60%), radial-gradient(90% 80% at 80% 90%, rgba(150,70,120,.2), transparent 60%), #05070d; }
 .col-map.houses { background: repeating-linear-gradient(0deg, transparent 0 39px, color-mix(in srgb, var(--ink) 7%, transparent) 39px 40px), repeating-linear-gradient(90deg, transparent 0 39px, color-mix(in srgb, var(--ink) 7%, transparent) 39px 40px), radial-gradient(120% 100% at 50% 40%, color-mix(in srgb, var(--amber) 14%, var(--glass-2)), var(--glass-3, var(--glass-2))); }
 .col-node { position: absolute; transform: translate(-50%, -24px); display: flex; flex-direction: column; align-items: center; gap: 3px; width: 84px; min-height: 66px; padding: 0; background: none; border: 0; color: var(--ink); cursor: pointer; font: inherit; }
+/* the name above its place (panels.js fitMapLabels), where there is no room under it: the button goes up with it */
+.col-node.up { flex-direction: column-reverse; transform: translate(-50%, calc(24px - 100%)); }
+.col-node.one .col-node-name { max-width: none; white-space: nowrap; }
 .col-node-art { position: relative; width: 48px; height: 48px; border-radius: 50%; overflow: hidden; box-shadow: 0 0 0 1px var(--edge-2, var(--edge)), 0 2px 10px rgba(0,0,0,.45); background: rgba(0,0,0,.25); }
 .col-node-art img, .col-node-art svg { width: 100%; height: 100%; object-fit: cover; display: block; }
 .col-node.has .col-node-art { box-shadow: 0 0 0 2px var(--ice), 0 2px 10px rgba(0,0,0,.45); }
@@ -355,7 +358,7 @@ const ColonyPanel = (() => {
     if (L) h = landHtml(v, L);
     else if (c) h = colonyHtml(c, v);
     else { nav = { view: 'map', id: null }; h = mapHtml(v); }
-    paint(F.body, h, sig, 'col');
+    if (paint(F.body, h, sig, 'col')) fitMapLabels(F.body.querySelector('.col-map'));   // panels.js: no name past the map's edge
     tickTimers(F.body);
   }
 

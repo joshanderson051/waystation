@@ -3837,6 +3837,26 @@ function testSpecialsClock() {
   check('both kinds of Special in the Store use it', ends.length === 2 && ends.every(x => x.endsWith("'clock')")), ends);
 }
 
+// The names on a map (ui/panels.js placeLabels): inside the map, off the other places, and left alone where there is room
+function testMapLabels() {
+  sec('Maps: every name stays inside');
+  const src = fs.readFileSync(path.join(ROOT, 'ui', 'panels.js'), 'utf8').replace(/\r\n/g, '\n'), at = src.indexOf('function placeLabels(');
+  const place = vm.runInNewContext(src.slice(at, src.indexOf('\n}\n', at) + 2) + ';placeLabels');
+  const item = (x, y, bw, bh = 40) => ({ x, y, r: 24, bw, bh, bt: y + 27 }), W = 340, H = 360;
+  const inside = (its, o) => o.every((p, i) => p.left >= 0 && p.left + p.bw <= W && p.top >= 0 && p.top + p.bh <= H);
+  const clear = (its, o) => o.every((p, i) => its.every((q, k) => k === i || Math.hypot(q.x - Math.max(p.left, Math.min(q.x, p.left + p.bw)), q.y - Math.max(p.top, Math.min(q.y, p.top + p.bh))) >= q.r));
+  const room = [item(170, 100, 84)], a = place(W, H, room);
+  check('a name with room is centred under its place, as before', a[0].left === 128 && a[0].top === 127 && !a[0].up, a);
+  const edge = [item(320, 100, 84), item(15, 200, 84)], b = place(W, H, edge);
+  check('a long name at either side slides in', inside(edge, b) && !b[0].up && !b[1].up, b);
+  const foot = [item(170, 330, 84)], c = place(W, H, foot);
+  check('a name with no room under its place goes over it', inside(foot, c) && c[0].up, c);
+  const near = [item(300, 100, 84), item(300, 160, 84)], tight = [{ ...item(60, 80, 84), one: { bw: 90, bh: 23 } }, item(75, 156, 84)], d = place(W, H, near);
+  check('a name keeps off the next place', inside(near, d) && clear(near, d), d);
+  const e = place(W, H, tight); check('a name in a narrow gap goes onto one line', inside(tight, e) && clear(tight, e) && e[0].one, e);
+  check('the same map gives the same names\' places every time', JSON.stringify(place(W, H, near)) === JSON.stringify(d));
+}
+
 (async function main() {
   console.log(`Port Solace v2 sim-test  (${FILES.join(', ')})`);
   const tests = [testNewProfileAndTutorial, testHoppers, testOffline, testExpeditions, testMissions, testDaily, testRanks, testSectors, testExportImportAndReset, testMigration, testV1Sim, testStore, testConvoyAndMisc, testShippedPreset, testPlots, testAchievements, testLiveries, testMigrateScript, testImportPage, testGifts, testTreasuryStore, testRecovery, testBattleModes, testFort];
@@ -3849,7 +3869,7 @@ function testSpecialsClock() {
   tests.push(testTourism);   // the resort (RESORT.md): js/tourism.js
   tests.push(testOnlyHere, testSpecialty, testAurelia);   // the sector specialties and the resort at Aurelia Gate (SPECIALTY.md): js/specialty.js, js/tourism.js
   tests.push(testColoniesV3);   // colonies-v3: lands, areas, specialties (COLONIES-V3.md)
-  tests.push(testSpecialsClock);
+  tests.push(testSpecialsClock, testMapLabels);
   tests.push(testGrades);   // building levels 4 to 10 (LEVELS.md)
   for (const t of tests) {
     try { await t(); } catch (e) { results.fail++; results.failures.push(`${t.name}: threw ${e && e.stack}`); console.log(`  THREW ${e && e.stack}`); }
