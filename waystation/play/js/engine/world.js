@@ -741,7 +741,7 @@ const EngineWorld = (() => {
   const PIN = { 1: ['#F0BE8A', '#C07A3E', '#6A3A16'], 2: ['#FFFFFF', '#BCC7D3', '#566270'], 3: ['#FFF4BE', '#F5BC3C', '#8A590A'] };
   // On screen a pin is never under PIN_MIN_PX (LEVELS.md: on a phone a late town stands at zoom 0.55, where a quarter of a cell
   // is 8 px and nothing on it can be read) nor over PIN_MAX_PX, and never wider than the way to the next building's pin.
-  const PIN_D = 0.25, PIN_MAX_PX = 28, PIN_MIN_PX = 15, PIN_MIN_GRADE_PX = 22, PIN_CAP = 0.7;
+  const PIN_D = 0.25, PIN_MAX_PX = 28, PIN_MIN_PX = 14, PIN_MIN_GRADE_PX = 18.5, PIN_CAP = 0.7;
   const PIN_DARK = THEMED ? ['#8E5BC7', '#5B2F96', '#2C1254'] : ['#4C7FD6', '#27489C', '#0F1E52'];   // the crown grade's field: purple, deep blue in space
   const PIN_CY = 0.57;                                      // where the shield's middle sits in its square (room above for the star or crown)
   // Ten pins on one sheet, baked once at the size a pin can reach on screen, so all of them draw as one batch.
@@ -796,13 +796,19 @@ const EngineWorld = (() => {
     const z = Math.max(0.01, CAM.zoom), least = Math.min((lvl > 3 ? PIN_MIN_GRADE_PX : PIN_MIN_PX) / z, PIN_CAP * CELL);
     return Math.min(Math.max(PIN_D * CELL, least), PIN_MAX_PX / z) / 2 * (lvl === 1 ? 0.82 : 1);
   }
+  // Where a pin stands. Close up: under the roof line. Zoomed out, roofs of different heights would push the pins of a full town
+  // over each other's numbers, so there every pin stands at the same height over its own plot: an even grid, none covering another.
+  function pinY(rec, r) {
+    const roof = chipY(rec) + 6 + chipRadius() + r * 0.9, k = U.clamp((CAM.zoom - 0.7) / 0.35, 0, 1);
+    return k >= 1 ? roof : (cellCentre(rec.r, rec.c).y - ISO.HH * 0.5) * (1 - k) + roof * k;
+  }
   const COINS_MAX = 6;   // UX-1219: bank coins on the map at once
   function showPin(rec, upOk) {
     if (!rec.pin) { const sp = new PIXI.Sprite(); sp.anchor.set(0.5); sp.eventMode = 'none'; ST.layers.world.emissive.addChild(sp); rec.pin = { sprite: sp, key: '' }; }
     const tex = pinTexture(rec.g);
     if (rec.pin.key !== tex) { rec.pin.key = tex; rec.pin.sprite.texture = tex; rec.pin.sprite.anchor.set(0.5, PIN_CY); }
-    const r = pinRadius(rec.g), top = chipY(rec) + 6 + chipRadius();           // the top edge of what the cell shows
-    rec.pin.sprite.position.set(cellCentre(rec.r, rec.c).x, top + r * 0.9);
+    const r = pinRadius(rec.g);
+    rec.pin.sprite.position.set(cellCentre(rec.r, rec.c).x, pinY(rec, r));
     // UX-1219: a pin whose upgrade can be bought now breathes (1.0 to 1.12), so the Build badge's "upgrade ready" can be found
     const k = upOk && !ST.reduced ? 1.06 + 0.06 * Math.sin(ST.time * TAU * 0.7 + rec.c * 0.7) : 1;
     rec.pin.sprite.scale.set(r / pinSheet.r * k);
@@ -1360,7 +1366,7 @@ const EngineWorld = (() => {
       if (nowM - rec.upAt > 250 || rec.upRev !== S.upRev) { rec.up = metaUpgrade(rec.r, rec.c); rec.upAt = nowM; rec.upRev = S.upRev; }
       const up = rec.up, gNow = up && up.lvl ? Math.max(1, Math.min(10, up.lvl | 0)) : 1;
       // UX-1219: an upgrade that is open and paid for by the treasury now; its pin pulses, and a level-1 pin shows only then
-      const upOk = !!(up && up.next && !up.next.locked && !up.upgrading && !up.building && s.credits >= up.next.cost);
+      const upOk = !!(up && up.next && up.next.lvl <= 3 && !up.next.locked && !up.upgrading && !up.building && s.credits >= up.next.cost);
       if (gNow !== rec.g) levelChanged(rec, Math.min(3, gNow), gNow);
       if (rec.artNext) swapLevelArt(rec);
       const bandNow = bandOf(rec.g); padsKey += '|' + (rec.lvl + bandNow); if (bandNow === 3) wonders.push(rec);

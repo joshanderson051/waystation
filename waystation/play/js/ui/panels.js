@@ -198,9 +198,12 @@ const lvlTicks = lvl => lvl > 3 ? `<span class="lvl t${lvl > 9 ? 4 : (lvl - 4) %
   : `<span class="lvl t${lvl}" title="Level ${lvl} ${GLYPH.mid} ${LVL_METAL[lvl] || ''}"><b class="lvl-medal"></b>${[1, 2, 3].map(i => `<i class="${i <= lvl ? 'on' : ''}"></i>`).join('')}<span class="lvl-n">L${lvl}</span></span>`;
 // the art id for a building at a level: that level's own picture when the pack has it, else the level below's, else the first
 // what the next level gives, in one plain line (the building sheet)
+// a rate before and after: one decimal where the smaller is under 20 a minute, so the figures agree with the % beside them
+const rateTxt = (v, low = v) => (low < 20 ? String(+v.toFixed(1)) : Fmt.n(v));
 function gainLine(m, up, rate) {
   const n = up.next, pct = rate > 0 ? Math.round((n.rate / rate - 1) * 100) : 0, out = [];
   if (pct > 0) out.push(`+${pct}% income`);
+  else if (!(rate > 0) && m.rate > 0) out.push(`+${Math.round((Sim.rateMul(n.lvl) / Sim.rateMul(up.lvl) - 1) * 100)}% income once staffed`);   // no workers yet: 0 now and 0 after
   if (n.kind === 'dock' && n.effect) out.push('ships served faster');
   else if (n.kind === 'capacity' && n.effect) out.push('more room');
   else if (n.kind === 'power' && n.effect) out.push('more power');
@@ -853,7 +856,7 @@ const Panels = {
       } else if (hp) {
         // hopper bank: the figure and the meter are live (data-live), the note re-renders by the minute
         const rc = hp.full ? 'full' : hp.ready ? 'ready' : '', minsLeft = Math.ceil((hp.cap - hp.bank) / Math.max(1, hp.rate));
-        h += shelf('Hopper', esc(`${Fmt.n(hp.rate)} cr / min ${MID} cap ${Fmt.n(hp.cap)}`));
+        h += shelf('Hopper', esc(`${rateTxt(hp.rate)} cr / min ${MID} cap ${Fmt.n(hp.cap)}`));
         h += `<div class="block amber ${rc}"><i class="spine"></i><div class="block-main"><span class="tile-lbl">Banked</span><span class="bank-val num c-amber-hi"><span data-live="bank:${sel.r},${sel.c}"></span><small> cr</small></span>` +
           `<span class="meter amber" data-live="bankpct:${sel.r},${sel.c}"></span><span class="bank-note">${hp.full ? `${GLYPH.sq} Full. Nothing more accrues until you collect.` : hp.ready ? `${GLYPH.up} Ready to collect` : `Fills in ${Fmt.dur(minsLeft * 60000)}`}</span></div>` +
           `<button type="button" class="btn big primary" data-act="collect"${hp.bank < 1 ? ' disabled' : ''}>${icon('collect', 16)}<span>Collect</span></button></div>`;
@@ -864,7 +867,7 @@ const Panels = {
           const n = up.next, poor = s.credits < n.cost, lock = n.locked || '';
           const coreFirst = !!n.coreFirst;   /*gr:sheet*/ // levels 4 to 10 wait for the core: the one button then opens the core's own sheet
           h += shelf(`Upgrade to level ${lvl + 1}`, esc(`${Fmt.n(n.cost)} cr ${MID} ${Fmt.dur(n.ms || upgradeMs(m.id, lvl + 1, sectorIndex(s.sector || 'home')))}`));
-          h += `<div class="kv tight"><span>Rate</span><span class="num">${Fmt.n(hp ? hp.rate : modRate(m.id, lvl))} ${GLYPH.arrow} <b class="c-amber-hi">${Fmt.n(n.rate)}</b> / min</span><span>Capacity</span><span class="num">${Fmt.n(hp ? hp.cap : 0)} ${GLYPH.arrow} <b class="c-amber-hi">${Fmt.n(n.cap)}</b></span>${n.note ? `<span>Also</span><span class="ink">${esc(n.note)}</span>` : ''}</div>` +
+          h += `<div class="kv tight"><span>Rate</span><span class="num">${rateTxt(hp ? hp.rate : modRate(m.id, lvl))} ${GLYPH.arrow} <b class="c-amber-hi">${rateTxt(n.rate, hp ? hp.rate : modRate(m.id, lvl))}</b> / min</span><span>Capacity</span><span class="num">${Fmt.n(hp ? hp.cap : 0)} ${GLYPH.arrow} <b class="c-amber-hi">${Fmt.n(n.cap)}</b></span>${n.note ? `<span>Also</span><span class="ink">${esc(n.note)}</span>` : ''}</div>` +
             `<p class="status good gain-line">${GLYPH.up} ${esc(gainLine(m, up, hp ? hp.rate : modRate(m.id, lvl)))}</p>` +
             (n.gains ? `<p class="status">${GLYPH.up} ${esc(n.gains)}</p>` : '') + /*core:gainsLine*/ `<div class="actions"><button type="button" class="btn big primary" data-act="upgrade"${!coreFirst && (poor || lock) ? ' disabled' : ''} title="${lock ? esc(lock) : poor ? `Need ${Fmt.n(n.cost - s.credits)} more credits` : 'Start the upgrade'}">${icon('upgrade', 16)}<span>${coreFirst ? 'Upgrade the Core Hub first' : `Upgrade to level ${lvl + 1} ${MID} ${Fmt.n(n.cost)}`}</span></button>${coreFirst ? `<span class="why">It must reach level ${lvl + 1} before this can</span>` : lock ? `<span class="why">${esc(lock)}</span>` : poor ? `<span class="why">Need ${Fmt.n(n.cost - s.credits)} more</span>` : ''}</div>`;   /*core:panelBtn*/
         } else if (up) {

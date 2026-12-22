@@ -168,6 +168,7 @@ const Ladder = (() => {
       const O = g('Overlays'); if (O && O.anyOpen()) return false;
       const scr = document.body.getAttribute('data-screen'); if (scr && scr !== 'game') return false;
       if (document.querySelector('.bv')) return false;           // a fight or a replay
+      if (document.body.hasAttribute('data-placing')) return false;   // a building in hand: the tap meant for the map must not land on a card
     } catch (e) { return false; }
     return true;
   }

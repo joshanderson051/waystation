@@ -3729,10 +3729,11 @@ function testGrades() {
   check('the bank holds the same minutes of a bigger income', near(cap10 / cap3, 6 / 2.4, 0.01) && T.CAP_MINUTES.length === 3, { cap3, cap10 });
   check('a level this release does not know is read as 10, a broken one as 3, and neither is written over', (() => { const c = cell(W, d), r = []; for (const v of [14, 'x', 2, null, -1]) { c.hi = v; r.push(S.gradeOf(d.r, d.c)); } c.hi = 14; M.profile.lastSeenAt = W.clock.now; const p = JSON.parse(M.export()); return r.join() === '10,3,3,3,3' && p.sectors.home.cells[`${d.r},${d.c}`].hi === 14; })());
   cell(W, d).hi = 4;
-  // the whole town a step: hours of its own income, against the plan's table
-  const tiers = Object.keys(W.MODULES).filter(id => id !== 'hub' && W.MODULES[id].upgrade && W.MODULES[id].rate > 0);
-  const hoursOf = i => { let cost = G.coreCost[i], inc = W.MODULES.hub.rate * (i ? G.rate[i - 1] : 2.4); for (const id of tiers) { cost += W.MODULES[id].cost * G.cost[i]; inc += W.MODULES[id].rate * (i ? G.rate[i - 1] : 2.4); } return cost / inc / 60; };
-  const hrs = G.rate.map((_, i) => hoursOf(i)); console.log('  one of each building, hours of full-bank income a step: ' + hrs.map(h => h.toFixed(1)).join(' / '));
+  // the whole town a step: hours of its own income, on the shipped prices and rates (not the spec numbers the rows above use)
+  const LV = makeWorld({ tuning: FILE_DEFAULT }), LG = LV.G('GRADES');
+  const tiers = Object.keys(LV.MODULES).filter(id => id !== 'hub' && LV.MODULES[id].upgrade && LV.MODULES[id].rate > 0);
+  const hoursOf = i => { let cost = LG.coreCost[i], inc = LV.MODULES.hub.rate * (i ? LG.rate[i - 1] : 2.4); for (const id of tiers) { cost += LV.MODULES[id].cost * LG.cost[i]; inc += LV.MODULES[id].rate * (i ? LG.rate[i - 1] : 2.4); } return cost / inc / 60; };
+  const hrs = G.rate.map((_, i) => hoursOf(i)); console.log('  one of each building, hours of full-bank income a step (shipped preset): ' + hrs.map(h => h.toFixed(1)).join(' / ') + ', in all ' + hrs.reduce((a, h) => a + h, 0).toFixed(0));
   check('every step costs more hours of income than the one before', hrs.every((h, i) => !i || h > hrs[i - 1]), hrs);
 
   sec('Levels 4 to 10: nobody loses a level (a save round trip, a second device, a tab on release 1223, selling, an upgrade running)');

@@ -975,11 +975,12 @@ const UI = {
   },
 
   // UX-1219: how many buildings have an upgrade that is open and paid for by what is in the treasury now (a second's cache:
-  // the rail badge asks every tick). The map's level pins follow the same rule in engine/world.js.
+  // the rail badge asks every tick). Steps above level 3 are left out, or a finished town would call for dozens at once. The
+  // map's level pins follow the same rule in engine/world.js.
   upgradable() {
     const now = performance.now(); if (this._upAt && now - this._upAt < 1000) return this._upN;
     this._upAt = now; let n = 0; const s = S();
-    if (s && has(Sim, 'cells') && !this.touring()) for (const { r, c } of Sim.cells()) { const u = MetaAdapter.upgrade(r, c); if (u && u.next && !u.next.locked && !u.upgrading && !u.building && s.credits >= u.next.cost) n++; }
+    if (s && has(Sim, 'cells') && !this.touring()) for (const { r, c } of Sim.cells()) { const u = MetaAdapter.upgrade(r, c); if (u && u.next && u.next.lvl <= 3 && !u.next.locked && !u.upgrading && !u.building && s.credits >= u.next.cost) n++; }
     return (this._upN = n);
   },
   // ---------------------------------------------------------- rail badges (2.4)
