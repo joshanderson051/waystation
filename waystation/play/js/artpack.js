@@ -77,7 +77,14 @@ const ARTPACK = {
     "solar@2",
     "solar@3",
     "warehouse@2",
-    "warehouse@3"
+    "warehouse@3",
+    "hub@4",
+    "hub@5",
+    "hub@6",
+    "hub@7",
+    "hub@8",
+    "hub@9",
+    "hub@10"
    ],
    "sizes": [
     512,

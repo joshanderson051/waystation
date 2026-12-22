@@ -802,13 +802,22 @@ const EngineWorld = (() => {
     const roof = chipY(rec) + 6 + chipRadius() + r * 0.9, k = U.clamp((CAM.zoom - 0.7) / 0.35, 0, 1);
     return k >= 1 ? roof : (cellCentre(rec.r, rec.c).y - ISO.HH * 0.5) * (1 - k) + roof * k;
   }
+  // The Core from level 4 on is a tower, and the plots straight behind it have their pins where its top stands. Such a pin
+  // moves to the left shoulder of its own building, so neither hides the other.
+  function pinX(rec, y, r) {
+    const x = cellCentre(rec.r, rec.c).x, s = simState(), h = s && s.hub, n = h ? h.r - rec.r : 0;
+    if (n < 1 || n > 3 || h.c - rec.c !== n) return x;
+    const core = S.byKey.get(keyOf(h.r, h.c)); if (!core || core.g < 4 || !core.geom) return x;
+    return y + r > renderBox(core).y0 ? x - ISO.HW * 0.6 : x;
+  }
   const COINS_MAX = 6;   // UX-1219: bank coins on the map at once
   function showPin(rec, upOk) {
     if (!rec.pin) { const sp = new PIXI.Sprite(); sp.anchor.set(0.5); sp.eventMode = 'none'; ST.layers.world.emissive.addChild(sp); rec.pin = { sprite: sp, key: '' }; }
     const tex = pinTexture(rec.g);
     if (rec.pin.key !== tex) { rec.pin.key = tex; rec.pin.sprite.texture = tex; rec.pin.sprite.anchor.set(0.5, PIN_CY); }
     const r = pinRadius(rec.g);
-    rec.pin.sprite.position.set(cellCentre(rec.r, rec.c).x, pinY(rec, r));
+    const y = pinY(rec, r);
+    rec.pin.sprite.position.set(pinX(rec, y, r), y);
     // UX-1219: a pin whose upgrade can be bought now breathes (1.0 to 1.12), so the Build badge's "upgrade ready" can be found
     const k = upOk && !ST.reduced ? 1.06 + 0.06 * Math.sin(ST.time * TAU * 0.7 + rec.c * 0.7) : 1;
     rec.pin.sprite.scale.set(r / pinSheet.r * k);
