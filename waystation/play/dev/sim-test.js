@@ -3079,6 +3079,22 @@ function testTourism() {
 // specialty.js loads as an extra file here only (as tourism.js): every section above and the pacing bots run without it.
 const SPECIALTY_SRC = (() => { const f = path.join(ROOT, 'specialty.js'); return fs.existsSync(f) ? [{ f: 'specialty.js', code: fs.readFileSync(f, 'utf8') }] : null; })();
 const isObjT = v => !!v && typeof v === 'object' && !Array.isArray(v);
+// the map's region card (Meta.onlyHere): run on each game's own data by the release gate
+function testOnlyHere() {
+  sec('The region card: what only this region can build, from the data alone');
+  const W = makeWorld({}); W.Meta.init();
+  const has = n => W.G(`typeof ${n} !== 'undefined'`);
+  if (!has('SPECIALTY') || !has('TOURISM')) { console.log('  (no SPECIALTY here: skipped)'); return; }
+  const S = W.G('SPECIALTY').sectors, T = W.G('TOURISM').attractions, ids = W.G('SECTOR_ORDER');
+  check('neither specialty.js nor tourism.js is loaded here', !has('Specialty') && !has('Tourism'));
+  const rows = ids.map(id => ({ id, o: W.Meta.onlyHere(id) }));
+  check('all eight regions have a line with five parts, named as in the data', ids.length === 8 && rows.every(({ id, o }) => o && o.name === S[id].name && o.parts.length === 5
+    && o.parts.join() === (S[id].kind === 'resort' ? T.filter(a => !a.heritage) : S[id].parts).map(a => a.name).join()), rows.map(x => x.id + ':' + (x.o ? x.o.parts.length : 0)));
+  const R = rows.filter(x => x.o.resort);
+  check('one region is the resort: no heritage part, and the place to stay opens at level 5', R.length === 1 && T.filter(a => a.heritage).every(a => !R[0].o.parts.includes(a.name)) && R[0].o.later.length === 1 && R[0].o.later[0].name === T[0].name && R[0].o.later[0].level === 5, R[0] && R[0].o);
+  check('a region without a specialty, or an unknown one, gets no line', W.Meta.onlyHere('atlantis') === null && makeWorld({ sources: SOURCES.map(x => x.f === 'data2.js' ? { f: x.f, code: x.code.replace(/\nconst SPECIALTY = [\s\S]*$/, '\n') } : x) }).Meta.onlyHere('home') === null);
+}
+
 function testSpecialty() {
   sec('Specialties: the data, the save, opening with the sector, building, the bank, the tend tap, Collect all, balance');
   if (!SPECIALTY_SRC) { console.log('  (no specialty.js here: skipped)'); return; }
@@ -3692,7 +3708,7 @@ function testGrades() {
   const u3 = M.upgrade(d.r, d.c);
   check('at level 3 the next step is shown, waiting for the core, with its price, time and income', u3.lvl === 3 && u3.next && u3.next.lvl === 4 && u3.next.coreFirst && !!u3.next.locked && u3.next.cost === Math.round(S.costOf('dock', s) * 9 / 50) * 50 && u3.next.ms === 0.5 * HOUR && near(u3.next.rate / M.hopper(d.r, d.c).rate, 2.9 / 2.4, 1e-9), u3);
   const c0 = s.credits; check('and it cannot be started, nor is anything charged', M.upgradeModule(d.r, d.c).ok === false && s.credits === c0 && !cell(W, d).up);
-  s.level = 3; check('the core needs station level 4 for levels 4 to 6', /station level 4/.test(M.upgrade(hub.r, hub.c).next.locked) && !M.upgradeModule(hub.r, hub.c).ok); s.level = 5;
+  s.level = 3; check('the core needs station level 4 for levels 4 to 6', /level 4/.test(M.upgrade(hub.r, hub.c).next.locked) && !M.upgradeModule(hub.r, hub.c).ok); s.level = 5;
   const T0 = JSON.stringify(Object.assign({}, S.totals(), { rate: 0 })), rate0 = S.totals().rate, lvlOf0 = S.levelOf(d.r, d.c);
   const up = M.upgradeModule(hub.r, hub.c), hc = cell(W, hub);
   check('the core starts: 120,000 at home, 12 hours; it is stored as lvl 3, up 3, upHi 4', up.ok && up.cost === 120000 && up.totalMs === 12 * HOUR && hc.lvl === 3 && hc.up === 3 && hc.upHi === 4 && hc.hi === undefined, { up, hc });
@@ -3708,7 +3724,7 @@ function testGrades() {
   const T1 = JSON.stringify(Object.assign({}, S.totals(), { rate: 0 }));
   check('income is all they change: power, beds, storage, fuel, docks and jobs are level 3\'s', T1 === T0 && S.totals().rate > rate0 && S.levelOf(d.r, d.c) === lvlOf0 && lvlOf0 === 3);
   check('level 10 is the top: no next step, no upgrade', M.upgrade(d.r, d.c).lvl === 10 && M.upgrade(d.r, d.c).next === null && !M.upgradeModule(d.r, d.c).ok && M.upgrade(hub.r, hub.c).next === null);
-  setHi(hub, 9); M.profile.rank.level = 9; M.profile.rank.xp = W.RANKS[8].xp; check('the core\'s level 10 asks for commander rank 10', /rank 10/.test(M.upgrade(hub.r, hub.c).next.locked)); M.profile.rank.level = 10; M.profile.rank.xp = W.RANKS[9].xp;
+  setHi(hub, 9); M.profile.rank.level = 9; M.profile.rank.xp = W.RANKS[8].xp; check('the core\'s level 10 asks for commander rank 10', /10$/.test(M.upgrade(hub.r, hub.c).next.locked)); M.profile.rank.level = 10; M.profile.rank.xp = W.RANKS[9].xp;
   const cap3 = (cell(W, d).hi = undefined, M.upgrade(d.r, d.c), M._cap(def, 3)), cap10 = M._cap(def, 10);
   check('the bank holds the same minutes of a bigger income', near(cap10 / cap3, 6 / 2.4, 0.01) && T.CAP_MINUTES.length === 3, { cap3, cap10 });
   check('a level this release does not know is read as 10, a broken one as 3, and neither is written over', (() => { const c = cell(W, d), r = []; for (const v of [14, 'x', 2, null, -1]) { c.hi = v; r.push(S.gradeOf(d.r, d.c)); } c.hi = 14; M.profile.lastSeenAt = W.clock.now; const p = JSON.parse(M.export()); return r.join() === '10,3,3,3,3' && p.sectors.home.cells[`${d.r},${d.c}`].hi === 14; })());
@@ -3798,7 +3814,7 @@ function testGrades() {
   tests.push(testReview1221);
   tests.push(testLadder);   // the unlock ladder (LADDER.md): js/ladder.js   // release 1221 review fixes
   tests.push(testTourism);   // the resort (RESORT.md): js/tourism.js
-  tests.push(testSpecialty, testAurelia);   // the sector specialties and the resort at Aurelia Gate (SPECIALTY.md): js/specialty.js, js/tourism.js
+  tests.push(testOnlyHere, testSpecialty, testAurelia);   // the sector specialties and the resort at Aurelia Gate (SPECIALTY.md): js/specialty.js, js/tourism.js
   tests.push(testColoniesV3);   // colonies-v3: lands, areas, specialties (COLONIES-V3.md)
   tests.push(testGrades);   // building levels 4 to 10 (LEVELS.md)
   for (const t of tests) {

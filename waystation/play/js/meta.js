@@ -927,6 +927,15 @@ const Meta = {
     return { ok: true, mode: 'credits' };
   },
 
+  // What only this region can build (its card on the map): the specialty's name and its parts, in order, and any part that
+  // opens at a later level. Read from the data alone, so it needs neither specialty.js nor tourism.js; null when there is none.
+  onlyHere(id) {
+    const sp = typeof SPECIALTY !== 'undefined' && SPECIALTY && SPECIALTY.sectors ? SPECIALTY.sectors[id] : null;
+    if (!sp || !sp.name) return null;
+    const T = typeof TOURISM !== 'undefined' && TOURISM ? TOURISM : null, resort = sp.kind === 'resort';
+    const all = resort ? ((T && T.attractions) || []).filter(a => a && a.name && !a.heritage) : (sp.parts || []).filter(a => a && a.name);
+    return { name: sp.name, resort, parts: all.map(a => a.name), later: all.filter(a => a.needLevel > 1).map(a => ({ name: a.name, level: a.needLevel })) };
+  },
   sectors() {
     const p = this.profile; if (!p) return [];
     return SECTOR_ORDER.map(id => {

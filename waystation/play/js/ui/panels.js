@@ -1155,6 +1155,7 @@ const Panels = {
       if (def.flavour || def.flavor || def.desc) card += `<p class="body sector-flavour">${esc(def.flavour || def.flavor || def.desc)}</p>`;
       const bias = biasText(def);
       if (bias) card += `<div class="sector-bias">${icon('trend-up', 12)}<span>${esc(bias)}</span></div>`;
+      card += onlyHere(def.id, r.status === 'active' || r.status === 'owned');
       const ex = def.expedition || {};
       if (ex.minutes) card += `<div class="sector-bias">${icon('expeditions', 12)}<span>Expedition ${Fmt.dur(ex.minutes * 60000)} ${MID} ${Fmt.n(ex.cost || 0)} cr ${MID} ${ctx.meta.charts(def.id)}/3 charts</span></div>`;
       if (r.status === 'active' || r.status === 'owned') {
@@ -1173,6 +1174,14 @@ const Panels = {
       }
       card += `</div></div>`;
       paint(F.body, `<div class="galaxy-wrap">${svg}</div>${card}`, sig, 'map');
+    };
+    // what only this region can build, owned or not; the button only where its screen is open already (the ladder's word)
+    const onlyHere = (id, owned) => {
+      const o = ctx.meta.onlyHere(id); if (!o) return '';
+      let open = false;
+      try { open = owned && (o.resort ? typeof Tourism !== 'undefined' && typeof ResortPanel !== 'undefined' && !!Tourism.unlocked() : typeof Specialty !== 'undefined' && typeof SpecialtyPanel !== 'undefined' && !!Specialty.open(id)); } catch (e) { /* not ready yet: the text alone */ }
+      return `<div class="only-here"><b>Only here: ${esc(o.name)}</b>${o.parts.length ? `<span>${esc(o.parts.join(', '))}</span>` : ''}${o.later.map(x => `<span>${esc(x.name)} opens at station level ${x.level}</span>`).join('')}` +
+        `${open ? `<button type="button" class="btn big" data-act="only-here" data-sector="${esc(id)}"><span>Open ${esc(o.name)}</span></button>` : ''}</div>`;
     };
     const unlockText = def => {
       const u = def.unlock; if (!u) return 'Reach the next level to chart a route.';
@@ -1204,6 +1213,7 @@ const Panels = {
       if (act === 'travel') ctx.ui.travel(id);
       else if (act === 'unlock') ctx.ui.unlock(id, false);
       else if (act === 'unlock-am') ctx.ui.unlock(id, true);
+      else if (act === 'only-here') { const o = ctx.meta.onlyHere(id); if (o && o.resort) { if (typeof ResortPanel !== 'undefined') ResortPanel.show(); } else if (typeof SpecialtyPanel !== 'undefined') SpecialtyPanel.show(id); }
       else if (act === 'store') ctx.ui.openPanel('store');
     });
     F.body.addEventListener('keydown', e => { const n = e.target.closest && e.target.closest('.node[data-sector]'); if (n && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); picked = n.dataset.sector; sig.map = ''; render(); } });

@@ -35,6 +35,7 @@ const MetaAdapter = {
   am() { if (typeof Meta !== 'undefined' && Meta && Meta.am != null) return Number(typeof Meta.am === 'function' ? Meta.am() : Meta.am) || 0; const p = this.profile(); return p ? Number(p.am) || 0 : 0; },
   rank() { const r = (typeof Meta !== 'undefined' && Meta && Meta.rank) ? (typeof Meta.rank === 'function' ? Meta.rank() : Meta.rank) : null; return r || { level: 1, title: 'Ensign', xp: 0, next: 300, pct: 0 }; },
   sectors() { return call(Meta, 'sectors', [], []) || []; },
+  onlyHere(id) { return call(Meta, 'onlyHere', [id], null); },
   expeditions() { return call(Meta, 'expeditions', [], []) || []; },
   missions() { return call(Meta, 'missions', [], []) || []; },
   daily() { return call(Meta, 'daily', [], null); },
