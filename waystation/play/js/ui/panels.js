@@ -358,6 +358,64 @@ function tickTimers(root, meta) {
   }
 }
 
+// ---------------------------------------------------------------- the names on a map (the Map panel, the colonies' map)
+// A name is centred on its place, so a long one near the edge ran past it and was cut off. placeLabels keeps every name
+// inside: it slides along the edge, goes to the other side of its place or onto one line, and stays off the other places
+// (their round tap areas) and the other names. w, h: the map; an item: x, y its place, r its tap area's radius, its name's
+// size bw, bh, its usual top bt and, where it can be set on one line, that size (one: { bw, bh }). It gives { left, top, bw,
+// bh, up, one } for each: up = on the other side than usual, one = on one line. A name with room is not moved.
+function placeLabels(w, h, items, m = 3) {
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v)), over = (a, b) => Math.max(0, Math.min(a.left + a.bw, b.left + b.bw) - Math.max(a.left, b.left)) * Math.max(0, Math.min(a.top + a.bh, b.top + b.bh) - Math.max(a.top, b.top));
+  // how far a name reaches into a place's circle
+  const into = (o, q) => Math.max(0, q.r - Math.hypot(q.x - clamp(q.x, o.left, o.left + o.bw), q.y - clamp(q.y, o.top, o.top + o.bh)));
+  const at = (it, k, up, one) => { const { bw, bh } = one ? it.one : it; return { left: clamp(it.x - bw / 2 + k * bw, m, Math.max(m, w - m - bw)), top: up ? 2 * it.y - it.bt - bh : it.bt, bw, bh, up, one }; };
+  const out = items.map(it => at(it, 0, false, false));
+  const cost = (i, o) => {
+    const home = at(items[i], 0, false, o.one);
+    let c = Math.abs(o.left - home.left) * .05 + (o.up ? 4 : 0) + (o.one ? 3 : 0) + (o.top < m || o.top + o.bh > h - m ? 1e6 : 0);
+    items.forEach((q, k) => { if (k !== i) c += 300 * into(o, q) + 10 * over(o, out[k]); });
+    return c;
+  };
+  for (let pass = 0; pass < 4; pass++) {
+    let moved = false;
+    items.forEach((it, i) => {
+      let best = out[i], low = cost(i, best);
+      for (const one of it.one ? [false, true] : [false]) for (const up of [false, true]) for (const k of [0, -.125, .125, -.25, .25, -.375, .375, -.5, .5]) {
+        const o = at(it, k, up, one), c = cost(i, o);
+        if (c < low - .01) { low = c; best = o; moved = true; }
+      }
+      out[i] = best;
+    });
+    if (!moved) break;
+  }
+  return out;
+}
+// Puts placeLabels to work on a drawn map: the Map panel's picture (svg.galaxy) or the colonies' (.col-map), measured in the
+// map's own units, so a panel still sliding in is measured right. Again whenever the map's size changes or its letters arrive.
+function fitMapLabels(map) {
+  if (!map) return;
+  const fit = () => {
+    if (!map.isConnected || !map.getBoundingClientRect().width) return;
+    if (map.viewBox) {
+      const { width: w, height: h } = map.viewBox.baseVal, nodes = [...map.querySelectorAll('.node')], texts = nodes.map(n => n.querySelector('.node-lbl'));
+      for (const t of texts) t.removeAttribute('transform');
+      const boxes = texts.map(t => t.getBBox()), put = placeLabels(w, h, nodes.map((n, i) => { const c = n.querySelector('.halo'); return { x: +c.getAttribute('cx'), y: +c.getAttribute('cy'), r: +c.getAttribute('r'), bw: boxes[i].width, bh: boxes[i].height, bt: boxes[i].y }; }), 1);
+      texts.forEach((t, i) => { const dx = put[i].left - boxes[i].x, dy = put[i].top - boxes[i].y; if (Math.abs(dx) > .01 || Math.abs(dy) > .01) t.setAttribute('transform', `translate(${dx.toFixed(2)} ${dy.toFixed(2)})`); });
+      return;
+    }
+    const nodes = [...map.querySelectorAll('.col-node')], name = n => n.querySelector('.col-node-name'), pips = n => n.querySelector('.col-pips');
+    for (const n of nodes) { n.classList.remove('up', 'one'); name(n).style.transform = pips(n).style.transform = ''; }
+    const size = n => { const a = name(n), p = pips(n); return { bw: Math.max(a.offsetWidth, p.offsetWidth), bh: p.offsetTop + p.offsetHeight - a.offsetTop }; };
+    const items = nodes.map(n => ({ x: n.offsetLeft, y: n.offsetTop, r: n.querySelector('.col-node-art').offsetHeight / 2, ...size(n), bt: n.offsetTop - 24 + name(n).offsetTop }));
+    for (const n of nodes) n.classList.add('one');
+    nodes.forEach((n, i) => { const s = size(n); if (s.bh < items[i].bh) items[i].one = s; });
+    placeLabels(map.clientWidth, map.clientHeight, items).forEach((o, i) => { const n = nodes[i], dx = o.left - (items[i].x - o.bw / 2); n.classList.toggle('up', o.up); n.classList.toggle('one', o.one); if (Math.abs(dx) > .5) name(n).style.transform = pips(n).style.transform = `translateX(${dx.toFixed(1)}px)`; });
+  };
+  fit();
+  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(fit).observe(map);
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(fit);
+}
+
 const TIER_WORDS = ['bronze', 'silver', 'gold'];
 
 // TREASURY.md: what a special or a purchase brings, in this world's words. Money is "about" a figure rounded to two
@@ -1127,7 +1185,7 @@ const Panels = {
       if (!picked) picked = active.def.id;
       const owned = rows.filter(r => r.status === 'active' || r.status === 'owned').length;
       F.setSub(`${owned} of ${rows.length} sectors ${MID} ${esc(active.def.name)} active`);
-      const W = 400, H = 200, HALO = innerWidth < 375 ? 32 : 26;   // the halo is the touch area: 44 px on the narrowest phones too
+      const W = 400, H = 200, HALO = innerWidth < 340 ? 34 : innerWidth < 375 ? 32 : 26;   // the halo is the touch area: 44 px on the narrowest phones too
       let svg = `<svg class="galaxy" viewBox="0 0 ${W} ${H}" width="100%" aria-label="Galaxy map" role="group">`;
       // routes
       for (let i = 0; i < rows.length - 1 && i < NODE.length - 1; i++) {
@@ -1177,7 +1235,7 @@ const Panels = {
         if (def.unlock && def.unlock.pass) card += `<button type="button" class="btn big am" data-act="store">${icon('store', 16)}<span>Sector Pass</span></button>`;
       }
       card += `</div></div>`;
-      paint(F.body, `<div class="galaxy-wrap">${svg}</div>${card}`, sig, 'map');
+      if (paint(F.body, `<div class="galaxy-wrap">${svg}</div>${card}`, sig, 'map')) fitMapLabels(F.body.querySelector('.galaxy'));
     };
     // what only this region can build, owned or not; the button only where its screen is open already (the ladder's word)
     const onlyHere = (id, owned) => {
