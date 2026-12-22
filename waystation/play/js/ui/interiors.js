@@ -60,7 +60,7 @@ const Interiors = {
   open(id, level) {
     if (!this.has(id) || typeof Overlays === 'undefined') return false;
     const D = this.data(), b = D.buildings[id], max = b.decks.length;
-    level = Math.max(1, Math.min(3, level | 0 || 1));
+    const full = Math.max(1, level | 0 || 1); level = Math.min(3, full);   // above level 3 (GRADES) the rooms are level 3's
     const shown = Math.min(level, max), decks = b.decks.slice(0, shown);
     const phone = typeof UI !== 'undefined' && !!UI && !!UI.phone;
     // the game's Effects tier (Settings, or the engine's own measure of this device): on Low the view is lighter too
@@ -76,7 +76,7 @@ const Interiors = {
       : (shown > 1 ? '<span><b>Drag</b> for every level</span><span><b>Scroll</b> to zoom</span><span><b>Double-click</b> for the whole module</span>' : '<span><b>Drag</b> to move</span><span><b>Scroll</b> to zoom</span><span><b>Double-click</b> to jump in and back</span>') + '<span><b>Click a person</b> to greet them</span>';
     const html = `<div class="iv" data-module="${esc(id)}" data-level="${level}">` +
       `<div class="sheet-kicker">Interior</div>` +
-      `<h2 class="sheet-title iv-title"><span>${esc(name)}</span>${typeof lvlTicks === 'function' ? lvlTicks(level) : ''}</h2>` +
+      `<h2 class="sheet-title iv-title"><span>${esc(name)}</span>${typeof lvlTicks === 'function' ? lvlTicks(full) : ''}</h2>` +
       `<div class="iv-stage" style="aspect-ratio:${W} / ${H}"><canvas class="iv-canvas" role="img" aria-label="${esc(`Cutaway of the ${name}: people walking its ${shown === 1 ? 'deck' : shown + ' decks'}`)}"></canvas>` +
       `<div class="iv-wait" role="status">Opening the interior</div></div>` +
       `<div class="iv-decks">${legend}</div>${next}<p class="iv-hint">${hint}</p></div>`;

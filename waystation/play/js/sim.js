@@ -205,12 +205,17 @@ const Sim = {
   occupied(r, c) { return this.inBounds(r, c) && !!this.state.grid[r][c]; },
   neighbors(r, c) { return [[r - 1, c], [r + 1, c], [r, c - 1], [r, c + 1]]; },
 
-  // 4.3 cell meta: { lvl, bank, readyAt, builtAt, at, up? }. A cell is "building" while readyAt is set and it is
+  // 4.3 cell meta: { lvl, bank, readyAt, builtAt, at, up?, hi?, upHi? } (hi, upHi: gradeOf below). A cell is "building" while readyAt is set and it is
   // not an upgrade (upgrading modules keep running at their current level, see data2.js note 3).
   cellMeta(r, c, s = this.state) { return s && s.cells ? s.cells[`${r},${c}`] || null : null; },
   isBuilding(r, c, s = this.state) { const m = this.cellMeta(r, c, s); return !!(m && m.readyAt != null && !m.up); },
   active(r, c, s = this.state) { return !!(s.grid[r] && s.grid[r][c]) && !this.isBuilding(r, c, s); },
   levelOf(r, c, s = this.state) { const m = this.cellMeta(r, c, s); return m && m.lvl ? m.lvl : 1; },
+  /*gr:of*/ // the true level, 1 to 10. levelOf stops at 3 (all that power, room, dock time, jobs, the station level and battles read);
+  // levels 4 to 10 live in the cell's `hi`, and only the bank rate, the prices, the pins and the wording read them (GRADES, data2.js)
+  gradeOfCell(m) { const l = (m && m.lvl) || 1, h = m && l === 3 ? Math.floor(Number(m.hi)) : 0; return h >= 4 ? Math.min(GRADES.max, h) : l; },
+  gradeOf(r, c, s = this.state) { return this.gradeOfCell(this.cellMeta(r, c, s)); },
+  rateMul(lvl) { return lvl > 3 ? GRADES.rate[Math.min(GRADES.max, lvl) - 4] : TIMERS.RATE_MUL[clamp(lvl, 1, 3) - 1]; },
   upgradeEffect(id, kind, lvl) {
     const d = MODULES[id];
     if (typeof UPGRADE_EFFECTS === 'undefined' || !d.upgrade || !d.upgrade.kind) return 1;
@@ -218,7 +223,7 @@ const Sim = {
     return E && E[kind] ? E[kind][clamp(lvl, 1, 3) - 1] : 1;
   },
   dockTimeMul(dock, s = this.state) { return dock ? this.upgradeEffect('dock', 'dockTime', this.levelOf(dock.r, dock.c, s)) : 1; },
-  bankRate(id, lvl) { const d = MODULES[id]; const mul = (typeof TIMERS !== 'undefined' ? TIMERS.RATE_MUL : [1, 1.6, 2.4])[clamp(lvl, 1, 3) - 1]; return (d.rate || 0) * mul; },
+  bankRate(id, lvl) { return (MODULES[id].rate || 0) * this.rateMul(lvl); },
 
   tierUnlocked(tier) { return tier <= this.state.level; },
 
@@ -339,7 +344,7 @@ const Sim = {
       T.security += d.security || 0; T.tariff += d.tariff || 0; T.margin += d.margin || 0;
       T.traffic += d.traffic || 0; T.business += d.business || 0;
       T.repairIncome += d.repairIncome || 0; T.fuelIncome += (d.fuelIncome || 0) * B.fuel; T.repBonus += d.rep || 0;
-      T.rate += this.bankRate(m.id, lvl);
+      T.rate += this.bankRate(m.id, this.gradeOf(r, c, s));   /*gr:rate*/
       if (d.galactic) T.galactic = true;
       if (d.bank) T.hasBank = true;
       if (m.id === 'clinic') T.hasClinic = true;

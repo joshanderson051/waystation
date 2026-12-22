@@ -542,7 +542,7 @@ const Meta = {
   // ---------------------------------------------------------- 4.2 hoppers (banks)
   // rank 3 (in place of Collect all, now open to all): a little of the rank 5 bonus; rank 5: all of it
   _rateBonus() { const L = this.rank.level, region = 1 + 0.08 * (Sim.regionIndex ? Sim.regionIndex() : 0); return region * (L >= 5 ? 1 + ECON.rankRateBonus : L >= 3 ? 1 + ECON.rankRateBonus * 0.4 : 1) * (typeof Colonies !== 'undefined' && Colonies.on ? Colonies.rateBonus() : 1); },   /*col:bonus*/ // each colony level: +2% (colonies.js)
-  _rate(def, lvl) { return (def.rate || 0) * TIMERS.RATE_MUL[clamp(lvl, 1, 3) - 1] * this._rateBonus(); },
+  _rate(def, lvl) { return (def.rate || 0) * Sim.rateMul(lvl) * this._rateBonus(); },   // lvl: the true level, 1 to 10 (Sim.gradeOf)
   _cap(def, lvl) { return Math.round(this._rate(def, lvl) * TIMERS.CAP_MINUTES[clamp(lvl, 1, 3) - 1]); },
   totalRate() {                              // active station, credits per real minute
     if (!Sim.state) return 0;
@@ -571,7 +571,7 @@ const Meta = {
       if (!m) continue;
       const def = MODULES[m.id];
       if (!def || !def.rate) { cell.at = now; continue; }
-      const lvl = cell.lvl || 1, cap = this._cap(def, lvl), rate = this._rate(def, lvl);
+      const lvl = Sim.gradeOfCell(cell), cap = this._cap(def, lvl), rate = this._rate(def, lvl);
       const dt = Math.min(Math.max(0, now - (cell.at || now)), capMs);
       const before = cell.bank || 0;
       if (dt > 0 && before < cap) { cell.bank = Math.min(cap, before + rate * dt / 60000); out.added += cell.bank - before; }
@@ -588,7 +588,7 @@ const Meta = {
     const s = Sim.state, cell = Sim.cellMeta(r, c); if (!s || !cell) return null;
     const m = s.grid[r][c]; if (!m) return null;
     if (cell.readyAt != null && !cell.up) return null;                              // building: no bank yet
-    const def = MODULES[m.id], lvl = cell.lvl || 1, cap = this._cap(def, lvl), rate = this._rate(def, lvl);
+    const def = MODULES[m.id], lvl = Sim.gradeOfCell(cell), cap = this._cap(def, lvl), rate = this._rate(def, lvl);
     const bank = Math.min(cap, cell.bank || 0);
     return { bank, cap, rate, ready: bank >= cap * 0.25, full: cap > 0 && bank >= cap, lvl };   /*qa:L7*/ // nothing to fill is not "full"
   },
@@ -656,6 +656,8 @@ const Meta = {
     for (const k in cells) {
       const cell = cells[k];
       /*qa:L1build*/ if (cell.readyAt != null && cell.totalMs > 0 && cell.readyAt - now > cell.totalMs + 1000) { cell.readyAt = now + cell.totalMs; cell.startedAt = now; }   // the clock went back: no timer runs longer than its whole length
+      // a level above 3 whose upgrade another release finished: that release wrote level 3 and left upHi, which is applied here
+      /*gr:settle*/ if (cell.upHi != null && cell.readyAt == null && !cell.up) { this._applyHi(cell); Sim.touch(); this._dirty(); }
       if (cell.readyAt == null || cell.readyAt > now) continue;
       const i = k.indexOf(','), r = +k.slice(0, i), c = +k.slice(i + 1);
       if (!state.grid[r] || !state.grid[r][c]) { delete cells[k]; Sim.touch(); continue; }
@@ -664,18 +666,20 @@ const Meta = {
     return done;
   },
 
+  // the paid-for level above 3 becomes the cell's own; never lower than what it had (a level reached is never taken away)
+  _applyHi(cell) { const h = Math.min(GRADES.max, Math.floor(Number(cell.upHi)) || 0); if (h >= 4 && cell.lvl === 3) cell.hi = Math.max(h, Math.floor(Number(cell.hi)) || 0); delete cell.upHi; },
   _finishBuild(state, r, c, cell, how) {
     const id = state.grid[r][c].id, wasUp = !!cell.up, now = this.now();
     cell.readyAt = null; cell.at = now; delete cell.totalMs; delete cell.startedAt;
-    if (wasUp) { cell.lvl = cell.up; delete cell.up; this.profile.stats.upgrades++; }
+    if (wasUp) { cell.lvl = cell.up; delete cell.up; if (cell.upHi != null) this._applyHi(cell); this.profile.stats.upgrades++; }   /*gr:finish*/
     else this.profile.stats.buildsDone++;
     Sim.touch();
     Sim.recomputeLevel(state);
     const ev = { r, c, id, sector: state.sector, how };
-    if (wasUp) { ev.lvl = cell.lvl; Sim.emit('upgrade', ev); }
+    if (wasUp) { ev.lvl = Sim.gradeOfCell(cell); Sim.emit('upgrade', ev); }
     else Sim.emit('build-done', ev);
     if (state === Sim.state) {
-      Sim.log(wasUp ? `${MODULES[id].name} upgraded to level ${cell.lvl}.` : `${MODULES[id].name} online.`, 'good');
+      Sim.log(wasUp ? `${MODULES[id].name} upgraded to level ${ev.lvl}.` : `${MODULES[id].name} online.`, 'good');
       Sim.emit('change');
     }
     this._dirty();
@@ -687,7 +691,7 @@ const Meta = {
     const building = cell.readyAt != null, now = this.now();
     const remainingMs = building ? Math.max(0, cell.readyAt - now) : 0;
     const totalMs = building ? (cell.totalMs || remainingMs) : 0;
-    return { building, remainingMs, totalMs, skipAM: building ? this.skipCost(remainingMs) : 0, upgrade: !!cell.up, toLvl: cell.up || null, lvl: cell.lvl || 1 };
+    return { building, remainingMs, totalMs, skipAM: building ? this.skipCost(remainingMs) : 0, upgrade: !!cell.up, toLvl: cell.upHi || cell.up || null, lvl: Sim.gradeOfCell(cell) };
   },
 
   skipBuild(r, c) {
@@ -719,12 +723,45 @@ const Meta = {
     if (def.food) out.push(`food ${v('food', 'food', lvl)} to ${v('food', 'food', nl)}`);
     return out.join(', ');
   },
+  // ---------------------------------------------------------- levels 4 to 10 (GRADES, data2.js; LEVELS.md)
+  // open once the ladder has shown them; without the ladder file (the economy tests) level 3 stays the top
+  gradesOpen() { return typeof Ladder !== 'undefined' && !!Ladder && !!Ladder.on && Ladder.ok('grades'); },
+  // the step from level 3 or more to the next: { lvl, cost, ms, locked, coreFirst }, or null at the top or while closed
+  _gradeNext(id, def, cell, s = Sim.state) {
+    const lvl = Sim.gradeOfCell(cell), nl = lvl + 1, i = nl - 4;
+    if (lvl < 3 || nl > GRADES.max || !def.upgrade || !(lvl > 3 || this.gradesOpen())) return null;
+    const core = id === 'hub', round = v => (v >= 1000 ? Math.round(v / 50) * 50 : Math.round(v));
+    const hours = (core ? GRADES.coreHours : GRADES.hours[def.tier] || GRADES.hours[4])[i] * this.buildMul(s);
+    const out = { lvl: nl, cost: round(core ? GRADES.coreCost[i] * Sim.priceMul(s) : Sim.costOf(id, s) * GRADES.cost[i]), ms: Math.round(Math.min(GRADES.maxHours, hours) * 3600e3), locked: '', coreFirst: false };
+    if (core) {
+      const N = GRADES.coreNeeds[i];
+      if ((s.level || 1) < N.level) out.locked = `Needs station level ${N.level}`;
+      else if (N.rank && this.rank.level < N.rank) out.locked = `Needs commander rank ${N.rank}`;
+    } else if (!s.hub || Sim.gradeOf(s.hub.r, s.hub.c, s) < nl) { out.locked = 'Upgrade the Core Hub first'; out.coreFirst = true; }
+    return out;
+  },
+  // can anything standing on this station go up a level now (money aside)? For the task that asks for a build (liveops.js)
+  canLevel(s = Sim.state) {
+    for (const { r, c, m } of Sim.cellsOf(s)) {
+      const cell = Sim.cellMeta(r, c, s), def = MODULES[m.id]; if (!cell || !def || !def.upgrade) continue;
+      if ((cell.lvl || 1) < 3) return true;
+      const n = this._gradeNext(m.id, def, cell, s); if (n && !n.locked) return true;
+    }
+    return false;
+  },
   upgrade(r, c) {
     const s = Sim.state, cell = Sim.cellMeta(r, c); if (!s || !cell) return null;
     const m = s.grid[r][c]; if (!m) return null;
-    const def = MODULES[m.id], lvl = cell.lvl || 1;
+    const def = MODULES[m.id], lvl = Sim.gradeOfCell(cell);
     const out = { lvl, next: null, upgrading: !!cell.up, building: cell.readyAt != null && !cell.up };
-    if (!def.upgrade || lvl >= 3) return out;
+    if (!def.upgrade) return out;
+    if (lvl >= 3) {   /*gr:next*/
+      const g = this._gradeNext(m.id, def, cell, s); if (!g) return out;
+      const k = typeof Kit !== 'undefined' && Kit.on ? Kit.bankMul(s, r, c, m.id) : 1;
+      out.next = { lvl: g.lvl, cost: g.cost, ms: g.ms, kind: def.upgrade.kind, effect: null, rate: this._rate(def, g.lvl) * k, cap: Math.round(this._cap(def, g.lvl) * k) };
+      if (g.locked) { out.next.locked = g.locked; out.next.coreFirst = g.coreFirst; }
+      return out;
+    }
     const nl = lvl + 1;
     const effectKey = { dock: 'dockTime', capacity: 'capacity', power: 'power' }[def.upgrade.kind] || null;
     out.next = { lvl: nl, cost: this._upgradeCost(m.id, def, lvl, s), rate: this._rate(def, nl), cap: this._cap(def, nl),   /*core:next*/
@@ -738,16 +775,20 @@ const Meta = {
   upgradeModule(r, c) {
     const s = Sim.state, cell = Sim.cellMeta(r, c);
     if (!s || !cell || !s.grid[r][c]) return { ok: false, cost: 0, totalMs: 0, why: 'Nothing there' };
-    const id = s.grid[r][c].id, def = MODULES[id], lvl = cell.lvl || 1;
+    const id = s.grid[r][c].id, def = MODULES[id], lvl = Sim.gradeOfCell(cell);
     if (!def.upgrade) return { ok: false, cost: 0, totalMs: 0, why: `${def.name} cannot be upgraded` };
     if (cell.readyAt != null) return { ok: false, cost: 0, totalMs: 0, why: cell.up ? 'Already upgrading' : 'Still under construction' };
-    if (lvl >= 3) return { ok: false, cost: 0, totalMs: 0, why: 'Already at level 3' };
-    /*core:start*/ const need = this._upgradeNeeds(def, lvl, s); if (need) return { ok: false, cost: 0, totalMs: 0, why: `Needs station level ${need}` };
-    const cost = this._upgradeCost(id, def, lvl, s);
+    const g = lvl >= 3 ? this._gradeNext(id, def, cell, s) : null;   /*gr:start*/
+    if (lvl >= 3 && !g) return { ok: false, cost: 0, totalMs: 0, why: `Already at level ${lvl}` };
+    if (g && g.locked) return { ok: false, cost: 0, totalMs: 0, why: g.locked };
+    /*core:start*/ const need = g ? null : this._upgradeNeeds(def, lvl, s); if (need) return { ok: false, cost: 0, totalMs: 0, why: `Needs station level ${need}` };
+    const cost = g ? g.cost : this._upgradeCost(id, def, lvl, s);
     if (s.credits < cost) return { ok: false, cost, totalMs: 0, why: 'Not enough credits' };
-    const now = this.now(), totalMs = this.upgradeMs(def, lvl, s);
+    const now = this.now(), totalMs = g ? g.ms : this.upgradeMs(def, lvl, s);
     s.credits -= cost; this._syncWallet();
-    cell.up = lvl + 1; cell.readyAt = now + totalMs; cell.startedAt = now; cell.totalMs = totalMs; Sim.touch();
+    // above 3: `up` stays 3 (an older release then keeps the building working and finishes it at 3) and upHi says the level paid for
+    if (g) { cell.up = 3; cell.upHi = g.lvl; } else cell.up = lvl + 1;
+    cell.readyAt = now + totalMs; cell.startedAt = now; cell.totalMs = totalMs; Sim.touch();
     Sim.log(`Upgrading ${def.name} to level ${lvl + 1}.`, '');
     Sim.emit('build-start', { r, c, id, totalMs, sector: s.sector, upgrade: true, toLvl: lvl + 1 });
     Sim.emit('change');
@@ -1476,7 +1517,7 @@ const Meta = {
       const cell = s.cells[k]; if (cell.readyAt == null) continue;
       const i = k.indexOf(','), r = +k.slice(0, i), c = +k.slice(i + 1), m = s.grid[r] && s.grid[r][c];
       if (!m) continue;
-      out.push({ kind: 'build', label: `${MODULES[m.id].name}${cell.up ? ` · level ${cell.up}` : ''}`, endsAt: cell.readyAt, r, c, id: m.id });
+      out.push({ kind: 'build', label: `${MODULES[m.id].name}${cell.up ? ` · level ${cell.upHi || cell.up}` : ''}`, endsAt: cell.readyAt, r, c, id: m.id });
     }
     for (const e of p.expeditions.list) if (e.status === 'out') out.push({ kind: 'expedition', label: `Expedition · ${SECTORS[e.sector].name}`, endsAt: e.endsAt, r: null, c: null, id: e.id });
     if (s.plot && s.plot.clearing) out.push({ kind: 'plot', label: `Clearing ring ${s.plot.clearing.ring}`, endsAt: s.plot.clearing.endsAt, r: null, c: null, id: s.plot.clearing.ring });

@@ -3658,6 +3658,136 @@ function testLadder() {
   check('a device clock that was ahead and came back starts a new session (the count does not freeze)', p5().ladder.n === n0 + 1 && p5().ladder.at <= W5.clock.now, { n0, n: p5().ladder.n });
 }
 
+// ------------------------------------------------------------ levels 4 to 10 (LEVELS.md, release 1224)
+// The files release 1223 shipped, from git, to act as a tab that was never refreshed or a second device on the old release.
+const OLD_1223 = '60d728a:waystation/play/js';
+function sources1223() {
+  const cp = require('child_process');
+  return FILES.map(f => ({ f, code: cp.execFileSync('git', ['show', `${OLD_1223}/${f}`], { cwd: __dirname, maxBuffer: 64e6 }).toString('utf8') }));
+}
+function testGrades() {
+  sec('Levels 4 to 10: data, prices, times, income, the core rule');
+  const MON = Date.UTC(2026, 11, 21, 9, 0, 0), extra = LADDER_SRC ? [LADDER_SRC] : [];
+  const make = o => { const W = makeWorld(Object.assign({ start: MON, extra }, o)); W.Meta.init(); return W; };
+  // a grown home town: level 5, rank 10, rich, the ladder's steps shown, a few buildings at level 3
+  const grown = o => {
+    const W = make(o), s = W.Sim.state, spots = {};
+    s.credits = 1e9; s.level = 5; W.Meta.profile.rank.level = 10; W.Meta.profile.rank.xp = W.RANKS[9].xp;
+    for (const id of ['dock', 'warehouse', 'solar', 'fuel']) spots[id] = W.placeNear(id);
+    W.advance(HOUR); s.level = 5; s.credits = 1e9;
+    for (const k in s.cells) s.cells[k].lvl = 3;
+    if (W.G("typeof Ladder !== 'undefined'")) W.G('Ladder')._showAll();
+    W.Sim.touch(); W.spots = spots; W.core = s.hub; W.Meta.save();
+    return W;
+  };
+  const cell = (W, p) => W.Sim.cellMeta(p.r, p.c), G = makeWorld().G('GRADES'), T = makeWorld().TIMERS;
+  check('ten levels, seven steps in every list, and every step pays more, costs more and takes at least as long as the one before', G.max === 10 && [G.rate, G.cost, G.coreCost, G.coreHours, G.coreNeeds, G.hours[1], G.hours[2], G.hours[3], G.hours[4]].every(a => a.length === 7) && G.rate[0] > T.RATE_MUL[2] && [G.rate, G.cost, G.coreCost].every(a => a.every((v, i) => !i || v > a[i - 1])) && [G.coreHours, G.hours[1], G.hours[2], G.hours[3], G.hours[4]].every(a => a.every((v, i) => v <= 24 && (!i || v >= a[i - 1]))));
+  const N = make({ extra: [] }); const nd = N.placeNear('dock'); cell(N, nd).lvl = 3; N.Sim.touch();
+  check('without the ladder level 3 is the top, as before', N.Meta.upgrade(nd.r, nd.c).next === null && !N.Meta.upgradeModule(nd.r, nd.c).ok);
+  const H = make(); const hd = H.placeNear('dock'); H.Sim.state.level = 4; cell(H, hd).lvl = 3; H.Sim.touch();
+  check('before the ladder shows them, level 3 is the top', H.Meta.upgrade(hd.r, hd.c).next === null && H.Meta.gradesOpen() === false);
+  check('a building that already has a level above 3 (another device) keeps its next step even then', (() => { cell(H, hd).hi = 4; const n = H.Meta.upgrade(hd.r, hd.c); delete cell(H, hd).hi; return n.lvl === 4 && n.next && n.next.lvl === 5; })());
+
+  const W = grown(), M = W.Meta, S = W.Sim, s = S.state, d = W.spots.dock, hub = W.core, def = W.MODULES.dock;
+  const u3 = M.upgrade(d.r, d.c);
+  check('at level 3 the next step is shown, waiting for the core, with its price, time and income', u3.lvl === 3 && u3.next && u3.next.lvl === 4 && u3.next.coreFirst && !!u3.next.locked && u3.next.cost === Math.round(S.costOf('dock', s) * 9 / 50) * 50 && u3.next.ms === 0.5 * HOUR && near(u3.next.rate / M.hopper(d.r, d.c).rate, 2.9 / 2.4, 1e-9), u3);
+  const c0 = s.credits; check('and it cannot be started, nor is anything charged', M.upgradeModule(d.r, d.c).ok === false && s.credits === c0 && !cell(W, d).up);
+  s.level = 3; check('the core needs station level 4 for levels 4 to 6', /station level 4/.test(M.upgrade(hub.r, hub.c).next.locked) && !M.upgradeModule(hub.r, hub.c).ok); s.level = 5;
+  const T0 = JSON.stringify(Object.assign({}, S.totals(), { rate: 0 })), rate0 = S.totals().rate, lvlOf0 = S.levelOf(d.r, d.c);
+  const up = M.upgradeModule(hub.r, hub.c), hc = cell(W, hub);
+  check('the core starts: 120,000 at home, 12 hours; it is stored as lvl 3, up 3, upHi 4', up.ok && up.cost === 120000 && up.totalMs === 12 * HOUR && hc.lvl === 3 && hc.up === 3 && hc.upHi === 4 && hc.hi === undefined, { up, hc });
+  check('while it runs the level is still 3, it still earns, and what it is becoming is said', S.gradeOf(hub.r, hub.c) === 3 && M.build(hub.r, hub.c).toLvl === 4 && S.active(hub.r, hub.c) && M.upgrade(hub.r, hub.c).upgrading);
+  const ups0 = M.profile.stats.upgrades; W.record('upgrade'); W.advance(12 * HOUR + 1000);
+  check('it finishes at level 4, once: hi 4, no leftovers, one upgrade counted, the event says 4', hc.lvl === 3 && hc.hi === 4 && hc.up === undefined && hc.upHi === undefined && S.gradeOf(hub.r, hub.c) === 4 && M.profile.stats.upgrades === ups0 + 1 && W.count('upgrade') === 1 && W.last('upgrade').lvl === 4, hc);
+  const dn = M.upgrade(d.r, d.c).next;
+  check('a building may now reach the core\'s level and not pass it', !dn.locked && M.upgradeModule(d.r, d.c).ok && (W.advance(HOUR), S.gradeOf(d.r, d.c) === 4) && M.upgrade(d.r, d.c).next.coreFirst === true);
+  const setHi = (p, h) => { cell(W, p).hi = h; S.touch(); };
+  const rates = [4, 5, 6, 7, 8, 9, 10].map(h => { setHi(d, h); return M.hopper(d.r, d.c).rate; });
+  check('each level raises the income by the table', rates.every((v, i) => near(v / (def.rate * M._rateBonus()), G.rate[i] / 1, 1e-6)), rates);
+  setHi(d, 10); setHi(hub, 10);
+  const T1 = JSON.stringify(Object.assign({}, S.totals(), { rate: 0 }));
+  check('income is all they change: power, beds, storage, fuel, docks and jobs are level 3\'s', T1 === T0 && S.totals().rate > rate0 && S.levelOf(d.r, d.c) === lvlOf0 && lvlOf0 === 3);
+  check('level 10 is the top: no next step, no upgrade', M.upgrade(d.r, d.c).lvl === 10 && M.upgrade(d.r, d.c).next === null && !M.upgradeModule(d.r, d.c).ok && M.upgrade(hub.r, hub.c).next === null);
+  setHi(hub, 9); M.profile.rank.level = 9; M.profile.rank.xp = W.RANKS[8].xp; check('the core\'s level 10 asks for commander rank 10', /rank 10/.test(M.upgrade(hub.r, hub.c).next.locked)); M.profile.rank.level = 10; M.profile.rank.xp = W.RANKS[9].xp;
+  const cap3 = (cell(W, d).hi = undefined, M.upgrade(d.r, d.c), M._cap(def, 3)), cap10 = M._cap(def, 10);
+  check('the bank holds the same minutes of a bigger income', near(cap10 / cap3, 6 / 2.4, 0.01) && T.CAP_MINUTES.length === 3, { cap3, cap10 });
+  check('a level this release does not know is read as 10, a broken one as 3, and neither is written over', (() => { const c = cell(W, d), r = []; for (const v of [14, 'x', 2, null, -1]) { c.hi = v; r.push(S.gradeOf(d.r, d.c)); } c.hi = 14; M.profile.lastSeenAt = W.clock.now; const p = JSON.parse(M.export()); return r.join() === '10,3,3,3,3' && p.sectors.home.cells[`${d.r},${d.c}`].hi === 14; })());
+  cell(W, d).hi = 4;
+  // the whole town a step: hours of its own income, against the plan's table
+  const tiers = Object.keys(W.MODULES).filter(id => id !== 'hub' && W.MODULES[id].upgrade && W.MODULES[id].rate > 0);
+  const hoursOf = i => { let cost = G.coreCost[i], inc = W.MODULES.hub.rate * (i ? G.rate[i - 1] : 2.4); for (const id of tiers) { cost += W.MODULES[id].cost * G.cost[i]; inc += W.MODULES[id].rate * (i ? G.rate[i - 1] : 2.4); } return cost / inc / 60; };
+  const hrs = G.rate.map((_, i) => hoursOf(i)); console.log('  one of each building, hours of full-bank income a step: ' + hrs.map(h => h.toFixed(1)).join(' / '));
+  check('every step costs more hours of income than the one before', hrs.every((h, i) => !i || h > hrs[i - 1]), hrs);
+
+  sec('Levels 4 to 10: nobody loses a level (a save round trip, a second device, a tab on release 1223, selling, an upgrade running)');
+  let old = null; try { old = sources1223(); } catch (e) { old = null; }
+  check('release 1223\'s files are at hand (git show)', !!old && !/const GRADES/.test(old[1].code)); if (!old) return;
+  const key = p => `${p.r},${p.c}`;
+  // a town with a level 7 dock, a level 10 core and a depot on its way from 5 to 6
+  const town = storage => { const X = grown({ storage }), cs = X.Sim.state.cells; cs[key(X.core)].hi = 10; cs[key(X.spots.dock)].hi = 7; cs[key(X.spots.warehouse)].hi = 5; X.Sim.touch(); const r = X.Meta.upgradeModule(X.spots.warehouse.r, X.spots.warehouse.c); if (!r.ok) throw new Error(r.why); X.Meta.save(); X.ms = r.totalMs; return X; };
+  const g = (X, p) => X.Sim.gradeOf(p.r, p.c);
+  const st1 = makeStorage(), A = town(st1), P = A.spots, code = A.Meta.export();
+  const B = makeWorld({ storage: st1, clock: { now: A.clock.now }, extra }); B.Meta.init();
+  check('a save and a load keep every level and the running upgrade', g(B, A.core) === 10 && g(B, P.dock) === 7 && g(B, P.warehouse) === 5 && B.Meta.build(P.warehouse.r, P.warehouse.c).toLvl === 6);
+  const C = make({ storage: makeStorage(), clock: { now: A.clock.now } }); const imp = C.Meta.import(code);
+  check('a second device that takes the save from the cloud has them too, and its upgrade ends at 6', imp.ok && g(C, A.core) === 10 && g(C, P.dock) === 7 && (C.advance(A.ms + 1000), g(C, P.warehouse) === 6 && !('upHi' in C.Sim.cellMeta(P.warehouse.r, P.warehouse.c))));
+
+  // the old tab: loads, plays, saves, twice over; the new release reads what it wrote
+  const through1223 = (json, play) => {
+    const O = makeWorld({ sources: old, clock: { now: A.clock.now }, storage: makeStorage() }); O.Meta.init();
+    const r = O.Meta.import(json); if (!r.ok) throw new Error('1223 refused the save: ' + r.why);
+    if (play) play(O); O.Meta.save(); O.Meta.load(); O.Meta.save();
+    const W2 = make({ clock: { now: O.clock.now }, storage: makeStorage() }); const r2 = W2.Meta.import(O.Meta.export()); if (!r2.ok) throw new Error(r2.why);
+    W2.O = O; return W2;
+  };
+  const R1 = through1223(code, O => { check('release 1223 shows and pays level 3, and does not break', O.Sim.levelOf(P.dock.r, P.dock.c) === 3 && O.Meta.upgrade(P.dock.r, P.dock.c).lvl === 3 && O.Meta.upgrade(P.dock.r, P.dock.c).next === null && O.Sim.totals().rate > 0 && O.Sim.active(P.warehouse.r, P.warehouse.c)); O.run(20); });
+  check('after a 1223 tab has saved the town over, every level is back, the running upgrade included', g(R1, A.core) === 10 && g(R1, P.dock) === 7 && g(R1, P.warehouse) === 5 && R1.Meta.build(P.warehouse.r, P.warehouse.c).toLvl === 6);
+  R1.advance(A.ms + 1000); check('and that upgrade still ends at 6', g(R1, P.warehouse) === 6);
+  let upsOld = 0;
+  const R2 = through1223(code, O => { O.advance(A.ms + 1000); upsOld = O.Meta.profile.stats.upgrades; const c = O.Sim.cellMeta(P.warehouse.r, P.warehouse.c); check('an upgrade that ends in the 1223 tab: level 3 there, the level paid for left in the cell', c.lvl === 3 && !c.up && c.upHi === 6 && c.hi === 5, c); });
+  R2.Meta.tick(R2.clock.now + 1);
+  check('the new release then gives level 6, once, counting no second upgrade', g(R2, P.warehouse) === 6 && !('upHi' in R2.Sim.cellMeta(P.warehouse.r, P.warehouse.c)) && R2.Meta.profile.stats.upgrades === upsOld, R2.Sim.cellMeta(P.warehouse.r, P.warehouse.c));
+  const R3 = through1223(code, O => { O.Meta.grantAM && O.Meta.grantAM(5000); O.Meta.profile.am = 5000; const f = O.Meta.skip || O.Meta.skipBuild; const r = f.call(O.Meta, P.warehouse.r, P.warehouse.c); if (r === false || (r && r.ok === false)) throw new Error('skip refused ' + JSON.stringify(r)); });
+  R3.Meta.tick(R3.clock.now + 1); check('the same when the 1223 tab skipped the wait with Aether', g(R3, P.warehouse) === 6);
+
+  // an upgrade from 3 to 4 (no hi yet) that the old tab finishes
+  const E = grown(); E.Sim.state.cells[key(E.core)].hi = 4; E.Sim.touch(); const eu = E.Meta.upgradeModule(E.spots.solar.r, E.spots.solar.c);
+  const R4 = through1223(E.Meta.export(), O => O.advance(eu.totalMs + 1000)); R4.Meta.tick(R4.clock.now + 1);
+  check('a first step past 3 that ends in the 1223 tab is level 4 here', eu.ok && g(R4, E.spots.solar) === 4);
+
+  // selling: the cell goes with everything in it, in either release; there is no move or undo for a building in this game
+  const D = town(makeStorage()), sp = D.spots.dock, sellable = ['dock', 'solar', 'fuel', 'warehouse'].map(id => D.spots[id]).find(p => D.Sim.canDemolish(p.r, p.c).ok);
+  const id0 = D.Sim.state.grid[sellable.r][sellable.c].id; D.Sim.state.cells[key(sellable)].hi = 8; D.Sim.touch();
+  check('selling a level 8 building clears its cell; a new one there starts at level 1', D.Sim.demolish(sellable.r, sellable.c) && !D.Sim.state.cells[key(sellable)] && D.Sim.place(id0, sellable.r, sellable.c) && g(D, sellable) === 1 && !('hi' in D.Sim.cellMeta(sellable.r, sellable.c)), sp);
+  check('the others keep theirs', g(D, D.core) === 10);
+  const F2 = town(makeStorage()), sw = F2.spots.warehouse; let sold = null;
+  if (F2.Sim.canDemolish(sw.r, sw.c).ok) { F2.Sim.demolish(sw.r, sw.c); F2.Sim.place('warehouse', sw.r, sw.c); F2.advance(12 * HOUR); sold = g(F2, sw); } else sold = 1;
+  check('selling in the middle of an upgrade leaves nothing behind for the next building', sold === 1, sold);
+  const both = grown(); both.Sim.state.cells[key(both.spots.dock)].hi = 9; both.Sim.state.cells[key(both.spots.dock)].upHi = 6; both.Meta.tick(both.clock.now += 1);
+  check('a leftover lower than the level it has never takes a level away', g(both, both.spots.dock) === 9);
+  check('the bank pays the higher level while the game is away (offline)', (() => { const X = grown(), c = X.Sim.state.cells[key(X.spots.dock)]; c.bank = 0; X.advance(HOUR); const b3 = c.bank; c.bank = 0; c.hi = 10; X.Sim.touch(); X.advance(HOUR); return near(c.bank / b3, 2.5, 0.02); })());
+
+  if (BATTLE_SRC) {
+    sec('Levels 4 to 10: battles read level 3, so every replay and every rival stays as it was');
+    const BW = grown({ extra: extra.concat(BATTLE_SRC.filter(x => !/fort/.test(x.f))) }), Bt = BW.G('Battle'), bcs = BW.Sim.state.cells;
+    const base = () => { Bt._S.ver++; Bt._S.cache = {}; return JSON.stringify(Bt.defBase()); }, b3 = base();
+    for (const k in bcs) { bcs[k].hi = 10; } bcs[key(BW.spots.dock)].hi = 5; Object.assign(bcs[key(BW.spots.dock)], { up: 3, upHi: 6 }); BW.Sim.touch();
+    const b10 = base();
+    check('the town a rival meets is the same, byte for byte, at level 3 and at level 10 everywhere (one upgrade running)', b3.length > 100 && b3 === b10, { b3: b3.length, b10: b10.length });
+  }
+
+  sec('Levels 4 to 10: the task that asks for a build, and the ladder');
+  const K = grown(); check('a town at level 3 everywhere can still level up once the core can', K.Meta.canLevel() === true);
+  for (const k in K.Sim.state.cells) K.Sim.state.cells[k].hi = 10; K.Sim.touch(); check('a town at level 10 everywhere cannot', K.Meta.canLevel() === false);
+  if (LADDER_SRC) {
+    const L = make(), Lad = L.G('Ladder'), ses = () => { L.clock.now += Lad.GAP_MS + MIN; return Lad.tick(L.clock.now); };
+    L.Sim.state.level = 3; for (let i = 0; i < 12; i++) ses();
+    check('nothing about them below station level 4', !Lad.ok('grades'));
+    L.Sim.state.level = 4; const got = []; for (let i = 0; i < 6; i++) got.push(ses());
+    check('one card at station level 4, once', got.filter(x => x === 'grades').length === 1 && Lad.ok('grades') && L.Meta.gradesOpen(), got);
+  }
+}
+
 (async function main() {
   console.log(`Port Solace v2 sim-test  (${FILES.join(', ')})`);
   const tests = [testNewProfileAndTutorial, testHoppers, testOffline, testExpeditions, testMissions, testDaily, testRanks, testSectors, testExportImportAndReset, testMigration, testV1Sim, testStore, testConvoyAndMisc, testShippedPreset, testPlots, testAchievements, testLiveries, testMigrateScript, testImportPage, testGifts, testTreasuryStore, testRecovery, testBattleModes, testFort];
@@ -3670,6 +3800,7 @@ function testLadder() {
   tests.push(testTourism);   // the resort (RESORT.md): js/tourism.js
   tests.push(testSpecialty, testAurelia);   // the sector specialties and the resort at Aurelia Gate (SPECIALTY.md): js/specialty.js, js/tourism.js
   tests.push(testColoniesV3);   // colonies-v3: lands, areas, specialties (COLONIES-V3.md)
+  tests.push(testGrades);   // building levels 4 to 10 (LEVELS.md)
   for (const t of tests) {
     try { await t(); } catch (e) { results.fail++; results.failures.push(`${t.name}: threw ${e && e.stack}`); console.log(`  THREW ${e && e.stack}`); }
   }

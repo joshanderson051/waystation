@@ -166,6 +166,20 @@ const CORE_UPGRADE = (() => {
   return { cost: [6000, 20000], needLevel: [2, 3], ms: [(TIMERS.BUILD_MS[2] || 0) * mul, (TIMERS.BUILD_MS[3] || 0) * mul],
     rateMul: TIMERS.RATE_MUL, capMinutes: TIMERS.CAP_MINUTES, kind: 'core' };
 })();
+// Building levels 4 to 10 (release 1224, LEVELS.md): grades. They raise bank income only: power, room, dock time, jobs and the
+// station level stay at level 3's. A cell keeps lvl 3 and carries the level in `hi` (a running upgrade in `upHi`), so a
+// release that does not know them shows and pays level 3 and loses nothing (Sim.gradeOf). Lists run from level 4 to 10.
+const GRADES = {
+  max: 10,
+  rate: [2.9, 3.4, 3.9, 4.4, 4.9, 5.4, 6],                 // bank rate multiplier (level 3 is 2.4); the bank still holds level 3's minutes
+  cost: [9, 15, 24, 38, 60, 95, 150],                       // times the building's price in this region
+  hours: { 1: [0.5, 0.5, 0.5, 1, 1, 1, 2], 2: [2, 2, 2, 4, 4, 4, 8], 3: [8, 8, 8, 12, 12, 12, 16], 4: [24, 24, 24, 24, 24, 24, 24] },   // by tier
+  coreCost: [120000, 250000, 500000, 1000000, 2000000, 4000000, 8000000],   // the core's own, raised by region like every price
+  coreHours: [12, 12, 12, 24, 24, 24, 24],
+  maxHours: 24,                                             // no upgrade takes longer, whatever the region
+  coreNeeds: [{ level: 4 }, { level: 4 }, { level: 4 }, { level: 5 }, { level: 5 }, { level: 5 }, { level: 5, rank: 10 }],   // every other building waits for the core
+  names: ['Star grade', 'Nova grade', 'Wonder'],   // levels 4 to 6, 7 to 9, 10
+};
 (function extendModules() {
   const kind = { dock: 'dock', quarters: 'capacity', habitat: 'capacity', solar: 'power', reactor: 'power' };
   for (const id in MODULES) {

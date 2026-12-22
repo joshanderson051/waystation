@@ -71,6 +71,10 @@ const Ladder = (() => {
     // save meets it like a new town does (one card in a later session), not quietly
     { id: 'specialties', at: { sectors: 3 }, needs: ['colonies'], since: 1223, panel: 'specialty', has: () => fnOn(g('Specialty')),
       title: 'Specialties', sub: 'Every sector you own has works of its own. Build them, tend them once a day for +25%, collect. Under More.' },
+    // building levels 4 to 10 (LEVELS.md, 1224): one card with a button to the core, which every other building waits for
+    { id: 'grades', at: { level: 4 }, since: 1224, has: () => typeof GRADES !== 'undefined',
+      title: 'Star grade', sub: 'Modules can now go past level 3, up to level 10, and earn more each time. Start with the Core Hub.',
+      go: { label: 'Show me', fn: () => { const U = g('UI'); if (U && typeof U.goCore === 'function') U.goCore(); } } },
     { id: 'medals', at: { rank: 6 }, needs: ['events', 'battles'], panel: 'missions', has: () => fnOn(g('LiveOps')) && !!(g('Battle') && g('Battle').on === true),
       title: () => `${medalWord()} shop`, sub: () => `Spend ${medalWord().toLowerCase()} won in battles. In Missions, under Events.` },
     // ranks 7, 9 and 10: depth inside systems already shown, so the late game keeps something new without a new system
@@ -193,7 +197,7 @@ const Ladder = (() => {
   function reveal(id, t) {
     const L = state(), e = BY[id]; if (!L || !e) return null;
     L.shown[id] = t || now(); L.rev = L.n; L.revAt = L.shown[id];
-    if (e.panel || !e.own) L.fresh[id] = 1;
+    if ((e.panel || !e.own) && !e.go) L.fresh[id] = 1;                   // a card with a button has already led there: no dot
     dirty();
     try { const S = g('Sim'); if (S && typeof S.emit === 'function') S.emit('ladder', { id }); } catch (x) { /* nobody listening */ }
     for (const fn of listeners) { try { fn(id); } catch (x) { /* one listener's trouble */ } }
@@ -204,6 +208,8 @@ const Ladder = (() => {
   const txt = v => (typeof v === 'function' ? v() : v) || '';
   function card(e) {
     const O = g('Overlays'); if (!O || typeof O.celebrate !== 'function') return;
+    // go: a card with one button that shows where the new thing is (a band that fades by itself cannot be pressed)
+    if (e.go && typeof O.modal === 'function') { try { O.modal({ kind: 'confirm', icon: 'upgrade', tag: 'Something new', title: txt(e.title), html: txt(e.sub), actions: [{ label: e.go.label, primary: true, fn: e.go.fn }, { label: 'Later', ghost: true }] }); return; } catch (x) { /* the band below */ } }
     try { O.celebrate('ladder', { kicker: 'Something new', title: txt(e.title), sub: txt(e.sub), hue: 'ice' }); } catch (x) { /* a card is decoration */ }
   }
 
