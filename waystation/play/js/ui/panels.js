@@ -203,7 +203,7 @@ const rateTxt = (v, low = v) => (low < 20 ? String(+v.toFixed(1)) : Fmt.n(v));
 function gainLine(m, up, rate) {
   const n = up.next, pct = rate > 0 ? Math.round((n.rate / rate - 1) * 100) : 0, out = [];
   if (pct > 0) out.push(`+${pct}% income`);
-  else if (!(rate > 0) && m.rate > 0) out.push(`+${Math.round((Sim.rateMul(n.lvl) / Sim.rateMul(up.lvl) - 1) * 100)}% income once staffed`);   // no workers yet: 0 now and 0 after
+  else if (!(rate > 0) && (MODULES[m.id] || {}).rate > 0) out.push(`+${Math.round((Sim.rateMul(n.lvl) / Sim.rateMul(up.lvl) - 1) * 100)}% income once staffed`);   // no workers yet: 0 now and 0 after
   if (n.kind === 'dock' && n.effect) out.push('ships served faster');
   else if (n.kind === 'capacity' && n.effect) out.push('more room');
   else if (n.kind === 'power' && n.effect) out.push('more power');
@@ -1183,6 +1183,8 @@ const Panels = {
       const o = ctx.meta.onlyHere(id); if (!o) return '';
       let open = false;
       try { open = owned && (o.resort ? typeof Tourism !== 'undefined' && typeof ResortPanel !== 'undefined' && !!Tourism.unlocked() : typeof Specialty !== 'undefined' && typeof SpecialtyPanel !== 'undefined' && !!Specialty.open(id)); } catch (e) { /* not ready yet: the text alone */ }
+      // an owned region stays quiet until the ladder's step, so a new town never names a screen it cannot open; the others show what is to come
+      if (owned && !open && typeof Ladder !== 'undefined' && Ladder && Ladder.on && !Ladder.ok('specialties')) return '';
       return `<div class="only-here"><b>Only here: ${esc(o.name)}</b>${o.parts.length ? `<span>${esc(o.parts.join(', '))}</span>` : ''}${o.later.map(x => `<span>${esc(x.name)} ${/s$/.test(x.name) ? 'open' : 'opens'} at station level ${x.level}</span>`).join('')}` +
         `${open ? `<button type="button" class="btn big" data-act="only-here" data-sector="${esc(id)}"><span>Open ${esc(o.name)}</span></button>` : ''}</div>`;
     };
