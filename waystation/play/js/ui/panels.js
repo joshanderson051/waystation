@@ -1183,7 +1183,7 @@ const Panels = {
       const o = ctx.meta.onlyHere(id); if (!o) return '';
       let open = false;
       try { open = owned && (o.resort ? typeof Tourism !== 'undefined' && typeof ResortPanel !== 'undefined' && !!Tourism.unlocked() : typeof Specialty !== 'undefined' && typeof SpecialtyPanel !== 'undefined' && !!Specialty.open(id)); } catch (e) { /* not ready yet: the text alone */ }
-      return `<div class="only-here"><b>Only here: ${esc(o.name)}</b>${o.parts.length ? `<span>${esc(o.parts.join(', '))}</span>` : ''}${o.later.map(x => `<span>${esc(x.name)} opens at station level ${x.level}</span>`).join('')}` +
+      return `<div class="only-here"><b>Only here: ${esc(o.name)}</b>${o.parts.length ? `<span>${esc(o.parts.join(', '))}</span>` : ''}${o.later.map(x => `<span>${esc(x.name)} ${/s$/.test(x.name) ? 'open' : 'opens'} at station level ${x.level}</span>`).join('')}` +
         `${open ? `<button type="button" class="btn big" data-act="only-here" data-sector="${esc(id)}"><span>Open ${esc(o.name)}</span></button>` : ''}</div>`;
     };
     const unlockText = def => {
