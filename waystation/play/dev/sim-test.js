@@ -1056,6 +1056,26 @@ function testPacks() {
   const W4 = liveWorld(), M4 = W4.Meta, P4 = W4.G('Packs'), imp = M4.import(JSON.stringify(old));
   check('an old save loads and gets its pack fields', imp.ok && M4.profile.settings.pack === '' && Array.isArray(M4.profile.entitlements.packSync) && M4.profile.entitlements.packSync.length === 0, imp);
   check('...a pack it already owned is still owned and can be worn', P4.owned('ocean') && P4.applyTown('ocean').ok && M4.profile.settings.pack === 'ocean');
+  // the second tap before a dear pack (Packs.ask, ui/collection.js): 220 and up asks, a cheaper one does not; asking spends nothing
+  {
+    const A = P4, C = W4.clock, had = M4.profile.am;
+    A.unask();
+    check('ask: a pack under 220 is bought at the first tap', A.byId('turquoise').gold < 220 && A.ask('turquoise') === true && !A.asking('turquoise'));
+    check('ask: every pack sold for 220 and up asks first', A.list().filter(p => p.source === 'store' && p.gold >= 220).length > 0 && A.list().filter(p => p.source === 'store').every(p => { A.unask(); return A.ask(p.id) === (p.gold < 220); }));
+    A.unask();
+    const first = A.ask('imperial'); C.now += 100; const quick = A.ask('imperial'); C.now += 900; const second = A.ask('imperial');
+    check('ask: first tap asks, a double tap in one go is one tap, the second tap buys', first === false && quick === false && second === true, { first, quick, second });
+    check('ask: after a purchase it starts over', !A.asking('imperial') && A.ask('imperial') === false);
+    C.now += A.ASK.ms; check('ask: it resets after a few seconds', !A.asking('imperial') && A.ask('imperial') === false);
+    C.now += 1000; check('ask: another pack asks for itself', A.ask('gold_leaf') === false && A.asking('gold_leaf') && !A.asking('imperial'));
+    A.unask(); check('ask: leaving takes it back', !A.asking('gold_leaf') && A.ask('gold_leaf') === false);
+    C.now -= 3600e3; check('ask: a clock set back never leaves it standing', !A.asking('gold_leaf'));
+    C.now += 3600e3; A.unask();
+    check('ask: nothing was spent and nothing given by asking', M4.profile.am === had && !A.owned('imperial') && !A.owned('gold_leaf'));
+    const panel = fs.readFileSync(path.join(ROOT, 'ui', 'collection.js'), 'utf8'), at = panel.indexOf('Packs.ask(p.id)'), buy = panel.indexOf('Packs.buy(');
+    check('ask: the Collection asks before its one call that buys', at > 0 && buy > at && panel.split('Packs.buy(').length === 2);
+    check('ask: a key held down is never the second tap', /if \(e\.repeat && e\.target\.closest\('\[data-pk="buy"\]'\)\) e\.preventDefault\(\)/.test(panel) && panel.split("addEventListener('keydown', onKey)").length === 3);
+  }
 }
 function testLiveOpsCaps() {
   sec('LiveOps 5. Caps, a clock set back, and the save (fix-up, import, other devices)');
@@ -3805,6 +3825,18 @@ function testGrades() {
   }
 }
 
+// OFFERS.md 7: the Specials' countdown (ui/panels.js clockOf) moves every second, however far off the end is
+function testSpecialsClock() {
+  sec('Specials: the countdown is seen running');
+  const src = fs.readFileSync(path.join(ROOT, 'ui', 'panels.js'), 'utf8'), line = src.split('\n').find(l => l.startsWith('const clockOf = '));
+  const clockOf = vm.runInNewContext(line + ';clockOf');
+  check('under two days: h:mm:ss', clockOf(DAY - 1000) === '23:59:59' && clockOf(65e3) === '0:01:05' && clockOf(-5) === '0:00:00', clockOf(DAY - 1000));
+  check('two days and up: days, then hh:mm:ss', clockOf(5 * DAY + 3 * HOUR + 12 * MIN + 41e3) === '5d 03:12:41' && clockOf(2 * DAY) === '2d 00:00:00', clockOf(5 * DAY + 3 * HOUR + 12 * MIN + 41e3));
+  check('a second later it reads something else, all week', [7, 5, 3, 2, 1, 0.5].every(d => clockOf(d * DAY) !== clockOf(d * DAY - 1000)));
+  const ends = src.match(/Ends in'\}(?:<\/span>)? \$\{countdown\(o\.endsAt[^)]*\)/g) || [];
+  check('both kinds of Special in the Store use it', ends.length === 2 && ends.every(x => x.endsWith("'clock')")), ends);
+}
+
 (async function main() {
   console.log(`Port Solace v2 sim-test  (${FILES.join(', ')})`);
   const tests = [testNewProfileAndTutorial, testHoppers, testOffline, testExpeditions, testMissions, testDaily, testRanks, testSectors, testExportImportAndReset, testMigration, testV1Sim, testStore, testConvoyAndMisc, testShippedPreset, testPlots, testAchievements, testLiveries, testMigrateScript, testImportPage, testGifts, testTreasuryStore, testRecovery, testBattleModes, testFort];
@@ -3817,6 +3849,7 @@ function testGrades() {
   tests.push(testTourism);   // the resort (RESORT.md): js/tourism.js
   tests.push(testOnlyHere, testSpecialty, testAurelia);   // the sector specialties and the resort at Aurelia Gate (SPECIALTY.md): js/specialty.js, js/tourism.js
   tests.push(testColoniesV3);   // colonies-v3: lands, areas, specialties (COLONIES-V3.md)
+  tests.push(testSpecialsClock);
   tests.push(testGrades);   // building levels 4 to 10 (LEVELS.md)
   for (const t of tests) {
     try { await t(); } catch (e) { results.fail++; results.failures.push(`${t.name}: threw ${e && e.stack}`); console.log(`  THREW ${e && e.stack}`); }

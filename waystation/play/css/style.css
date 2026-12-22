@@ -3630,6 +3630,7 @@ span.pile.plain .art { width: 44px; height: 44px; }
 .deal-ends { grid-area: ends; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 8px; padding: 7px 10px; border-radius: 4px; background: rgba(0,0,0,.38); border: 1px solid rgba(255,190,60,.65); font: 600 15px/20px var(--font-cond); letter-spacing: .03em; color: #FFD36A; }
 .deal-ends .ic { width: 16px; height: 16px; vertical-align: 0; }
 .deal-ends .cd { font: 700 20px/22px var(--font-mono); color: #FFE7A3; letter-spacing: .02em; }
+:is(.offer-ends, .deal-ends, .pop-ends) .cd { white-space: nowrap; }   /* "5d 03:12:41" stays on one line */
 .deal-buy { grid-area: buy; display: flex; align-items: center; justify-content: center; gap: 14px; width: 100%; min-height: 54px; padding: 0 18px; border: 0; border-radius: 5px; background: linear-gradient(180deg, #FFE48A 0%, #FFB627 55%, #F59B0B 100%); color: #2A1600; font: 800 20px/1 var(--font-cond); letter-spacing: .08em; text-transform: uppercase; box-shadow: 0 0 0 1px rgba(255,255,255,.35) inset, 0 0 24px rgba(255,180,40,.55), 0 6px 14px rgba(0,0,0,.45); cursor: pointer; transition: transform var(--dur-micro) var(--ease-out), filter var(--dur-micro) var(--ease-out); }
 .deal-buy .num { font: 800 21px/1 var(--font-mono); letter-spacing: 0; text-transform: none; }
 .deal-buy:hover { filter: brightness(1.08); transform: translateY(-1px); }
@@ -4080,6 +4081,14 @@ body[data-tour] #goal { display: none !important; }
 .pk-bar .fine { margin: 6px 0 0; }
 .pk-acts { display: flex; flex-wrap: wrap; gap: 8px; }
 .pk-acts .btn { flex: 1 1 150px; justify-content: center; min-height: 44px; }
+/* a dear pack's buy button after its first tap (Packs.ask): two short lines on the phone's strip, one in the bar. It turns
+   pale with dark letters; the ring stays the keyboard focus's own. .pk-say tells a screen reader the same words. */
+.pk-ask { white-space: normal; line-height: 1.15; text-align: center; }
+.pk-ask .ic { vertical-align: -2px; }
+.pk-strip .btn.asking[data-pk="buy"] { padding-left: 4px; padding-right: 4px; }   /* no wider than before it asked, so the name beside it keeps its line */
+.pk-strip .pk-ask .ic { width: 12px; height: 12px; }
+#panel .btn.am.asking[data-pk="buy"], #panel .btn.am.asking[data-pk="buy"]:hover:not(:disabled) { background: #F4EAFF; border-color: #C9A2F5; color: #3E1670; text-shadow: none; }
+.pk-say { position: absolute; left: 0; top: 0; clip-path: inset(50%); white-space: nowrap; pointer-events: none; }
 .pk-off { margin: 0 0 10px; }
 .mod-look + .mod-look { margin-top: -4px; }
 .pk-off .btn { min-height: 44px; }
