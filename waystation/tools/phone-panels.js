@@ -142,8 +142,13 @@ function auditScreen(minTap, scope) {
           if (!await page.$(sel)) problems.push('collection: no pack to try on');
           else {
             await page.evaluate(() => Meta.addAM(1000, 'phone-panels'));
-            // a pack sold for Antimatter, so the bar has a buy button (a reward or event pack says how it is come by instead)
-            const pid = await page.evaluate(sel => { const el = [...document.querySelectorAll(sel)].find(e => Packs.byId(e.dataset.pack).source === 'store'); el.scrollIntoView({ block: 'center' }); return el.dataset.pack; }, sel); await sleep(200);
+            // a pack sold for Antimatter, so the bar has a buy button (a reward or event pack says how it is come by instead), and
+            // a dear one (220 and up), so its first tap only asks
+            const [pid, other] = await page.evaluate(sel => { const dear = [...document.querySelectorAll(sel)].filter(e => { const p = Packs.byId(e.dataset.pack); return p.source === 'store' && p.gold >= 220; }); if (dear.length < 2) throw new Error('collection: no two dear packs to buy'); dear[0].scrollIntoView({ block: 'center' }); return dear.slice(0, 2).map(e => e.dataset.pack); }, sel); await sleep(200);
+            const BUY = '#panel .pk-bar [data-pk="buy"]', am0 = await page.evaluate(() => Meta.profile.am);
+            // nothing spent yet, and the buttons and the screen reader's line all ask (or none does)
+            const asks = async (want, when) => { const s = await page.evaluate(id => ({ own: Packs.owned(id), am: Meta.profile.am, on: [...document.querySelectorAll('#panel [data-pk="buy"]')].filter(b => b.closest('.pk-bar') || !b.closest('[hidden]')).map(b => b.classList.contains('asking') && /^Tap again/.test(b.textContent) && !!b.querySelector('svg')), said: document.querySelector('#panel .pk-say').textContent }), pid);
+              if (s.own || s.am !== am0 || !s.on.length || s.on.some(x => x !== want) || /^Tap again/.test(s.said) !== want) problems.push(`collection: ${when}: ${JSON.stringify(s)}, wanted ${want ? 'asking' : 'not asking'} and nothing spent`); };
             await tap(`#panel .pk-card[data-pack="${pid}"]`); await sleep(500);
             const strip = await page.$eval('#panel .pk-strip', el => !el.hidden && getComputedStyle(el).display !== 'none').catch(() => false);
             if (!strip) problems.push('collection: the try-on strip did not show');
@@ -151,12 +156,25 @@ function auditScreen(minTap, scope) {
               const fit = await page.$eval('#panel .pk-strip-name', el => [el, ...el.children].every(e => e.scrollWidth <= e.clientWidth + 1 || getComputedStyle(e).textOverflow === 'ellipsis'));
               if (!fit) problems.push('collection strip: the name or its line is cut off');
               await shot('collection-strip'); await audit('collection try-on strip', '#panel');
+              await tap('#panel .pk-strip [data-pk="buy"]'); await sleep(500);
+              await asks(true, 'one tap on the strip'); await shot('collection-strip-asking'); await audit('collection try-on strip, asking', '#panel');
               await tap('#panel .pk-strip [data-pk="back"]'); await sleep(400);
+              await asks(false, 'Back after one tap');
             }
             await page.$eval('#panel .pk-bar', el => el.scrollIntoView({ block: 'nearest' })).catch(() => {}); await sleep(200);
             if (!await page.$('#panel .pk-bar [data-pk="buy"]')) problems.push('collection: no buy button in the bar');
             await shot('collection-buy'); await audit('collection buy bar');
-            await page.$eval('#panel .pk-bar [data-pk="buy"]', b => b.click()).catch(() => {}); await sleep(500);
+            const choose = async id => { await page.$eval(`#panel .pk-card[data-pack="${id}"]`, b => b.click()); await sleep(400); await page.evaluate(() => { const b = document.querySelector('#panel .pk-strip:not([hidden]) [data-pk="back"]'); if (b) b.click(); }); await sleep(300); };
+            await page.$eval(BUY, b => b.click()); await sleep(500); await asks(true, 'one tap in the bar');
+            await page.$eval('#panel .pk-bar', el => el.scrollIntoView({ block: 'nearest' })); await shot('collection-buy-asking'); await audit('collection buy bar, asking');
+            await page.$eval(`#panel .pk-card[data-pack="${other}"]`, b => b.click()); await sleep(400); await asks(false, 'another card after one tap');
+            await choose(pid); await asks(false, 'the first card again');
+            // Enter held down (the browser repeats the key and the click) asks and never buys; a new press buys, once
+            await page.focus(BUY); await page.keyboard.down('Enter'); for (let i = 0; i < 8; i++) { await sleep(100); await page.keyboard.down('Enter'); }
+            await page.keyboard.up('Enter'); await sleep(200); await asks(true, 'Enter held down');
+            await page.keyboard.press('Enter'); await sleep(500);
+            const paid = await page.evaluate(id => ({ own: Packs.owned(id), spent: Meta.profile.am, price: Packs.byId(id).gold }), pid);
+            if (!paid.own || am0 - paid.spent !== paid.price) problems.push(`collection: the second press did not buy once (${JSON.stringify({ ...paid, before: am0 })})`);
             if (!await page.$('#panel .pk-bar [data-pk="all"]')) problems.push('collection: no Apply to all after buying');
             await page.evaluate(() => UI.setPeek && UI.setPeek(false)); await sleep(250);
             await shot('collection-apply'); await audit('collection apply bar');

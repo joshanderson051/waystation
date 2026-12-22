@@ -337,8 +337,9 @@ function paint(el, html, store, key, meta) {
 }
 // Live readouts between renders: [data-until] countdowns, .ring-arc[data-until] arcs,
 // [data-live="bank:r,c" | "bankpct:r,c" | "banked"] hopper figures.
-// OFFERS.md 7: a special's end to the second ("23:59:41") while under two days, so the time is seen running
-const clockOf = ms => { const t = Math.max(0, Math.floor(ms / 1000)); if (t >= 48 * 3600) return Fmt.ms(ms); const p = n => String(n).padStart(2, '0'); return `${Math.floor(t / 3600)}:${p(Math.floor(t / 60) % 60)}:${p(t % 60)}`; };
+// OFFERS.md 7: a special's end to the second ("23:59:41", and "5d 03:12:41" from two days up), so the time is always seen
+// running: "5 d 3 h" stood still for an hour at a time and looked frozen
+const clockOf = ms => { const t = Math.max(0, Math.floor(ms / 1000)), p = n => String(n).padStart(2, '0'); if (t >= 48 * 3600) return `${Math.floor(t / 86400)}d ${p(Math.floor(t / 3600) % 24)}:${p(Math.floor(t / 60) % 60)}:${p(t % 60)}`; return `${Math.floor(t / 3600)}:${p(Math.floor(t / 60) % 60)}:${p(t % 60)}`; };
 function tickTimers(root, meta) {
   if (!root) return;
   const now = Date.now();
@@ -1409,7 +1410,7 @@ const Panels = {
         `<div class="offer-main">${badge}<span class="offer-name">${esc(o.title)}</span>` +
         `<span class="offer-what">${esc(Fmt.cap(shopContentLine(o.content)))}</span>${o.blurb ? `<span class="offer-blurb">${esc(o.blurb)}</span>` : ''}` +
         `<span class="offer-val">${valueChip(r, best)}${each ? `<span class="val-chip">${esc(each)}</span>` : ''}</span>` +
-        (o.endsAt ? `<span class="offer-ends">${icon('clock', 12)}<span>${o.kind === 'timed' ? 'One time only, ends in' : 'Ends in'} ${countdown(o.endsAt)}</span></span>` : '')   /*OFFERS.md 6*/ + `</div>` +
+        (o.endsAt ? `<span class="offer-ends">${icon('clock', 12)}<span>${o.kind === 'timed' ? 'One time only, ends in' : 'Ends in'} ${countdown(o.endsAt, 'clock')}</span></span>` : '')   /*OFFERS.md 6*/ + `</div>` +
         `<button type="button" class="btn am offer-buy" data-offer="${esc(o.id)}" aria-label="${esc(o.title)} for ${esc(o.priceLabel)}">${esc(o.priceLabel)}</button></div>`;
     };
     const treasury = () => {

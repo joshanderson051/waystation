@@ -247,8 +247,7 @@ const OfferPop = (() => {
     gone.classList.add('out'); setTimeout(() => gone.remove(), 260);
   }
   // the countdown to an offer's real end ("23:59:41"), kept current while the notice is up
-  // "23:59:41" to the second while under two days, so the card shows its time running; "3 d 4 h" beyond
-  const clock = clockOf;   // ui/panels.js (loaded before this file): h:mm:ss under two days, then Fmt.ms
+  const clock = clockOf;   // ui/panels.js (loaded before this file): h:mm:ss under two days, "5d 03:12:41" beyond
   const ends = until => `<span class="num cd" data-until="${Math.round(until)}">${esc(clock(until - Date.now()))}</span>`;
   function tick() {
     if (!el) return;
