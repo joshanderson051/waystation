@@ -163,7 +163,7 @@ const LiveOps = (() => {
       const p = profile();
       for (const id in p.sectors) {
         const st = p.sectors[id];
-        for (const k in st.cells) if (((st.cells[k] && st.cells[k].lvl) || 1) < 3) return true;
+        if (Meta.canLevel(st)) return true;   /*gr:task*/ // anything below level 3, or a level above it that is open
         for (let r = 0; r < st.grid.length; r++) for (let c = 0; c < st.grid[r].length; c++) if (!st.grid[r][c] && Sim.inPlot(r, c, st)) return true;
       }
       const pl = typeof Meta.plot === 'function' ? Meta.plot() : null;

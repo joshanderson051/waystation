@@ -20,7 +20,7 @@ and at https://space.buildtheages.com/ through a proxy Worker. The hub, the seve
 
 | Check | Command |
 |---|---|
-| Economy | `node waystation/play/dev/sim-test.js` (1071 pass, 0 failed since the release 1223 review fixes; the old "Treasury" row, "a staging sandbox asks GET /offers", only lacked &rank=) |
+| Economy | `node waystation/play/dev/sim-test.js` (1113 pass, 0 failed since release 1224; it needs git history, for release 1223's files; the old "Treasury" row, "a staging sandbox asks GET /offers", only lacked &rank=) |
 | Journey | `node waystation/tools/journey.js` (41 of 41; it exits 1 only on the known CORS line to account.portsolace.com/presence) |
 | Phone fit | `node waystation/tools/phone-panels.js` (0 problems at 9 sizes incl. 360x560, 45 screens each: 33 panels plus the specialty sector tabs, Collect and Tend, "Built only at" and the seven-pad wing; 1222 dropped two teaser tabs, 34 to 32), `phone-touch.js` (29 pass); each needs `node waystation/serve.js --port 8792 --base waystation` running |
 | Unlock ladder | from buildtheages: `node tools/ladder-check.mjs --all --ps <this repo>/waystation` (8 of 8; one new system a session, none in the first session) |

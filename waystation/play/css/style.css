@@ -919,6 +919,10 @@ table.market { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .sector-lock { display: flex; align-items: center; gap: 8px; margin: 10px 0 2px; padding: 8px 10px; background: rgba(4,5,10,.4); border-radius: 3px; color: var(--ink-2); font: 400 13px/1.4 var(--font-body); }
 .sector-lock .lock-ic { color: var(--ink-3); display: inline-flex; flex: none; }
 .sector-card .actions { margin-top: 12px; }
+/* what only this region can build (Meta.onlyHere) */
+.only-here { display: flex; flex-direction: column; gap: 2px; margin: 8px 0; font: 400 13px/1.4 var(--font-body); color: var(--ink-2); }
+.only-here b { font-weight: 600; color: var(--ink); }
+.only-here .btn { align-self: flex-start; min-height: 44px; margin-top: 6px; max-width: 100%; }
 
 /* --------------------------------------------------------------------------
    17. Missions (4.7)
@@ -2132,6 +2136,14 @@ button.qol-row:hover .qol-lbl, button.qol-row:focus-visible .qol-lbl { color: va
 .lvl.t1 i.on, .lvl.t2 i.on, .lvl.t3 i.on { background: var(--lv); box-shadow: 0 0 6px color-mix(in srgb, var(--lv) 55%, transparent); }
 .lvl.t1 .lvl-n, .lvl.t2 .lvl-n, .lvl.t3 .lvl-n { color: var(--lv); font-weight: 600; }
 .ctx-name .lvl, .tt-title .lvl { margin-left: 8px; }
+/* levels 4 to 10: the medal takes the grade's shape (a star, a crown, a diamond), the same marks as the map's pins */
+.lvl.t4 { --lv: #BFE6FF; }
+.lvl.t4 .lvl-n { color: var(--lv); font-weight: 600; }
+.lvl.g1 .lvl-medal, .lvl.g2 .lvl-medal, .lvl.g3 .lvl-medal { width: 16px; height: 16px; border-radius: 0; box-shadow: none; }
+.lvl.g1 .lvl-medal { clip-path: polygon(50% 0, 62% 35%, 98% 35%, 69% 57%, 79% 92%, 50% 71%, 21% 92%, 31% 57%, 2% 35%, 38% 35%); }
+.lvl.g2 .lvl-medal { clip-path: polygon(0 18%, 26% 46%, 50% 6%, 74% 46%, 100% 18%, 90% 90%, 10% 90%); }
+.lvl.g3 .lvl-medal { clip-path: polygon(24% 10%, 76% 10%, 100% 40%, 50% 98%, 0 40%); }
+.lvl.g1 .lvl-n, .lvl.g2 .lvl-n, .lvl.g3 .lvl-n { margin-left: 0; font-size: 12px; }
 
 /* Battles (BATTLES.md): copied from Build the Ages platform/play/css/style.css, the panel (bt) and the fight screen (bv)
    sections; --font-display (a world's own lettering) is --font-cond here. */

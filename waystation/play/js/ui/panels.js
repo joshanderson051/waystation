@@ -130,7 +130,7 @@ const TIER_SHAPE = { good: 'up', warn: 'sq', bad: 'down' };
 const MID = GLYPH.mid;
 
 // module meta with 4.2 / 4.3 fallbacks when data.js has not been extended yet
-const modRate = (id, lvl = 1) => { const d = MODULES[id]; const base = d.rate != null ? d.rate : (id === 'hub' ? 10 : Math.round(d.cost / 40)); return Math.round(base * (lvl === 3 ? 2.4 : lvl === 2 ? 1.6 : 1)); };
+const modRate = (id, lvl = 1) => { const d = MODULES[id]; const base = d.rate != null ? d.rate : (id === 'hub' ? 10 : Math.round(d.cost / 40)); return Math.round(base * Sim.rateMul(lvl)); };
 const modBuildMs = (id, sectorIdx = 0) => {
   const d = MODULES[id], T = (typeof TIMERS !== 'undefined' && TIMERS && TIMERS.BUILD_MS) || null;
   const base = d.buildMs != null ? d.buildMs : (T && T[d.tier] != null) ? T[d.tier] : (TIER_BUILD_MS[d.tier] || 90e3);
@@ -192,8 +192,25 @@ const plate = (id, size = 22) => { const img = Art.img('modules', id, 64, { alt:
 const countdown = (until, cls = '') => `<span class="num cd ${cls}" data-until="${Math.round(until)}"></span>`;   // text filled by tickTimers
 /*lv:ticks*/ // a level reads as a metal everywhere: bronze, silver, gold (the same as the pin on the building's roof)
 const LVL_METAL = ['', 'Bronze', 'Silver', 'Gold'];
-const lvlTicks = lvl => `<span class="lvl t${lvl}" title="Level ${lvl} of 3 ${GLYPH.mid} ${LVL_METAL[lvl] || ''}"><b class="lvl-medal"></b>${[1, 2, 3].map(i => `<i class="${i <= lvl ? 'on' : ''}"></i>`).join('')}<span class="lvl-n">L${lvl}</span></span>`;
+// levels 4 to 10 (GRADES, data2.js) carry their grade's mark in place of the ticks: a star, a crown, then the diamond of level 10
+const gradeName = lvl => (lvl > 3 ? GRADES.names[Math.min(2, Math.floor((lvl - 4) / 3))] : '');
+const lvlTicks = lvl => lvl > 3 ? `<span class="lvl t${lvl > 9 ? 4 : (lvl - 4) % 3 + 1} g${Math.min(3, Math.floor((lvl - 1) / 3))}" title="Level ${lvl} ${GLYPH.mid} ${esc(gradeName(lvl))}"><b class="lvl-medal"></b><span class="lvl-n">L${lvl}</span></span>`
+  : `<span class="lvl t${lvl}" title="Level ${lvl} ${GLYPH.mid} ${LVL_METAL[lvl] || ''}"><b class="lvl-medal"></b>${[1, 2, 3].map(i => `<i class="${i <= lvl ? 'on' : ''}"></i>`).join('')}<span class="lvl-n">L${lvl}</span></span>`;
 // the art id for a building at a level: that level's own picture when the pack has it, else the level below's, else the first
+// what the next level gives, in one plain line (the building sheet)
+// a rate before and after: one decimal where the smaller is under 20 a minute, so the figures agree with the % beside them
+const rateTxt = (v, low = v) => (low < 20 ? String(+v.toFixed(1)) : Fmt.n(v));
+function gainLine(m, up, rate) {
+  const n = up.next, pct = rate > 0 ? Math.round((n.rate / rate - 1) * 100) : 0, out = [];
+  if (pct > 0) out.push(`+${pct}% income`);
+  else if (!(rate > 0) && (MODULES[m.id] || {}).rate > 0) out.push(`+${Math.round((Sim.rateMul(n.lvl) / Sim.rateMul(up.lvl) - 1) * 100)}% income once staffed`);   // no workers yet: 0 now and 0 after
+  if (n.kind === 'dock' && n.effect) out.push('ships served faster');
+  else if (n.kind === 'capacity' && n.effect) out.push('more room');
+  else if (n.kind === 'power' && n.effect) out.push('more power');
+  if (m.id === 'hub' && n.lvl > 3) return `Level ${n.lvl} gives ${out.join(', ')} and lets every module here reach level ${n.lvl}.`;
+  if (gradeName(n.lvl) !== gradeName(up.lvl)) out.push(`the ${gradeName(n.lvl)} mark`);
+  return `Level ${n.lvl} gives ${out.length > 1 ? `${out.slice(0, -1).join(', ')} and ${out[out.length - 1]}` : out[0] || 'a better building'}.`;
+}
 const lvlArtId = (id, lvl) => { for (let n = lvl || 1; n > 1; n--) if (Art.url('modules', `${id}@${n}`, 64)) return `${id}@${n}`; return id; };
 
 let _svgSeq = 0;
@@ -839,7 +856,7 @@ const Panels = {
       } else if (hp) {
         // hopper bank: the figure and the meter are live (data-live), the note re-renders by the minute
         const rc = hp.full ? 'full' : hp.ready ? 'ready' : '', minsLeft = Math.ceil((hp.cap - hp.bank) / Math.max(1, hp.rate));
-        h += shelf('Hopper', esc(`${Fmt.n(hp.rate)} cr / min ${MID} cap ${Fmt.n(hp.cap)}`));
+        h += shelf('Hopper', esc(`${rateTxt(hp.rate)} cr / min ${MID} cap ${Fmt.n(hp.cap)}`));
         h += `<div class="block amber ${rc}"><i class="spine"></i><div class="block-main"><span class="tile-lbl">Banked</span><span class="bank-val num c-amber-hi"><span data-live="bank:${sel.r},${sel.c}"></span><small> cr</small></span>` +
           `<span class="meter amber" data-live="bankpct:${sel.r},${sel.c}"></span><span class="bank-note">${hp.full ? `${GLYPH.sq} Full. Nothing more accrues until you collect.` : hp.ready ? `${GLYPH.up} Ready to collect` : `Fills in ${Fmt.dur(minsLeft * 60000)}`}</span></div>` +
           `<button type="button" class="btn big primary" data-act="collect"${hp.bank < 1 ? ' disabled' : ''}>${icon('collect', 16)}<span>Collect</span></button></div>`;
@@ -848,11 +865,13 @@ const Panels = {
       if (!(bd && bd.building)) {   /*core:panel*/ // the core too
         if (up && up.next) {
           const n = up.next, poor = s.credits < n.cost, lock = n.locked || '';
+          const coreFirst = !!n.coreFirst;   /*gr:sheet*/ // levels 4 to 10 wait for the core: the one button then opens the core's own sheet
           h += shelf(`Upgrade to level ${lvl + 1}`, esc(`${Fmt.n(n.cost)} cr ${MID} ${Fmt.dur(n.ms || upgradeMs(m.id, lvl + 1, sectorIndex(s.sector || 'home')))}`));
-          h += `<div class="kv tight"><span>Rate</span><span class="num">${Fmt.n(hp ? hp.rate : modRate(m.id, lvl))} ${GLYPH.arrow} <b class="c-amber-hi">${Fmt.n(n.rate)}</b> / min</span><span>Capacity</span><span class="num">${Fmt.n(hp ? hp.cap : 0)} ${GLYPH.arrow} <b class="c-amber-hi">${Fmt.n(n.cap)}</b></span>${n.note ? `<span>Also</span><span class="ink">${esc(n.note)}</span>` : ''}</div>` +
-            (n.gains ? `<p class="status">${GLYPH.up} ${esc(n.gains)}</p>` : '') + /*core:gainsLine*/ `<div class="actions"><button type="button" class="btn big primary" data-act="upgrade"${poor || lock ? ' disabled' : ''} title="${lock ? esc(lock) : poor ? `Need ${Fmt.n(n.cost - s.credits)} more credits` : 'Start the upgrade'}">${icon('upgrade', 16)}<span>Upgrade ${MID} ${Fmt.n(n.cost)}</span></button>${lock ? `<span class="why">${esc(lock)}</span>` : poor ? `<span class="why">Need ${Fmt.n(n.cost - s.credits)} more</span>` : ''}</div>`;   /*core:panelBtn*/
+          h += `<div class="kv tight"><span>Rate</span><span class="num">${rateTxt(hp ? hp.rate : modRate(m.id, lvl))} ${GLYPH.arrow} <b class="c-amber-hi">${rateTxt(n.rate, hp ? hp.rate : modRate(m.id, lvl))}</b> / min</span><span>Capacity</span><span class="num">${Fmt.n(hp ? hp.cap : 0)} ${GLYPH.arrow} <b class="c-amber-hi">${Fmt.n(n.cap)}</b></span>${n.note ? `<span>Also</span><span class="ink">${esc(n.note)}</span>` : ''}</div>` +
+            `<p class="status good gain-line">${GLYPH.up} ${esc(gainLine(m, up, hp ? hp.rate : modRate(m.id, lvl)))}</p>` +
+            (n.gains ? `<p class="status">${GLYPH.up} ${esc(n.gains)}</p>` : '') + /*core:gainsLine*/ `<div class="actions"><button type="button" class="btn big primary" data-act="upgrade"${!coreFirst && (poor || lock) ? ' disabled' : ''} title="${lock ? esc(lock) : poor ? `Need ${Fmt.n(n.cost - s.credits)} more credits` : 'Start the upgrade'}">${icon('upgrade', 16)}<span>${coreFirst ? 'Upgrade the Core Hub first' : `Upgrade to level ${lvl + 1} ${MID} ${Fmt.n(n.cost)}`}</span></button>${coreFirst ? `<span class="why">It must reach level ${lvl + 1} before this can</span>` : lock ? `<span class="why">${esc(lock)}</span>` : poor ? `<span class="why">Need ${Fmt.n(n.cost - s.credits)} more</span>` : ''}</div>`;   /*core:panelBtn*/
         } else if (up) {
-          h += shelf('Upgrade', `${GLYPH.sq} Max level`, { tagCls: 'c-ink2' });
+          h += shelf('Upgrade', lvl > 9 ? `${GLYPH.up} ${esc(gradeName(lvl))} ${MID} top level` : `${GLYPH.sq} Max level`, { tagCls: 'c-ink2' });
         }
       }
       // demolish
@@ -1139,6 +1158,7 @@ const Panels = {
       if (def.flavour || def.flavor || def.desc) card += `<p class="body sector-flavour">${esc(def.flavour || def.flavor || def.desc)}</p>`;
       const bias = biasText(def);
       if (bias) card += `<div class="sector-bias">${icon('trend-up', 12)}<span>${esc(bias)}</span></div>`;
+      card += onlyHere(def.id, r.status === 'active' || r.status === 'owned');
       const ex = def.expedition || {};
       if (ex.minutes) card += `<div class="sector-bias">${icon('expeditions', 12)}<span>Expedition ${Fmt.dur(ex.minutes * 60000)} ${MID} ${Fmt.n(ex.cost || 0)} cr ${MID} ${ctx.meta.charts(def.id)}/3 charts</span></div>`;
       if (r.status === 'active' || r.status === 'owned') {
@@ -1157,6 +1177,16 @@ const Panels = {
       }
       card += `</div></div>`;
       paint(F.body, `<div class="galaxy-wrap">${svg}</div>${card}`, sig, 'map');
+    };
+    // what only this region can build, owned or not; the button only where its screen is open already (the ladder's word)
+    const onlyHere = (id, owned) => {
+      const o = ctx.meta.onlyHere(id); if (!o) return '';
+      let open = false;
+      try { open = owned && (o.resort ? typeof Tourism !== 'undefined' && typeof ResortPanel !== 'undefined' && !!Tourism.unlocked() : typeof Specialty !== 'undefined' && typeof SpecialtyPanel !== 'undefined' && !!Specialty.open(id)); } catch (e) { /* not ready yet: the text alone */ }
+      // an owned region stays quiet until the ladder's step, so a new town never names a screen it cannot open; the others show what is to come
+      if (owned && !open && typeof Ladder !== 'undefined' && Ladder && Ladder.on && !Ladder.ok('specialties')) return '';
+      return `<div class="only-here"><b>Only here: ${esc(o.name)}</b>${o.parts.length ? `<span>${esc(o.parts.join(', '))}</span>` : ''}${o.later.map(x => `<span>${esc(x.name)} ${/s$/.test(x.name) ? 'open' : 'opens'} at station level ${x.level}</span>`).join('')}` +
+        `${open ? `<button type="button" class="btn big" data-act="only-here" data-sector="${esc(id)}"><span>Open ${esc(o.name)}</span></button>` : ''}</div>`;
     };
     const unlockText = def => {
       const u = def.unlock; if (!u) return 'Reach the next level to chart a route.';
@@ -1188,6 +1218,7 @@ const Panels = {
       if (act === 'travel') ctx.ui.travel(id);
       else if (act === 'unlock') ctx.ui.unlock(id, false);
       else if (act === 'unlock-am') ctx.ui.unlock(id, true);
+      else if (act === 'only-here') { const o = ctx.meta.onlyHere(id); if (o && o.resort) { if (typeof ResortPanel !== 'undefined') ResortPanel.show(); } else if (typeof SpecialtyPanel !== 'undefined') SpecialtyPanel.show(id); }
       else if (act === 'store') ctx.ui.openPanel('store');
     });
     F.body.addEventListener('keydown', e => { const n = e.target.closest && e.target.closest('.node[data-sector]'); if (n && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); picked = n.dataset.sector; sig.map = ''; render(); } });

@@ -35,6 +35,7 @@ const MetaAdapter = {
   am() { if (typeof Meta !== 'undefined' && Meta && Meta.am != null) return Number(typeof Meta.am === 'function' ? Meta.am() : Meta.am) || 0; const p = this.profile(); return p ? Number(p.am) || 0 : 0; },
   rank() { const r = (typeof Meta !== 'undefined' && Meta && Meta.rank) ? (typeof Meta.rank === 'function' ? Meta.rank() : Meta.rank) : null; return r || { level: 1, title: 'Ensign', xp: 0, next: 300, pct: 0 }; },
   sectors() { return call(Meta, 'sectors', [], []) || []; },
+  onlyHere(id) { return call(Meta, 'onlyHere', [id], null); },
   expeditions() { return call(Meta, 'expeditions', [], []) || []; },
   missions() { return call(Meta, 'missions', [], []) || []; },
   daily() { return call(Meta, 'daily', [], null); },
@@ -357,7 +358,8 @@ const UI = {
       Sim.on('hopper', () => this.refreshContext());
       Sim.on('build-start', () => this.refresh());   /*core:startNote*/ // UX-1219: no notice; the timer plate over the scaffold says it
       Sim.on('build-done', d => this.onBuildDone(d));
-      Sim.on('upgrade', d => { if (d && S() && S().grid[d.r] && S().grid[d.r][d.c]) this.toast(`${MODULES[S().grid[d.r][d.c].id].name} is now level ${d.lvl}`, 'good', { icon: 'upgrade', chip: 'Upgrade', ambient: true }); this.refresh(); });
+      Sim.on('upgrade', d => { if (d && d.id === 'hub' && (d.lvl === 4 || d.lvl === 7 || d.lvl === 10) && S() && S().sector === d.sector) this.celebrate('grade', { kicker: MODULES.hub.name, title: gradeName(d.lvl), sub: `Every module here can now reach level ${d.lvl}` });   /*gr:card*/ // a grade's first building in a town is its core: one card a grade
+        else if (d && S() && S().grid[d.r] && S().grid[d.r][d.c]) this.toast(`${MODULES[S().grid[d.r][d.c].id].name} is now level ${d.lvl}`, 'good', { icon: 'upgrade', chip: 'Upgrade', ambient: true }); this.refresh(); });
       Sim.on('am', d => { const el = $('#v-am'); if (el && d && d.delta) Counter.lit(el, d.delta > 0 ? 'up' : 'down'); this.refreshTop(); });
       Sim.on('rank', d => this.celebrate('rank', d || {}));
       Sim.on('mission', d => this.onMission(d));
@@ -973,11 +975,12 @@ const UI = {
   },
 
   // UX-1219: how many buildings have an upgrade that is open and paid for by what is in the treasury now (a second's cache:
-  // the rail badge asks every tick). The map's level pins follow the same rule in engine/world.js.
+  // the rail badge asks every tick). Steps above level 3 are left out, or a finished town would call for dozens at once. The
+  // map's level pins follow the same rule in engine/world.js.
   upgradable() {
     const now = performance.now(); if (this._upAt && now - this._upAt < 1000) return this._upN;
     this._upAt = now; let n = 0; const s = S();
-    if (s && has(Sim, 'cells') && !this.touring()) for (const { r, c } of Sim.cells()) { const u = MetaAdapter.upgrade(r, c); if (u && u.next && !u.next.locked && !u.upgrading && !u.building && s.credits >= u.next.cost) n++; }
+    if (s && has(Sim, 'cells') && !this.touring()) for (const { r, c } of Sim.cells()) { const u = MetaAdapter.upgrade(r, c); if (u && u.next && u.next.lvl <= 3 && !u.next.locked && !u.upgrading && !u.building && s.credits >= u.next.cost) n++; }
     return (this._upN = n);
   },
   // ---------------------------------------------------------- rail badges (2.4)
@@ -1103,7 +1106,7 @@ const UI = {
       h += `<span class="ctx-name">${esc(MODULES[m.id].name)}${up && !(bd && bd.building && !bd.upgrade) ? lvlTicks(up.lvl) : ''} <span class="micro">${Fmt.grid(sel.r, sel.c)}</span></span>`;   /*lv:bar*/
       if (hp && hp.bank >= 1) h += `<button type="button" class="btn primary" data-act="collect" title="Collect ${Fmt.n(hp.bank)} credits">${icon('collect', 14)}<span>Collect ${Fmt.n(Math.floor(hp.bank))}</span></button>`;
       if (bd && bd.building) h += `<button type="button" class="btn am" data-act="skip" title="Skip the build">${icon('skip', 14)}<span>Skip ${MID2} ${bd.skipAM} AM</span></button>`;
-      else if (up && up.next) h += `<button type="button" class="btn" data-act="upgrade"${s.credits < up.next.cost || up.next.locked ? ' disabled' : ''} title="${up.next.locked ? esc(up.next.locked) : `Upgrade for ${Fmt.n(up.next.cost)}`}">`/*core:bar*/ + `${icon('upgrade', 14)}<span>Upgrade</span></button>`;
+      else if (up && up.next) h += `<button type="button" class="btn" data-act="upgrade"${!up.next.coreFirst && (s.credits < up.next.cost || up.next.locked) ? ' disabled' : ''} title="${up.next.locked ? esc(up.next.locked) : `Upgrade for ${Fmt.n(up.next.cost)}`}">`/*core:bar*/ + `${icon('upgrade', 14)}<span>Upgrade</span></button>`;
       h += `<button type="button" class="btn ghost" data-act="focus" title="Focus the camera">${icon('focus', 14)}<span>Focus</span></button>`;
       if (m.id !== 'hub') h += `<button type="button" class="btn ghost danger" data-act="scrap" title="Scrap">${icon('scrap', 14)}<span>Scrap</span></button>`;
       else if (has(Sim, 'recruitInfo')) { const r = Sim.recruitInfo(); if (r && r.why !== 'nobody') h += `<button type="button" class="btn${r.ok ? ' primary' : ''}" data-act="recruit" title="${esc(this.recruitLabels().verb)}">${icon('people', 14)}<span>${esc(this.recruitLabels().short)}</span></button>`; }
@@ -2091,8 +2094,11 @@ const UI = {
       this.refresh();
     }, { kind: 'store', yes: `Skip ${MID2} ${bd.skipAM} AM`, am: true, tag: 'Antimatter' });
   },
+  // the core of this station, selected with its sheet open: what "Upgrade the Core Hub first" and the ladder's card show
+  goCore() { const s = S(), h = s && s.hub; if (!h) return; this.select(h.r, h.c); this.focusCell(h.r, h.c); const b = $('#panel [data-act="upgrade"]'); if (b) b.scrollIntoView({ block: 'center' }); },
   upgrade(r, c) {
     const up = MetaAdapter.upgrade(r, c); if (!up || !up.next) return;
+    if (up.next.coreFirst) { this.goCore(); return; }   /*gr:core*/
     /*core:verb*/ if (up.next.locked) { this.toast(up.next.locked, 'warn', { icon: 'upgrade', chip: 'Upgrade' }); Sound.error(); return; }
     const s = S(); if (s && s.credits < up.next.cost) { this.toast(`Need ${Fmt.n(up.next.cost - s.credits)} more credits`, 'warn'); return; }
     // upgradeModule answers { ok, why }: a refusal is an object too, so it is read, not taken as true
@@ -2104,7 +2110,7 @@ const UI = {
   demolish(r, c) {
     const s = S(); const m = s && s.grid[r] && s.grid[r][c]; if (!m) return;
     const hp = MetaAdapter.hopper(r, c), d = MODULES[m.id];
-    this.confirm(`Scrap ${d.name}?`, `Scrapping returns <b>${Fmt.n(Math.round(Sim.costOf(m.id) * 0.5))}</b> credits.${hp && hp.bank >= 1 ? ` The <b>${Fmt.n(Math.floor(hp.bank))}</b> credits banked in its hopper are lost.` : ''}`, () => {
+    this.confirm(`Scrap ${d.name}?`, `Scrapping returns <b>${Fmt.n(Math.round(Sim.costOf(m.id) * 0.5))}</b> credits.${hp && hp.bank >= 1 ? ` The <b>${Fmt.n(Math.floor(hp.bank))}</b> credits banked in its hopper are lost.` : ''}${Sim.gradeOf(r, c) > 3 ? ` Its <b>level ${Sim.gradeOf(r, c)}</b> goes with it: a new one starts at level 1.` : ''}`, () => {   /*gr:scrap*/
       if (Sim.demolish(r, c)) { this.deselect(); Sound.close(); }
     }, { yes: 'Scrap it', danger: true, tag: 'Confirm' });
   },

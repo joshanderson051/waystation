@@ -118,7 +118,7 @@ const Notify = (() => {
         const i = k.indexOf(','), r = +k.slice(0, i), c = +k.slice(i + 1);
         const mod = st.grid && st.grid[r] && st.grid[r][c];
         if (!mod) continue;
-        if (cell.up) out.push({ id: `upgrade:${sid}:${k}`, kind: 'upgrade', title: `${moduleName(mod.id)} is now level ${cell.up}${suffix}`, dueAt: cell.readyAt });
+        if (cell.up) out.push({ id: `upgrade:${sid}:${k}`, kind: 'upgrade', title: `${moduleName(mod.id)} is now level ${cell.upHi || cell.up}${suffix}`, dueAt: cell.readyAt });
         else out.push({ id: `build:${sid}:${k}`, kind: 'build', title: `${moduleName(mod.id)} online${suffix}`, dueAt: cell.readyAt });
       }
       const C = st.plot && st.plot.clearing;

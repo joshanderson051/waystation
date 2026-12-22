@@ -23,6 +23,7 @@
 const EngineWorld = (() => {
   const U = EngineUtil, ST = EngineStage, CAM = EngineCamera;
   const CELL = ST.CELL, TAU = U.TAU, keyOf = U.keyOf;
+  const THEMED = !!ST.THEMED;   // a world's ground and stone; never set here (space)
 
   const PREFIX = {
     dock: 'DK', warehouse: 'WH', solar: 'SO', fuel: 'FU', quarters: 'QU', cantina: 'CA', comms: 'CO', market: 'MA',
@@ -39,7 +40,10 @@ const EngineWorld = (() => {
   // whole cell; the hub starts larger and ends the same), and its level 2 or 3 picture is used when the pack has one.
   const LVL_TOP = 1.04;
   const lvlScale = (id, lvl) => { const k0 = id === 'hub' ? MINI_K_HUB : MINI_K, t = lvl >= 3 ? 1 : lvl === 2 ? 0.5 : 0; return 1 + (LVL_TOP / k0 - 1) * t; };
-  const lvlOf = (r, c) => { const up = metaUpgrade(r, c); return up && up.lvl ? Math.max(1, Math.min(3, up.lvl | 0)) : 1; };
+  // rec.lvl is 1 to 3 (size, strips, rooms); rec.g is the true level, 1 to 10 (GRADES): the pin, the plinth and, once the pack
+  // has one, a picture of its own (levelArt is asked for the true level, so an `<id>@7` in the pack is used with no code change)
+  const gradeOf = (r, c) => { const up = metaUpgrade(r, c); return up && up.lvl ? Math.max(1, Math.min(10, up.lvl | 0)) : 1; };
+  const bandOf = g => (g > 9 ? 3 : g > 6 ? 2 : g > 3 ? 1 : 0);   // 0 none, 1 star, 2 crown, 3 wonder
   // the picture for a building at a level: that level's own, else the level below's, else the building's first picture
   function levelArt(id, lvl) {
     for (let n = lvl; n > 1; n--) { const u = ST.assets.url('modules', `${id}@${n}`, 512); if (u) return { url: u, lvl: n }; }
@@ -62,7 +66,7 @@ const EngineWorld = (() => {
     station: null, gridBox: null,
     band: 1.25, cellDev: 0, pad: 0, k: 1, worldPerDev: 1,
     trussDirty: true, growCell: null, tubes: new Map(),
-    padsG: null, deckSideG: null, padsKey: '',
+    padsG: null, deckSideG: null, padsKey: '', plinthG: null, runG: null, runN: 0, shine: null, upRev: 0,
     overlay: { hover: null, hoverHalo: null, sel: null, selHalo: null, place: null, ghost: null, reason: null, reasonBg: null, lane: null },
     hoverKey: null, hoverT0: 0, selKey: null, selT0: 0, ghostPos: null,
     pops: new Map(), dockState: new Map(),
@@ -424,7 +428,8 @@ const EngineWorld = (() => {
     // painter's order: back to front by depth (r + c), then left to right; world.minis sorts by the same zIndex
     S.cells.sort((a, b) => ((a.r + a.c) - (b.r + b.c)) || (a.c - b.c));
     S.cells.forEach(rec => { L.world.plates.addChild(rec.plate); L.world.minis.addChild(rec.mini); L.world.shadow.addChild(rec.shadow); });
-    S.padsKey = '';
+    if (S.plinthG) L.world.plates.addChild(S.plinthG); if (S.runG) L.world.plates.addChild(S.runG);   // over the plates just added
+    S.padsKey = ''; S.upRev++;
 
     // station box (occupied diamonds, raised by a render's height and a bank chip) and grid box, world px
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -448,14 +453,14 @@ const EngineWorld = (() => {
 
   function createCell(r, c, id) {
     const hero = GLOW_HERO[id];
-    const lvl0 = lvlOf(r, c), art0 = levelArt(id, lvl0);   /*lv:cellA*/
+    const g0 = gradeOf(r, c), lvl0 = Math.min(3, g0), art0 = levelArt(id, g0);   /*lv:cellA*/
     const rec = {
       key: keyOf(r, c), r, c, id, def: MODULES[id],
       plate: new PIXI.Sprite(), mini: new PIXI.Sprite(), shadow: new PIXI.Sprite(shadowTexture()),
       glow: ST.sprite(ST.glowTexture(glowColor(id), 32), { blend: 'add', alpha: 0 }),
       glowR: hero ? hero.r : 0.5, glowA: hero ? hero.a : 0.26,
       chase: null, artUrl: art0.url, artLvl: art0.lvl, artNext: null, pin: null, artState: 'none', fadeT0: 0,   /*lv:cellB*/
-      bakeKey: '', scaffold: null, bank: null, lvl: lvl0, building: false,
+      bakeKey: '', scaffold: null, bank: null, lvl: lvl0, g: g0, up: null, upAt: -1e9, upRev: -1, building: false,
     };
     rec.plate.eventMode = rec.mini.eventMode = rec.shadow.eventMode = 'none';
     rec.mini.visible = false; rec.mini.zIndex = depthZ(r + c + 1);
@@ -534,9 +539,44 @@ const EngineWorld = (() => {
     ST.layers.world.plates.addChild(S.padsG);
     S.deckSideG = new PIXI.Graphics(); S.deckSideG.eventMode = 'none';
     ST.layers.world.truss.addChild(S.deckSideG);
+    S.plinthG = new PIXI.Graphics(); S.plinthG.eventMode = 'none'; ST.layers.world.plates.addChild(S.plinthG);
+    if (!THEMED) { S.runG = new PIXI.Graphics(); S.runG.eventMode = 'none'; S.runG.blendMode = 'add'; ST.layers.world.plates.addChild(S.runG); }
+  }
+  /*gr:plinth*/ // Levels 4 to 10 stand on a plinth: a ring a little outside the cell, in ground coordinates, drawn only when a
+  // building's grade or the livery changes. A world lays a stone kerb, then dressed white stone, then gold. In space it is a
+  // hull-plate skirt with guide lights, then a lit strip in the livery's colour, then a gold ring.
+  const PLINTH = THEMED
+    ? [null, { out: 0x5A4E3C, mid: 0xB3A68E, hi: 0xE2D8C4 }, { out: 0x857E70, mid: 0xF0EBDF, hi: 0xFFFFFF }, { out: 0x7A5510, mid: 0xE8B84A, hi: 0xFFEDB4 }]
+    : [null, { out: 0x0B0E13, mid: 0x5C6676, hi: 0x9AA6B8 }, { out: 0x0B0E13, mid: 0x8FD3E8, hi: 0xFFFFFF }, { out: 0x3A2A08, mid: 0xF2C14E, hi: 0xFFF1C2 }];
+  function drawPlinths() {
+    const g = S.plinthG; if (!g) return; g.clear(); if (S.runG) S.runG.clear(); S.runN = 0;
+    for (let band = 1; band <= 3; band++) {                    // the higher grade over the lower where two buildings meet
+      const P = PLINTH[band], mid = !THEMED && band === 2 ? U.int(rimLight()) : P.mid, on = S.cells.filter(rec => bandOf(rec.g) === band);
+      if (!on.length) continue; S.runN += on.length;
+      const ring = (d, width, color) => { for (const rec of on) g.roundRect(wx(rec.c) - d, wy(rec.r) - d, CELL + 2 * d, CELL + 2 * d, 5 + d); g.stroke({ width, color, alpha: 1 }); };
+      ring(0, 8, P.out); ring(0, 5.4, mid); ring(1.4, 1.3, P.hi);
+      if (S.runG) {                                            // the guide lights: four to a side
+        for (const rec of on) for (let i = 0; i < 4; i++) { const t = CELL * (0.14 + i * 0.24), x = wx(rec.c), y = wy(rec.r); for (const [px, py] of [[x + t, y], [x + t, y + CELL], [x, y + t], [x + CELL, y + t]]) S.runG.rect(px - 1.7, py - 1.7, 3.4, 3.4); }   // squares, not circles: 640 of them in a late town
+        S.runG.fill({ color: band === 3 ? 0xFFE08A : 0xFFFFFF, alpha: 1 });
+      }
+    }
+  }
+  // The lights that move: in space the skirt's guide lights pulse together (one shape, one alpha; two a second, steady under
+  // reduced motion, off at the lowest graphics tier); everywhere one soft gleam climbs one level 10 building at a time.
+  function gradeLights(wonders) {
+    if (S.runG) {
+      const on = S.runN > 0 && ST.tier > 0; if (S.runG.visible !== on) S.runG.visible = on;                 // nothing graded: not even an empty shape to draw
+      if (on) { const a = ST.reduced ? 0.75 : Math.round((0.6 + 0.4 * Math.sin(ST.time * TAU * 2)) * 8) / 8; if (S.runG.alpha !== a) S.runG.alpha = a; }
+    }
+    const show = wonders.length > 0 && !ST.reduced && ST.tier > 0;
+    if (!show) { if (S.shine) S.shine.visible = false; return; }
+    if (!S.shine) { S.shine = ST.sprite(ST.glowTexture('#DDF1FF', 32), { blend: 'add', alpha: 0 }); ST.layers.world.emissive.addChild(S.shine); }
+    const T = 2.6, n = Math.floor(ST.time / T), k = (ST.time / T - n) * 2, rec = wonders[n % wonders.length], p = cellCentre(rec.r, rec.c), h = (rec.geom ? rec.geom.h : CELL) * 0.45;   // stops under the pin, whose numeral must stay readable
+    S.shine.visible = k < 1 && !rec.building; if (!S.shine.visible) return;
+    S.shine.position.set(p.x, p.y - h * k); S.shine.alpha = 0.45 * Math.sin(k * Math.PI); S.shine.scale.set(CELL * 0.7 / 64);
   }
   function drawPads() {
-    ensurePads();
+    ensurePads(); drawPlinths();
     const g = S.padsG; g.clear();
     const occ = new Set(S.cells.map(r => r.key)), has = (r, c) => occ.has(keyOf(r, c));
     for (const rec of S.cells) g.rect(wx(rec.c), wy(rec.r), CELL, CELL);
@@ -699,46 +739,87 @@ const EngineWorld = (() => {
   /*lv:pin*/ // The level pin: a bronze, silver or gold shield with one, two or three chevrons on the roof of every building, drawn
   // above every picture, so a level reads at any zoom without opening a panel.
   const PIN = { 1: ['#F0BE8A', '#C07A3E', '#6A3A16'], 2: ['#FFFFFF', '#BCC7D3', '#566270'], 3: ['#FFF4BE', '#F5BC3C', '#8A590A'] };
-  const PIN_D = 0.25, PIN_MAX_PX = 28;
+  // On screen a pin is never under PIN_MIN_PX (LEVELS.md: on a phone a late town stands at zoom 0.55, where a quarter of a cell
+  // is 8 px and nothing on it can be read) nor over PIN_MAX_PX, and never wider than the way to the next building's pin.
+  const PIN_D = 0.25, PIN_MAX_PX = 28, PIN_MIN_PX = 14, PIN_MIN_GRADE_PX = 18.5, PIN_CAP = 0.7;
+  const PIN_DARK = THEMED ? ['#8E5BC7', '#5B2F96', '#2C1254'] : ['#4C7FD6', '#27489C', '#0F1E52'];   // the crown grade's field: purple, deep blue in space
+  const PIN_CY = 0.57;                                      // where the shield's middle sits in its square (room above for the star or crown)
+  // Ten pins on one sheet, baked once at the size a pin can reach on screen, so all of them draw as one batch.
+  let pinSheet = null;
   function pinTexture(lvl) {
-    /*lv:shield*/ // a shield, so it is never taken for a collect coin: flat top, pointed foot, the metal lit from the upper left
-    const r = Math.round(13 * S.band * ST.dpr);
-    return ST.bake(`pin|${lvl}|${r}`, r * 2 + 4, r * 2 + 4, g => {
-      const c = r + 2, [hi, mid, lo] = PIN[lvl], w = r * 0.84, top = c - r * 0.92, mid_y = c + r * 0.1, foot = c + r * 0.98, cr = r * 0.2;
-      const shape = () => { g.beginPath(); g.moveTo(c - w + cr, top); g.lineTo(c + w - cr, top); g.quadraticCurveTo(c + w, top, c + w, top + cr); g.lineTo(c + w, mid_y);
-        g.quadraticCurveTo(c + w, c + r * 0.62, c, foot); g.quadraticCurveTo(c - w, c + r * 0.62, c - w, mid_y); g.lineTo(c - w, top + cr); g.quadraticCurveTo(c - w, top, c - w + cr, top); g.closePath(); };
-      shape();
-      const gr = g.createLinearGradient(c - w, top, c + w * 0.6, foot);
-      gr.addColorStop(0, hi); gr.addColorStop(0.5, mid); gr.addColorStop(1, lo);
-      g.fillStyle = gr; g.fill();
-      g.strokeStyle = 'rgba(22,14,6,.85)'; g.lineWidth = Math.max(1.5, r * 0.15); g.lineJoin = 'round'; g.stroke();
+    const r = Math.round(15 * ST.dpr);
+    if (!pinSheet || pinSheet.r !== r) {
+      const C = Math.ceil(r * 3), rec = ST.bake(`pins|${r}`, C * 10, C, g => { for (let n = 1; n <= 10; n++) { g.save(); g.translate((n - 1) * C, 0); drawPin(g, n, C / 2, C * PIN_CY, r); g.restore(); } });
+      pinSheet = { r, tex: Array.from({ length: 10 }, (_, i) => new PIXI.Texture({ source: rec.texture.source, frame: new PIXI.Rectangle(i * C, 0, C, C) })) };
+    }
+    return pinSheet.tex[lvl - 1];
+  }
+  function drawPin(g, lvl, c, cy0, r) {
+    /*lv:shield*/ // a shield, so it is never taken for a collect coin: flat top, pointed foot, the metal lit from the upper left.
+    // 1 to 3: chevrons. 4 to 6: a star breaks the top edge; 7 to 9: a dark field, a metal rim and a crown (a nova in space);
+    // 10: a blue-white diamond. From 4 on a numeral says the level.
+    const band = bandOf(lvl), metal = PIN[band ? (band === 3 ? 3 : (lvl - 4) % 3 + 1) : lvl], [hi, mid, lo] = band === 2 ? PIN_DARK : metal;
+    const w = r * 0.84, top = cy0 - r * 0.92, mid_y = cy0 + r * 0.1, foot = cy0 + r * 0.98, cr = r * 0.2, INK = 'rgba(22,14,6,.9)';
+    const poly = pts => { g.beginPath(); pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.closePath(); };
+    const shape = band === 3
+      ? () => poly([[c - r * 0.62, cy0 - r * 0.95], [c + r * 0.62, cy0 - r * 0.95], [c + r * 1.12, cy0 - r * 0.2], [c, foot + r * 0.12], [c - r * 1.12, cy0 - r * 0.2]])
+      : () => { g.beginPath(); g.moveTo(c - w + cr, top); g.lineTo(c + w - cr, top); g.quadraticCurveTo(c + w, top, c + w, top + cr); g.lineTo(c + w, mid_y);
+        g.quadraticCurveTo(c + w, cy0 + r * 0.62, c, foot); g.quadraticCurveTo(c - w, cy0 + r * 0.62, c - w, mid_y); g.lineTo(c - w, top + cr); g.quadraticCurveTo(c - w, top, c - w + cr, top); g.closePath(); };
+    const fill = (a, b, d) => { const gr = g.createLinearGradient(c - w, top, c + w * 0.6, foot); gr.addColorStop(0, a); gr.addColorStop(0.5, b); gr.addColorStop(1, d); return gr; };
+    g.lineJoin = 'round'; g.lineCap = 'round';
+    shape(); g.fillStyle = band === 3 ? fill('#FFFFFF', '#BFE4FF', '#5FA9E8') : fill(hi, mid, lo); g.fill();
+    if (band === 2) { g.strokeStyle = INK; g.lineWidth = r * 0.34; g.stroke(); g.strokeStyle = metal[1]; g.lineWidth = r * 0.2; g.stroke(); }
+    else { g.strokeStyle = band === 3 ? 'rgba(12,34,70,.92)' : 'rgba(22,14,6,.85)'; g.lineWidth = Math.max(1.5, r * 0.15); g.stroke(); }
+    if (band === 3) { g.strokeStyle = 'rgba(255,255,255,.9)'; g.lineWidth = r * 0.07; g.beginPath(); g.moveTo(c - r * 0.95, cy0 - r * 0.24); g.lineTo(c - r * 0.42, cy0 - r * 0.38); g.lineTo(c, cy0 - r * 0.82); g.lineTo(c + r * 0.42, cy0 - r * 0.38); g.lineTo(c + r * 0.95, cy0 - r * 0.24); g.stroke(); }
+    else if (!band) {
       g.save(); shape(); g.clip();
       g.strokeStyle = 'rgba(255,255,255,.55)'; g.lineWidth = Math.max(1, r * 0.1); g.beginPath(); g.moveTo(c - w + r * 0.16, top + r * 0.2); g.lineTo(c + w - r * 0.16, top + r * 0.2); g.stroke();
       g.restore();
-      g.strokeStyle = 'rgba(30,20,8,.92)'; g.lineWidth = Math.max(1.5, r * 0.17); g.lineCap = 'round'; g.lineJoin = 'round';
-      const cw = r * 0.42, ch = r * 0.18, gap = r * 0.38, cy = c - r * 0.06;
+      g.strokeStyle = 'rgba(30,20,8,.92)'; g.lineWidth = Math.max(1.5, r * 0.17);
+      const cw = r * 0.42, ch = r * 0.18, gap = r * 0.38, cy = cy0 - r * 0.06;
       for (let k = 0; k < lvl; k++) { const y = cy + (k - (lvl - 1) / 2) * gap; g.beginPath(); g.moveTo(c - cw, y + ch); g.lineTo(c, y - ch); g.lineTo(c + cw, y + ch); g.stroke(); }
-    });
+      return;
+    }
+    // the mark on the top edge
+    const spikes = (n, R, q) => poly(Array.from({ length: n * 2 }, (_, i) => { const a = -Math.PI / 2 + i * Math.PI / n, k = i % 2 ? q : R; return [c + Math.cos(a) * k, top - r * 0.12 + Math.sin(a) * k]; }));
+    if (band === 1) spikes(5, r * 0.56, r * 0.25);
+    else if (band === 2 && !THEMED) spikes(8, r * 0.6, r * 0.27);
+    else if (band === 2) { const y = top + r * 0.12, k = r * 0.66; poly([[c - k, y], [c - k * 1.1, y - r * 0.56], [c - k * 0.48, y - r * 0.28], [c, y - r * 0.74], [c + k * 0.48, y - r * 0.28], [c + k * 1.1, y - r * 0.56], [c + k, y]]); }
+    if (band < 3) { g.fillStyle = band === 1 ? '#FFF6D0' : metal[0]; g.strokeStyle = INK; g.lineWidth = r * 0.16; g.stroke(); g.fill(); }
+    // the numeral
+    g.font = `800 ${Math.round(r * (lvl > 9 ? 1.02 : 1.22))}px "Barlow Condensed", "Arial Narrow", Arial, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'alphabetic';
+    const y = cy0 + r * (lvl > 9 ? 0.36 : 0.52);
+    if (band === 2) { g.strokeStyle = 'rgba(10,6,24,.9)'; g.lineWidth = r * 0.16; g.strokeText(String(lvl), c, y); g.fillStyle = '#FFFFFF'; } else g.fillStyle = band === 3 ? '#0C2246' : '#1E1408';
+    g.fillText(String(lvl), c, y);
   }
-  function pinRadius(lvl) { return Math.min(PIN_D * CELL, PIN_MAX_PX / Math.max(0.01, CAM.zoom)) / 2 * (lvl === 1 ? 0.82 : 1); }
+  function pinRadius(lvl) {
+    const z = Math.max(0.01, CAM.zoom), least = Math.min((lvl > 3 ? PIN_MIN_GRADE_PX : PIN_MIN_PX) / z, PIN_CAP * CELL);
+    return Math.min(Math.max(PIN_D * CELL, least), PIN_MAX_PX / z) / 2 * (lvl === 1 ? 0.82 : 1);
+  }
+  // Where a pin stands. Close up: under the roof line. Zoomed out, roofs of different heights would push the pins of a full town
+  // over each other's numbers, so there every pin stands at the same height over its own plot: an even grid, none covering another.
+  function pinY(rec, r) {
+    const roof = chipY(rec) + 6 + chipRadius() + r * 0.9, k = U.clamp((CAM.zoom - 0.7) / 0.35, 0, 1);
+    return k >= 1 ? roof : (cellCentre(rec.r, rec.c).y - ISO.HH * 0.5) * (1 - k) + roof * k;
+  }
   const COINS_MAX = 6;   // UX-1219: bank coins on the map at once
   function showPin(rec, upOk) {
     if (!rec.pin) { const sp = new PIXI.Sprite(); sp.anchor.set(0.5); sp.eventMode = 'none'; ST.layers.world.emissive.addChild(sp); rec.pin = { sprite: sp, key: '' }; }
-    const key = `${rec.lvl}|${S.band}`, tex = pinTexture(rec.lvl);
-    if (rec.pin.key !== key) { rec.pin.key = key; rec.pin.sprite.texture = tex.texture; }
-    const r = pinRadius(rec.lvl), top = chipY(rec) + 6 + chipRadius();           // the top edge of what the cell shows
-    rec.pin.sprite.position.set(cellCentre(rec.r, rec.c).x, top + r * 0.9);
+    const tex = pinTexture(rec.g);
+    if (rec.pin.key !== tex) { rec.pin.key = tex; rec.pin.sprite.texture = tex; rec.pin.sprite.anchor.set(0.5, PIN_CY); }
+    const r = pinRadius(rec.g);
+    rec.pin.sprite.position.set(cellCentre(rec.r, rec.c).x, pinY(rec, r));
     // UX-1219: a pin whose upgrade can be bought now breathes (1.0 to 1.12), so the Build badge's "upgrade ready" can be found
     const k = upOk && !ST.reduced ? 1.06 + 0.06 * Math.sin(ST.time * TAU * 0.7 + rec.c * 0.7) : 1;
-    rec.pin.sprite.scale.set(r * 2 / tex.w * k);
+    rec.pin.sprite.scale.set(r / pinSheet.r * k);
     rec.pin.sprite.alpha = rec.lvl === 1 && !upOk ? 0.9 : 1;
   }
   function hidePin(rec) { if (rec.pin) { rec.pin.sprite.destroy(); rec.pin = null; } }
   // A building reached a new level: it stands larger at once, and its level picture is fetched if the pack has one.
-  function levelChanged(rec, lvl) {
-    rec.lvl = lvl;
+  function levelChanged(rec, lvl, grade) {
+    rec.lvl = lvl; rec.g = grade;
     if (rec.geom && rec.mini.texture) rec.geom = standGeom(rec.mini.texture, rec.id, lvl);
-    const art = levelArt(rec.id, lvl);
+    const art = levelArt(rec.id, grade);
     if (art.url && art.url !== rec.artUrl) {
       ST.assets.load(art.url);
       if (rec.artState === 'none') { rec.artUrl = art.url; rec.artLvl = art.lvl; } else rec.artNext = art;
@@ -1277,16 +1358,18 @@ const EngineWorld = (() => {
     if (band !== S.band || !S.cellDev) setBand(band);
     const T = S.T, short = T.efficiency < 1, nowM = U.nowMs();
     const load = T.produced > 0 ? T.used / T.produced : (T.used > 0 ? 2 : 0);
-    let padsKey = liveryId();
+    let padsKey = liveryId(); const wonders = [];
     const coins = [];   // UX-1219: the banks that would show a coin; past COINS_MAX only the fullest do (Collect all has the rest)
     for (const rec of S.cells) {
       const offline = rec.id === 'solar' && T.flare;
-      /*lv:frame*/ const up = metaUpgrade(rec.r, rec.c), lvlNow = up && up.lvl ? Math.max(1, Math.min(3, up.lvl | 0)) : 1;
+      /*lv:frame*/ // asked again when a building changed, and four times a second for the money: not for every building in every frame
+      if (nowM - rec.upAt > 250 || rec.upRev !== S.upRev) { rec.up = metaUpgrade(rec.r, rec.c); rec.upAt = nowM; rec.upRev = S.upRev; }
+      const up = rec.up, gNow = up && up.lvl ? Math.max(1, Math.min(10, up.lvl | 0)) : 1;
       // UX-1219: an upgrade that is open and paid for by the treasury now; its pin pulses, and a level-1 pin shows only then
-      const upOk = !!(up && up.next && !up.next.locked && !up.upgrading && !up.building && s.credits >= up.next.cost);
-      if (lvlNow !== rec.lvl) levelChanged(rec, lvlNow);
+      const upOk = !!(up && up.next && up.next.lvl <= 3 && !up.next.locked && !up.upgrading && !up.building && s.credits >= up.next.cost);
+      if (gNow !== rec.g) levelChanged(rec, Math.min(3, gNow), gNow);
       if (rec.artNext) swapLevelArt(rec);
-      padsKey += '|' + rec.lvl;
+      const bandNow = bandOf(rec.g); padsKey += '|' + (rec.lvl + bandNow); if (bandNow === 3) wonders.push(rec);
       // construction state (Meta.build)
       const b = metaBuild(rec.r, rec.c);
       const building = !!(b && b.building);
@@ -1331,6 +1414,7 @@ const EngineWorld = (() => {
     if (coins.length > COINS_MAX) coins.sort((a, b) => b.k - a.k);
     coins.forEach((x, i) => { if (i < COINS_MAX) showBank(x.rec, x.h); else hideBank(x.rec); });
     if (padsKey !== S.padsKey) { S.padsKey = padsKey; drawPads(); }
+    gradeLights(wonders);
     if (S.trussDirty || S.tubes.size !== S.spars.length) drawTruss();
     drawOverlay(s, dt);
     handFloaters(s);
@@ -1357,7 +1441,7 @@ const EngineWorld = (() => {
   function onUpgrade(d) {
     if (!d) return;
     S.pops.set(keyOf(d.r, d.c), { t0: U.nowMs(), ms: 280, kind: 'land' });
-    S.padsKey = '';
+    S.padsKey = ''; S.upRev++;
     EngineFX.facade.pulse(d.r, d.c, U.pal('ivory'));
   }
   function onHopper(d) { if (d) { const rec = S.byKey.get(keyOf(d.r, d.c)); if (rec && rec.bank) rec.bank.t0 = ST.time; } }
