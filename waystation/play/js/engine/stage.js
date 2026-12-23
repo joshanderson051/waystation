@@ -530,7 +530,8 @@ const EngineStage = (() => {
   // layers poll each frame (null until the file is in); `preload` counts toward Engine.loading. A failed
   // file resolves to null and is counted done, so the procedural fallback simply stays. `enabled = false`
   // (harness) keeps every layer on the v1 bake.
-  const A = { enabled: true, textures: new Map(), pending: new Map(), frames: new Map(), total: 0, done: 0, queue: [], running: 0, open: false, timer: null };
+  const RETRY = [3000, 12000, 45000], SLOW_LOAD = 20000;
+  const A = { enabled: true, textures: new Map(), keys: new Map(), pending: new Map(), frames: new Map(), total: 0, done: 0, queue: [], running: 0, open: false, timer: null };
   const hasPack = () => A.enabled && typeof ARTPACK !== 'undefined' && ARTPACK && typeof ARTPACK.url === 'function';
   function packUrl(group, id, size) {
     if (!hasPack()) return null;
@@ -542,17 +543,47 @@ const EngineStage = (() => {
   function packIds(group) { if (!hasPack() || !ARTPACK.groups || !ARTPACK.groups[group]) return null; return ARTPACK.groups[group].ids; }
   function sheet(id) { if (!hasPack() || typeof ARTPACK.sheet !== 'function') return null; try { return ARTPACK.sheet(id); } catch (e) { return null; } }
   function texture(url) { return (url && A.textures.get(url)) || null; }
+  function drop(key) { try { const r = PIXI.Assets.unload(key); if (r && r.catch) r.catch(() => {}); } catch (e) { /* never loaded through Assets */ } }
   function loadTexture(url) {
     if (!url) return Promise.resolve(null);
     const have = A.textures.get(url);
     if (have !== undefined) return Promise.resolve(have);
     let p = A.pending.get(url);
     if (p) return p;
-    p = PIXI.Assets.load(url).then(tex => {
-      if (tex && tex.source) { tex.source.autoGenerateMipmaps = true; tex.source.scaleMode = 'linear'; }
-      A.textures.set(url, tex || null);
-      return tex || null;
-    }, e => { reportError('asset ' + url, e); A.textures.set(url, null); return null; });
+    // One failed or stuck download must not leave a building's place empty for the whole visit: the layers draw their
+    // fallback at once, and the file is asked for again (under a fresh address, so no half-done load is reused).
+    p = new Promise(done => {
+      let tries = 0, won = false, doubled = false;
+      const attempt = key => {
+        let over = false, slow = 0;
+        const again = () => {
+          if (over) return; over = true;
+          if (tries >= RETRY.length) return;
+          const wait = RETRY[tries++];
+          // not if it has come in meanwhile, or if the picture was let go (unloadTexture) and nobody waits for it
+          setTimeout(() => { if (!won && (A.pending.has(url) || A.textures.get(url) === null)) attempt(url + (url.includes('?') ? '&' : '?') + 'again=' + tries); }, wait);
+        };
+        // a download that hangs is asked for once more, one time only: on a slow connection a second copy of everything
+        // would make it slower. A page in the background does not count as slow.
+        const stuck = () => { if (document.hidden) { slow = setTimeout(stuck, SLOW_LOAD); return; } if (!doubled) { doubled = true; again(); } };
+        slow = setTimeout(stuck, SLOW_LOAD);
+        PIXI.Assets.load(key).then(tex => {
+          clearTimeout(slow);
+          if (!tex) throw new Error('no picture');
+          if (won) { if (A.keys.get(url) !== key && !A.pending.has(url)) drop(key); return; }   // the slower of two copies
+          won = true;
+          if (tex.source) { tex.source.autoGenerateMipmaps = true; tex.source.scaleMode = 'linear'; }
+          A.textures.set(url, tex); A.keys.set(url, key); done(tex);
+        }).catch(e => {
+          clearTimeout(slow);
+          if (won) return;
+          if (key === url) reportError('asset ' + url, e);
+          if (!A.textures.has(url)) A.textures.set(url, null);
+          done(null); again();
+        });
+      };
+      attempt(url);
+    });
     p.finally(() => A.pending.delete(url));
     A.pending.set(url, p);
     return p;

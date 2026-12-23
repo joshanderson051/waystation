@@ -70,7 +70,8 @@ const Tourism = (() => {
   // the venues (at most five) and the heritage attractions (at most two) a resort built before the venues were named keeps
   const isAttr = a => a && typeof a.id === 'string' && typeof a.name === 'string';
   const ATTR = D.attractions.filter(a => isAttr(a) && !a.heritage).slice(0, 5).concat(D.attractions.filter(a => isAttr(a) && a.heritage).slice(0, 2))
-    .map(a => (a.id === 'casino' && typeof W.casino === 'string' && W.casino ? Object.assign({}, a, { name: W.casino }) : a));   // the casino's sign is one word in data (words.casino)
+    .map(a => (a.id === 'casino' && typeof W.casino === 'string' && W.casino ? Object.assign({}, a, { name: W.casino }) : a))
+    .map(a => { const id = 'spec_' + a.id, g = typeof ARTPACK !== 'undefined' && ARTPACK && ARTPACK.groups && ARTPACK.groups.modules; return !a.heritage && g && Array.isArray(g.ids) && g.ids.includes(id) ? Object.assign({}, a, { like: a.like || a.art, art: id }) : a; });   // a venue's own photograph; `like` keeps its price   // the casino's sign is one word in data (words.casino)
   const BY = {}; for (const a of ATTR) BY[a.id] = a;
   const REVIEWS = (Array.isArray(D.reviews) ? D.reviews : []).filter(r => r && typeof r.text === 'string');
 
