@@ -530,6 +530,7 @@ const EngineStage = (() => {
   // layers poll each frame (null until the file is in); `preload` counts toward Engine.loading. A failed
   // file resolves to null and is counted done, so the procedural fallback simply stays. `enabled = false`
   // (harness) keeps every layer on the v1 bake.
+  const RETRY = [3000, 12000, 45000], SLOW_LOAD = 20000;
   const A = { enabled: true, textures: new Map(), pending: new Map(), frames: new Map(), total: 0, done: 0, queue: [], running: 0, open: false, timer: null };
   const hasPack = () => A.enabled && typeof ARTPACK !== 'undefined' && ARTPACK && typeof ARTPACK.url === 'function';
   function packUrl(group, id, size) {
@@ -548,11 +549,34 @@ const EngineStage = (() => {
     if (have !== undefined) return Promise.resolve(have);
     let p = A.pending.get(url);
     if (p) return p;
-    p = PIXI.Assets.load(url).then(tex => {
-      if (tex && tex.source) { tex.source.autoGenerateMipmaps = true; tex.source.scaleMode = 'linear'; }
-      A.textures.set(url, tex || null);
-      return tex || null;
-    }, e => { reportError('asset ' + url, e); A.textures.set(url, null); return null; });
+    // One failed or stuck download must not leave a building's place empty for the whole visit: the layers draw their
+    // fallback at once, and the file is asked for again (under a fresh address, so no half-done load is reused).
+    p = new Promise(done => {
+      let tries = 0;
+      const attempt = key => {
+        let over = false;
+        const again = () => {
+          if (over) return; over = true;
+          if (tries >= RETRY.length) return;
+          const wait = RETRY[tries++];
+          setTimeout(() => { if (!A.textures.get(url)) attempt(url + (url.includes('?') ? '&' : '?') + 'again=' + tries); }, wait);
+        };
+        const slow = setTimeout(again, SLOW_LOAD);
+        PIXI.Assets.load(key).then(tex => {
+          clearTimeout(slow);
+          if (!tex) throw new Error('no picture');
+          if (A.textures.get(url)) return;
+          if (tex.source) { tex.source.autoGenerateMipmaps = true; tex.source.scaleMode = 'linear'; }
+          A.textures.set(url, tex); done(tex);
+        }).catch(e => {
+          clearTimeout(slow);
+          if (key === url) reportError('asset ' + url, e);
+          if (!A.textures.has(url)) A.textures.set(url, null);
+          done(null); again();
+        });
+      };
+      attempt(url);
+    });
     p.finally(() => A.pending.delete(url));
     A.pending.set(url, p);
     return p;
