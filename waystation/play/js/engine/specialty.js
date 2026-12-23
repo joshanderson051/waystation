@@ -17,6 +17,7 @@ const EngineSpecialty = (() => {
   const ST = EngineStage, CELL = ST.CELL;
   const LANDING = [0, 0], SLOTS = [[-1, 0], [1, 0], [0, -1], [-1, -1], [1, -1]];
   const depthZ = d => Math.round(d * 100);
+  const GROUND = typeof GAME_THEME !== 'undefined' && GAME_THEME && !!GAME_THEME.ground;   // carts keep to the ground, tugs drift in an arc
   const S = { on: false, deck: null, side: null, glow: null, sign: null, recs: [], key: '', anchor: null, cells: new Set(), bridge: null, look: null, sector: '',
     fx: null, haulers: [], sparks: [], lastCheck: 0, kind: '', drillAt: null, good: false, full: false };
   const worksOf = () => { try { return typeof Specialty !== 'undefined' && Specialty.on ? Specialty.works() : null; } catch (e) { return null; } };
@@ -55,7 +56,7 @@ const EngineSpecialty = (() => {
     for (const sp of S.tugs || []) sp.destroy();
     S.haulers = []; S.sparks = []; S.tugs = [];
   }
-  // the haulers' photograph (pack id spec_ore_tug, a tug with its rock), once the pack has it; the drawing until then
+  // the haulers' photograph (pack id spec_ore_tug, a tug with its rock), once the pack has it; nothing until then, a drawn one looks like a stray blob
   function tugTex() {
     const ids = ST.assets.ids('modules'); if (!ids || !ids.includes('spec_ore_tug')) return null;
     const url = ST.assets.url('modules', 'spec_ore_tug', 256), tex = ST.assets.texture(url); if (!tex) ST.assets.load(url);
@@ -175,22 +176,14 @@ const EngineSpecialty = (() => {
     for (const sp of S.tugs || []) sp.visible = false;
     if (!S.anchor || S.kind !== 'mine' || !S.haulers.length) return;
     if (ST.reduced || ST.tier === 0) return;                   // reduced motion or the lowest tier: the works stand still
-    const I = ST.ISO, a = S.anchor, L = S.look || {};
+    const I = ST.ISO, a = S.anchor;
     const dest = I.centre(a.r, a.c - 1), start = I.centre(a.r - 3, a.c - 6);
-    const hull = color(L.hauler, 0xC9D2E0), rock = color(L.rock, 0x8A7F72), lamp = color(L.glow, 0xFFD9A0);
     const tug = tugTex();
-    for (let n = 0; n < S.haulers.length; n++) {
+    if (tug) for (let n = 0; n < S.haulers.length; n++) {
       const h = S.haulers[n];
       const k = ((t / 14000) + h.t0) % 1, e = k < 0.85 ? k / 0.85 : 1, fade = k < 0.08 ? k / 0.08 : k > 0.85 ? Math.max(0, 1 - (k - 0.85) / 0.15) : 1;
-      const x = start.x + (dest.x - start.x) * e, y = start.y + (dest.y - start.y) * e + Math.sin(e * Math.PI) * -18;
-      if (tug) { const sp = tugSprite(n); sp.texture = tug; sp.scale.set(44 / tug.width); sp.position.set(x, y); sp.alpha = fade; sp.visible = true; continue; }
-      const dx = dest.x - start.x, dy = dest.y - start.y, len = Math.hypot(dx, dy) || 1, ux = dx / len, uy = dy / len;
-      // the load behind, on a line
-      const rx = x - ux * 16, ry = y - uy * 16;
-      g.moveTo(x - ux * 4, y - uy * 4).lineTo(rx + ux * 5, ry + uy * 5).stroke({ width: 1, color: hull, alpha: 0.5 * fade });
-      g.poly([rx - 6, ry - 2, rx - 3, ry - 6, rx + 3, ry - 6, rx + 6, ry - 1, rx + 3, ry + 4, rx - 4, ry + 4]).fill({ color: rock, alpha: 0.95 * fade });
-      g.roundRect(x - 5, y - 3, 10, 6, 2).fill({ color: hull, alpha: fade });
-      g.circle(x + ux * 5, y + uy * 5, 1.4).fill({ color: lamp, alpha: fade });
+      const x = start.x + (dest.x - start.x) * e, y = start.y + (dest.y - start.y) * e + Math.sin(e * Math.PI) * (GROUND ? 0 : -18);
+      const sp = tugSprite(n); sp.texture = tug; sp.scale.set((GROUND ? 34 : 44) / tug.width); sp.position.set(x, y); sp.alpha = fade; sp.visible = true;
     }
     // sparks at the drill: short bright dots, a few at a time, on a fixed rhythm (no Math.random)
     const d = S.drillAt; if (!d) return;
