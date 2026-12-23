@@ -3854,6 +3854,15 @@ function testMapLabels() {
   const near = [item(300, 100, 84), item(300, 160, 84)], tight = [{ ...item(60, 80, 84), one: { bw: 90, bh: 23 } }, item(75, 156, 84)], d = place(W, H, near);
   check('a name keeps off the next place', inside(near, d) && clear(near, d), d);
   const e = place(W, H, tight); check('a name in a narrow gap goes onto one line', inside(tight, e) && clear(tight, e) && e[0].one, e);
+  const two = [item(150, 100, 84), item(190, 100, 84)], g = place(W, H, two), apart = (p, q) => p.left + p.bw <= q.left || q.left + q.bw <= p.left || p.top + p.bh <= q.top || q.top + q.bh <= p.top;
+  check('two names that would lie on each other are parted', two[0].x + 42 > two[1].x - 42 && apart(g[0], g[1]) && inside(two, g), g);
+  check('a map with no names gives an empty list', Array.isArray(place(W, H, [])) && place(W, H, []).length === 0);
+  const slim = [item(35, 100, 84)], n = place(70, H, slim);
+  check('a map narrower than a name shows the name from its start', n.length === 1 && n[0].left === 3 && n[0].bw === 84 && Number.isFinite(n[0].top), n);
+  const high = [{ x: 170, y: 50, r: 24, bw: 60, bh: 36, bt: -4, one: { bw: 110, bh: 18, bt: 14 } }], u = place(W, H, high);
+  check('a two-line name with no room over its place goes onto one line there, its foot by the place', u[0].one && !u[0].up && u[0].top === 14 && u[0].bh === 18, u);
+  const off = [item(300, 100, 100, 20), { ...item(385, 95, 100, 20), r: 20, bt: 57, far: 18 }], v = place(400, 270, off);
+  check('a name that may stand farther from its place does so to keep off the next one', clear(off, v) && v[1].top < 57 && v[1].left + 100 <= 400 && place(400, 270, [off[1]])[0].top === 57, v);
   check('the same map gives the same names\' places every time', JSON.stringify(place(W, H, near)) === JSON.stringify(d));
 }
 
