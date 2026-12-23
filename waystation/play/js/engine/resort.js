@@ -144,7 +144,7 @@ const EngineResort = (() => {
     const p = ST.ISO.centre(a.r, a.c);
     // under the deck's front corner, so it covers none of the buildings
     const front = [...S.cells].map(k => k.split(',').map(Number)).reduce((m, x) => (x[0] + x[1] > m[0] + m[1] ? x : m)), fp = ST.ISO.centre(front[0], front[1]);
-    S.sign.position.set(fp.x, fp.y + ST.ISO.HH * 1.25 + h); S.sign.zIndex = depthZ(a.r + a.c + 1) + 50;
+    S.sign.position.set(fp.x, fp.y + ST.ISO.HH * 1.25 + h); S.sign.zIndex = 1e6 - 1;   // over cliffs and scenery, so the name always reads
     ST.layers.world.minis.addChild(S.sign);
     S.glow.texture = ST.glowTexture(S.look.glow || '#FFD9A0', 32);
     S.glow.position.set(p.x, p.y); S.glow.scale.set(CELL * 1.4 / 64);
