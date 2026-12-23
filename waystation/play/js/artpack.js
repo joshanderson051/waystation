@@ -84,7 +84,19 @@ const ARTPACK = {
     "hub@7",
     "hub@8",
     "hub@9",
-    "hub@10"
+    "hub@10",
+    "spec_auction_floor",
+    "spec_bonded_vault",
+    "spec_broker_hall",
+    "spec_charge_cells",
+    "spec_collector_vanes",
+    "spec_courier_pad",
+    "spec_dust_filters",
+    "spec_exchange_clock",
+    "spec_flare_shutters",
+    "spec_ore_tug",
+    "spec_tour_ship",
+    "spec_tour_ship_b"
    ],
    "sizes": [
     512,

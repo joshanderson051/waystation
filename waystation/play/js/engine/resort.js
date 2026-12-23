@@ -222,7 +222,7 @@ const EngineResort = (() => {
       const px = ax + (bx - ax) * e, py = ay + (by - ay) * e - Math.sin(e * Math.PI) * R * 0.8, fade = Math.min(1, e / 0.08, (1 - e) / 0.08);
       const sz = (8 + x.lane * 1.5) / k * 1.2;
       const tex = tourTex(x.lane);
-      if (tex) { const sp = tourSprite(n); sp.texture = tex; sp.scale.set(sz * 7 / tex.width); sp.position.set(px, py); sp.rotation = -0.1; sp.alpha = fade; sp.visible = true; continue; }
+      if (tex) { const sp = tourSprite(n); sp.texture = tex; sp.scale.set(sz * 11.5 / tex.width); sp.position.set(px, py); sp.rotation = -0.1; sp.alpha = fade; sp.visible = true; continue; }
       g.ellipse(px - sz * 1.9, py + sz * 0.2, sz * 0.9, sz * 0.32).fill({ color: 0xFFC46D, alpha: 0.35 * fade });          // engine glow
       g.ellipse(px, py + sz * 0.25, sz * 1.6, sz * 0.42).fill({ color: hull, alpha: 0.95 * fade });                            // hull
       g.ellipse(px, py + sz * 0.25, sz * 1.6, sz * 0.42).stroke({ width: 0.8 / k, color: glow, alpha: 0.6 * fade });
