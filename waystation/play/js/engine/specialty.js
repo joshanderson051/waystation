@@ -149,7 +149,9 @@ const EngineSpecialty = (() => {
     const pill = new PIXI.Graphics().roundRect(-wTot / 2 - 7, -h - 2, wTot + 14, h + 4, 4).fill({ color: 0x04050A, alpha: 0.74 });
     S.sign = new PIXI.Container(); S.sign.eventMode = 'none'; S.sign.addChild(pill, name);
     const p = ST.ISO.centre(a.r, a.c);
-    S.sign.position.set(p.x, p.y - ST.ISO.HH * 0.9); S.sign.zIndex = depthZ(a.r + a.c + 1) + 50;
+    // under the deck's front corner, so it covers none of the buildings
+    const front = [...S.cells].map(k => k.split(',').map(Number)).reduce((m, x) => (x[0] + x[1] > m[0] + m[1] ? x : m)), fp = ST.ISO.centre(front[0], front[1]);
+    S.sign.position.set(fp.x, fp.y + ST.ISO.HH * 1.25 + h); S.sign.zIndex = depthZ(a.r + a.c + 1) + 50;
     ST.layers.world.minis.addChild(S.sign);
     S.glow.texture = ST.glowTexture(w.good ? '#7EE2A8' : (L.glow || '#FFD9A0'), 32);
     S.glow.position.set(p.x, p.y); S.glow.scale.set(CELL * 1.4 / 64);
