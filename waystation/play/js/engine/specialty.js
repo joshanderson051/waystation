@@ -57,10 +57,10 @@ const EngineSpecialty = (() => {
     S.haulers = []; S.sparks = []; S.tugs = [];
   }
   // the haulers' photograph (pack id spec_ore_tug, a tug with its rock), once the pack has it; nothing until then, a drawn one looks like a stray blob
+  let tugUrl = null;   // asked for once; read every frame
   function tugTex() {
-    const ids = ST.assets.ids('modules'); if (!ids || !ids.includes('spec_ore_tug')) return null;
-    const url = ST.assets.url('modules', 'spec_ore_tug', 256), tex = ST.assets.texture(url); if (!tex) ST.assets.load(url);
-    return tex;
+    if (!tugUrl) { const ids = ST.assets.ids('modules'); if (!ids || !ids.includes('spec_ore_tug')) return null; tugUrl = ST.assets.url('modules', 'spec_ore_tug', 256); ST.assets.load(tugUrl); }
+    return ST.assets.texture(tugUrl);
   }
   function tugSprite(i) {
     if (!S.tugs) S.tugs = [];

@@ -194,10 +194,11 @@ const EngineResort = (() => {
   }
   // the tour ships' photographs (pack ids spec_tour_ship, spec_tour_ship_b), once the pack has them; the drawing until then
   const TOUR_PICS = ['spec_tour_ship', 'spec_tour_ship_b'];
+  const tourUrl = {};   // asked for once each; read every frame
   function tourTex(i) {
-    const id = TOUR_PICS[i % TOUR_PICS.length], ids = ST.assets.ids('modules'); if (!ids || !ids.includes(id)) return null;
-    const url = ST.assets.url('modules', id, 256), tex = ST.assets.texture(url); if (!tex) ST.assets.load(url);
-    return tex;
+    const id = TOUR_PICS[i % TOUR_PICS.length];
+    if (!tourUrl[id]) { const ids = ST.assets.ids('modules'); if (!ids || !ids.includes(id)) return null; tourUrl[id] = ST.assets.url('modules', id, 256); ST.assets.load(tourUrl[id]); }
+    return ST.assets.texture(tourUrl[id]);
   }
   function tourSprite(i) {
     const list = S.tourSprites || (S.tourSprites = []);
