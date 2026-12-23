@@ -178,6 +178,7 @@ const ColonyPanel = (() => {
     const ready = v.colonies.filter(c => c.bank >= 1 || c.goods >= 1).length;
     if (ready > 1) h += `<div class="col-top"><button type="button" class="btn primary" data-col-act="collect-all">${icon('collect', 14)}<span>Collect all ${M()} ${ready}</span></button></div>`;
     h += shelf(W.map, esc(`${v.used} of ${v.slots} ${v.slots === 1 ? W.one : W.many}`), { first: true, hue: 'var(--ice)' });
+    if (!v.colonies.length) h += `<p class="col-sum">Tap a ${esc(String(W.land).toLowerCase())} to found your first ${esc(W.one)}.</p>`;   // over the map: under it, it fell on a phone panel's bottom edge
     h += `<div class="col-map ${look}" role="group" aria-label="${esc(W.map)}">`;
     for (const L of v.lands) {
       const [x, y] = L.map || NODE[L.index % NODE.length];
@@ -186,7 +187,6 @@ const ColonyPanel = (() => {
         `<span class="col-node-art">${pic(L.region, 128, 48, 48, L.name)}${L.attention ? `<span class="col-node-dot">${L.attention}</span>` : ''}</span><span class="col-node-name">${esc(L.name)}</span><span class="col-pips">${pips}</span></button>`;
     }
     h += `</div>`;
-    if (!v.colonies.length) h += `<p class="col-sum">Tap a ${esc(String(W.land).toLowerCase())} to found your first ${esc(W.one)}.</p>`;
     if (v.hidden) h += `<p class="col-sum">${esc(W.moreLands)}</p>`;
     if (v.slotWhy && v.used >= v.slots) h += `<p class="col-sum">${esc(v.slotWhy)}.</p>`;
     if (v.colonies.length) {
@@ -358,7 +358,7 @@ const ColonyPanel = (() => {
     if (L) h = landHtml(v, L);
     else if (c) h = colonyHtml(c, v);
     else { nav = { view: 'map', id: null }; h = mapHtml(v); }
-    if (paint(F.body, h, sig, 'col')) fitMapLabels(F.body.querySelector('.col-map'));   // panels.js: no name past the map's edge
+    if (paint(F.body, h, sig, 'col')) fitMapLabels(F.body, '.col-map');   // panels.js: no name past the map's edge
     tickTimers(F.body);
   }
 

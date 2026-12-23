@@ -362,17 +362,18 @@ function tickTimers(root, meta) {
 // A name is centred on its place, so a long one near the edge ran past it and was cut off. placeLabels keeps every name
 // inside: it slides along the edge, goes to the other side of its place or onto one line, and stays off the other places
 // (their round tap areas) and the other names. w, h: the map; an item: x, y its place, r its tap area's radius, its name's
-// size bw, bh, its usual top bt and, where it can be set on one line, that size (one: { bw, bh }). It gives { left, top, bw,
-// bh, up, one } for each: up = on the other side than usual, one = on one line. A name with room is not moved.
+// size bw, bh, its usual top bt and, where it can be set on one line, that size (one: { bw, bh }, with a top bt of its own
+// for a name that usually stands over its place) and how much farther from its place it may stand (far). It gives { left,
+// top, bw, bh, up, one } for each: up = on the other side than usual, one = on one line. A name with room is not moved.
 function placeLabels(w, h, items, m = 3) {
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v)), over = (a, b) => Math.max(0, Math.min(a.left + a.bw, b.left + b.bw) - Math.max(a.left, b.left)) * Math.max(0, Math.min(a.top + a.bh, b.top + b.bh) - Math.max(a.top, b.top));
   // how far a name reaches into a place's circle
   const into = (o, q) => Math.max(0, q.r - Math.hypot(q.x - clamp(q.x, o.left, o.left + o.bw), q.y - clamp(q.y, o.top, o.top + o.bh)));
-  const at = (it, k, up, one) => { const { bw, bh } = one ? it.one : it; return { left: clamp(it.x - bw / 2 + k * bw, m, Math.max(m, w - m - bw)), top: up ? 2 * it.y - it.bt - bh : it.bt, bw, bh, up, one }; };
+  const at = (it, k, up, one, off = 0) => { const { bw, bh, bt = it.bt } = one ? it.one : it, top = up ? 2 * it.y - bt - bh : bt; return { left: clamp(it.x - bw / 2 + k * bw, m, Math.max(m, w - m - bw)), top: top < it.y ? top - off : top + off, bw, bh, up, one, off }; };
   const out = items.map(it => at(it, 0, false, false));
   const cost = (i, o) => {
     const home = at(items[i], 0, false, o.one);
-    let c = Math.abs(o.left - home.left) * .05 + (o.up ? 4 : 0) + (o.one ? 3 : 0) + (o.top < m || o.top + o.bh > h - m ? 1e6 : 0);
+    let c = Math.abs(o.left - home.left) * .05 + o.off * .2 + (o.up ? 4 : 0) + (o.one ? 3 : 0) + (o.top < m || o.top + o.bh > h - m ? 1e6 : 0);
     items.forEach((q, k) => { if (k !== i) c += 300 * into(o, q) + 10 * over(o, out[k]); });
     return c;
   };
@@ -380,8 +381,8 @@ function placeLabels(w, h, items, m = 3) {
     let moved = false;
     items.forEach((it, i) => {
       let best = out[i], low = cost(i, best);
-      for (const one of it.one ? [false, true] : [false]) for (const up of [false, true]) for (const k of [0, -.125, .125, -.25, .25, -.375, .375, -.5, .5]) {
-        const o = at(it, k, up, one), c = cost(i, o);
+      for (const one of it.one ? [false, true] : [false]) for (const up of [false, true]) for (const off of it.far ? [0, it.far / 2, it.far] : [0]) for (const k of [0, -.125, .125, -.25, .25, -.375, .375, -.5, .5]) {
+        const o = at(it, k, up, one, off), c = cost(i, o);
         if (c < low - .01) { low = c; best = o; moved = true; }
       }
       out[i] = best;
@@ -392,28 +393,46 @@ function placeLabels(w, h, items, m = 3) {
 }
 // Puts placeLabels to work on a drawn map: the Map panel's picture (svg.galaxy) or the colonies' (.col-map), measured in the
 // map's own units, so a panel still sliding in is measured right. Again whenever the map's size changes or its letters arrive.
-function fitMapLabels(map) {
-  if (!map) return;
-  const fit = () => {
-    if (!map.isConnected || !map.getBoundingClientRect().width) return;
-    if (map.viewBox) {
-      const { width: w, height: h } = map.viewBox.baseVal, nodes = [...map.querySelectorAll('.node')], texts = nodes.map(n => n.querySelector('.node-lbl'));
-      for (const t of texts) t.removeAttribute('transform');
-      const boxes = texts.map(t => t.getBBox()), put = placeLabels(w, h, nodes.map((n, i) => { const c = n.querySelector('.halo'); return { x: +c.getAttribute('cx'), y: +c.getAttribute('cy'), r: +c.getAttribute('r'), bw: boxes[i].width, bh: boxes[i].height, bt: boxes[i].y }; }), 1);
-      texts.forEach((t, i) => { const dx = put[i].left - boxes[i].x, dy = put[i].top - boxes[i].y; if (Math.abs(dx) > .01 || Math.abs(dy) > .01) t.setAttribute('transform', `translate(${dx.toFixed(2)} ${dy.toFixed(2)})`); });
-      return;
-    }
-    const nodes = [...map.querySelectorAll('.col-node')], name = n => n.querySelector('.col-node-name'), pips = n => n.querySelector('.col-pips');
-    for (const n of nodes) { n.classList.remove('up', 'one'); name(n).style.transform = pips(n).style.transform = ''; }
-    const size = n => { const a = name(n), p = pips(n); return { bw: Math.max(a.offsetWidth, p.offsetWidth), bh: p.offsetTop + p.offsetHeight - a.offsetTop }; };
-    const items = nodes.map(n => ({ x: n.offsetLeft, y: n.offsetTop, r: n.querySelector('.col-node-art').offsetHeight / 2, ...size(n), bt: n.offsetTop - 24 + name(n).offsetTop }));
-    for (const n of nodes) n.classList.add('one');
-    nodes.forEach((n, i) => { const s = size(n); if (s.bh < items[i].bh) items[i].one = s; });
-    placeLabels(map.clientWidth, map.clientHeight, items).forEach((o, i) => { const n = nodes[i], dx = o.left - (items[i].x - o.bw / 2); n.classList.toggle('up', o.up); n.classList.toggle('one', o.one); if (Math.abs(dx) > .5) name(n).style.transform = pips(n).style.transform = `translateX(${dx.toFixed(1)}px)`; });
-  };
-  fit();
-  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(fit).observe(map);
-  if (document.fonts && document.fonts.ready) document.fonts.ready.then(fit);
+// body: the panel's body, which keeps one watcher however often its map is drawn again; sel: the map in it.
+const MAP_WATCH = new WeakMap();
+function fitMapLabels(body, sel) {
+  const map = body.querySelector(sel); let w = MAP_WATCH.get(body);
+  if (!w) {
+    if (!map) return;
+    w = { map, ro: typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => placeMapNames(w.map)) : null }; MAP_WATCH.set(body, w);
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => placeMapNames(w.map));
+  }
+  w.map = map;
+  if (w.ro) { w.ro.disconnect(); if (map) w.ro.observe(map); }
+  placeMapNames(map);
+}
+function placeMapNames(map) {
+  if (!map || !map.isConnected || !map.getBoundingClientRect().width) return;
+  if (map.viewBox) {
+    // the picture shrinks with the panel, its letters do not: 12 px on the screen at any width. On the taller map of a
+    // narrow phone (Panels.map) a name of two words takes two lines, or one where that fits better
+    const { width: w, height: h } = map.viewBox.baseVal, nodes = [...map.querySelectorAll('.node')], texts = nodes.map(n => n.querySelector('.node-lbl'));
+    const size = Math.max(12, Math.ceil(120 * w / (map.clientWidth || map.getBoundingClientRect().width)) / 10), tall = h > w / 2;
+    const set = (t, lines) => { t.innerHTML = lines.length < 2 ? esc(lines[0]) : lines.map((s, i) => `<tspan x="${t.getAttribute('x')}" dy="${i ? '1.1em' : 0}">${esc(s)}</tspan>`).join(''); };
+    const items = nodes.map((n, i) => {
+      const t = texts[i], c = n.querySelector('.halo'), d = n.querySelector('.disc'), x = +c.getAttribute('cx'), y = +c.getAttribute('cy'), gap = +d.getAttribute('r') + 5, over = +t.getAttribute('y') < y;
+      const name = t.dataset.name || (t.dataset.name = t.textContent), words = name.split(' ');
+      t.removeAttribute('transform'); t.style.fontSize = size + 'px';
+      const as = lines => { set(t, lines); const b = t.getBBox(); return { lines, box: b, bw: b.width, bh: b.height, bt: over ? y - gap - b.height : y + gap }; };
+      const one = as([name]); let two = null;
+      if (tall && words.length > 1) { let k = 1, long = Infinity; for (let j = 1; j < words.length; j++) { const l = Math.max(words.slice(0, j).join(' ').length, words.slice(j).join(' ').length); if (l < long) { long = l; k = j; } } two = as([words.slice(0, k).join(' '), words.slice(k).join(' ')]); }
+      return { x, y, r: +c.getAttribute('r'), far: tall ? size : 0, ...(two || one), ...(two ? { one } : {}) };
+    });
+    placeLabels(w, h, items, 1).forEach((o, i) => { const s = o.one ? items[i].one : items[i], dx = o.left - s.box.x, dy = o.top - s.box.y; set(texts[i], s.lines); if (Math.abs(dx) > .01 || Math.abs(dy) > .01) texts[i].setAttribute('transform', `translate(${dx.toFixed(2)} ${dy.toFixed(2)})`); });
+    return;
+  }
+  const nodes = [...map.querySelectorAll('.col-node')], name = n => n.querySelector('.col-node-name'), pips = n => n.querySelector('.col-pips');
+  for (const n of nodes) { n.classList.remove('up', 'one'); name(n).style.transform = pips(n).style.transform = ''; }
+  const size = n => { const a = name(n), p = pips(n); return { bw: Math.max(a.offsetWidth, p.offsetWidth), bh: p.offsetTop + p.offsetHeight - a.offsetTop }; };
+  const items = nodes.map(n => ({ x: n.offsetLeft, y: n.offsetTop, r: n.querySelector('.col-node-art').offsetHeight / 2, ...size(n), bt: n.offsetTop - 24 + name(n).offsetTop }));
+  for (const n of nodes) n.classList.add('one');
+  nodes.forEach((n, i) => { const s = size(n); if (s.bh < items[i].bh) items[i].one = s; });
+  placeLabels(map.clientWidth, map.clientHeight, items).forEach((o, i) => { const n = nodes[i], dx = o.left - (items[i].x - o.bw / 2); n.classList.toggle('up', o.up); n.classList.toggle('one', o.one); if (Math.abs(dx) > .5) name(n).style.transform = pips(n).style.transform = `translateX(${dx.toFixed(1)}px)`; });
 }
 
 const TIER_WORDS = ['bronze', 'silver', 'gold'];
@@ -1185,7 +1204,7 @@ const Panels = {
       if (!picked) picked = active.def.id;
       const owned = rows.filter(r => r.status === 'active' || r.status === 'owned').length;
       F.setSub(`${owned} of ${rows.length} sectors ${MID} ${esc(active.def.name)} active`);
-      const W = 400, H = 200, HALO = innerWidth < 340 ? 34 : innerWidth < 375 ? 32 : 26;   // the halo is the touch area: 44 px on the narrowest phones too
+      const W = 400, H = innerWidth < 400 ? 270 : 200, HALO = innerWidth < 340 ? 34 : innerWidth < 400 ? 32 : 26;   // the halo is the touch area: 44 px on a narrow phone too, whatever the name's width
       let svg = `<svg class="galaxy" viewBox="0 0 ${W} ${H}" width="100%" aria-label="Galaxy map" role="group">`;
       // routes
       for (let i = 0; i < rows.length - 1 && i < NODE.length - 1; i++) {
@@ -1235,7 +1254,7 @@ const Panels = {
         if (def.unlock && def.unlock.pass) card += `<button type="button" class="btn big am" data-act="store">${icon('store', 16)}<span>Sector Pass</span></button>`;
       }
       card += `</div></div>`;
-      if (paint(F.body, `<div class="galaxy-wrap">${svg}</div>${card}`, sig, 'map')) fitMapLabels(F.body.querySelector('.galaxy'));
+      if (paint(F.body, `<div class="galaxy-wrap">${svg}</div>${card}`, sig, 'map')) fitMapLabels(F.body, '.galaxy');
     };
     // what only this region can build, owned or not; the button only where its screen is open already (the ladder's word)
     const onlyHere = (id, owned) => {
