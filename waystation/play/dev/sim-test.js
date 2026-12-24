@@ -3856,6 +3856,10 @@ function testMapLabels() {
   const e = place(W, H, tight); check('a name in a narrow gap goes onto one line', inside(tight, e) && clear(tight, e) && e[0].one, e);
   const two = [item(150, 100, 84), item(190, 100, 84)], g = place(W, H, two), apart = (p, q) => p.left + p.bw <= q.left || q.left + q.bw <= p.left || p.top + p.bh <= q.top || q.top + q.bh <= p.top;
   check('two names that would lie on each other are parted', two[0].x + 42 > two[1].x - 42 && apart(g[0], g[1]) && inside(two, g), g);
+  // QA 23 Dec: two names 3 px apart read as one line (Egypt's outposts, Greece's Map)
+  const gap = (p, q) => Math.max(q.left - p.left - p.bw, p.left - q.left - q.bw), tall = (p, q) => Math.max(q.top - p.top - p.bh, p.top - q.top - q.bh);
+  const row = [item(100, 100, 84, 14), item(187, 100, 84, 14)], r = place(W, H, row);
+  check('two names 3 px apart side by side are set apart', row[1].x - row[0].x - 84 === 3 && (gap(r[0], r[1]) >= 6 || tall(r[0], r[1]) >= 2) && inside(row, r) && clear(row, r), r);
   check('a map with no names gives an empty list', Array.isArray(place(W, H, [])) && place(W, H, []).length === 0);
   const slim = [item(35, 100, 84)], n = place(70, H, slim);
   check('a map narrower than a name shows the name from its start', n.length === 1 && n[0].left === 3 && n[0].bw === 84 && Number.isFinite(n[0].top), n);

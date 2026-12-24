@@ -363,7 +363,8 @@ function tickTimers(root, meta) {
 // inside: it slides along the edge, goes to the other side of its place or onto one line, and stays off the other places
 // (their round tap areas) and the other names. w, h: the map; an item: x, y its place, r its tap area's radius, its name's
 // size bw, bh, its usual top bt and, where it can be set on one line, that size (one: { bw, bh }, with a top bt of its own
-// for a name that usually stands over its place) and how much farther from its place it may stand (far). It gives { left,
+// for a name that usually stands over its place) and how much farther from its place it may stand (far). Two names keep a
+// small gap (8 to the side, 3 up and down) where the map allows it, or they read as one line. It gives { left,
 // top, bw, bh, up, one } for each: up = on the other side than usual, one = on one line. A name with room is not moved.
 function placeLabels(w, h, items, m = 3) {
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v)), over = (a, b) => Math.max(0, Math.min(a.left + a.bw, b.left + b.bw) - Math.max(a.left, b.left)) * Math.max(0, Math.min(a.top + a.bh, b.top + b.bh) - Math.max(a.top, b.top));
@@ -374,7 +375,8 @@ function placeLabels(w, h, items, m = 3) {
   const cost = (i, o) => {
     const home = at(items[i], 0, false, o.one);
     let c = Math.abs(o.left - home.left) * .05 + o.off * .2 + (o.up ? 4 : 0) + (o.one ? 3 : 0) + (o.top < m || o.top + o.bh > h - m ? 1e6 : 0);
-    items.forEach((q, k) => { if (k !== i) c += 300 * into(o, q) + 10 * over(o, out[k]); });
+    const near = { left: o.left - 8, top: o.top - 3, bw: o.bw + 16, bh: o.bh + 6 };
+    items.forEach((q, k) => { if (k !== i) c += 300 * into(o, q) + 10 * over(o, out[k]) + over(near, out[k]); });
     return c;
   };
   for (let pass = 0; pass < 4; pass++) {
@@ -406,6 +408,8 @@ function fitMapLabels(body, sel) {
   if (w.ro) { w.ro.disconnect(); if (map) w.ro.observe(map); }
   placeMapNames(map);
 }
+// the panel is closing: its watcher goes with it (the letters' arrival may still call placeMapNames, with no map)
+function dropMapLabels(body) { const w = MAP_WATCH.get(body); if (!w) return; if (w.ro) w.ro.disconnect(); w.map = null; MAP_WATCH.delete(body); }
 function placeMapNames(map) {
   if (!map || !map.isConnected || !map.getBoundingClientRect().width) return;
   if (map.viewBox) {
@@ -501,7 +505,8 @@ function frame(host, spec, ctx) {
   // the town look (town polish, 2026-12-10): every panel's title sits on a plate with its own crest and every tab carries an
   // icon over its word; the Battle panel draws its own (battle-panel.js adds .bt-panel; style.css btq)
   const own = spec.id !== 'battle', tabIc = t => own ? `<span class="ptab-ic" aria-hidden="true">${icon(t.icon || PTAB_ICON[t.id] || def.icon || 'award', 16)}</span>` : '';
-  const tabs = spec.tabs ? `<div class="panel-tabs" role="tablist">${spec.tabs.map(t => `<button type="button" role="tab" class="ptab${t.id === spec.tab ? ' active' : ''}" data-tab="${t.id}" aria-selected="${t.id === spec.tab}">${tabIc(t)}${esc(t.label)}${t.badge ? `<span class="ptab-badge">${t.badge}</span>` : ''}</button>`).join('')}</div>` : '';
+  const strip = (list, tab) => `<div class="panel-tabs" role="tablist">${list.map(t => `<button type="button" role="tab" class="ptab${t.id === tab ? ' active' : ''}" data-tab="${t.id}" aria-selected="${t.id === tab}">${tabIc(t)}${esc(t.label)}${t.badge ? `<span class="ptab-badge">${t.badge}</span>` : ''}</button>`).join('')}</div>`;
+  const tabs = spec.tabs ? strip(spec.tabs, spec.tab) : '';
   host.classList.remove('bt-panel');   // the Battle panel's own look must not stay on the panel opened after it
   host.innerHTML = `<i class="spine"></i><header class="panel-head"><div class="panel-head-main">${own ? `<span class="panel-crest" aria-hidden="true">${icon(def.icon || spec.icon || 'award', 22)}</span>` : ''}<h2 class="panel-title">${esc(spec.title)}</h2><div class="panel-sub micro">${subWrap(spec.sub || '')}</div></div>` +
     `<button type="button" class="btn icon ghost panel-close" title="Close (Esc)" aria-label="Close panel">${icon('close', 16)}</button></header>${tabs}<div class="panel-body" tabindex="0"></div>${spec.foot ? '<footer class="panel-foot"></footer>' : ''}`;
@@ -510,6 +515,8 @@ function frame(host, spec, ctx) {
   return {
     body, foot, sub: host.querySelector('.panel-sub'), tabs: host.querySelector('.panel-tabs'),
     setSub(html) { const s = host.querySelector('.panel-sub'); html = subWrap(html); if (s && s.innerHTML !== html) s.innerHTML = html; },
+    // a panel that opened without tabs gets its strip while it stays open (Expeditions, when colonies unlock)
+    addTabs(list, tab) { if (this.tabs) return; body.insertAdjacentHTML('beforebegin', strip(list, tab)); this.tabs = host.querySelector('.panel-tabs'); },
     setTab(id) { for (const b of $$('.ptab', host)) { const on = b.dataset.tab === id; b.classList.toggle('active', on); b.setAttribute('aria-selected', String(on)); } },
   };
 }
@@ -1131,11 +1138,15 @@ const Panels = {
 
   // ---------------------------------------------------------- Expeditions (4.6, 5.2)
   expeditions(host, ctx) {
-    /*col:tabs*/ const col = typeof Colonies !== 'undefined' && Colonies.on && (typeof Colonies.unlocked !== 'function' || Colonies.unlocked()) && typeof ColonyPanel !== 'undefined';   // a Colonies tab (ui/colonies.js), only once colonies are open (the unlock ladder: no locked tab)
-    let tab = 'voyages';
+    /*col:tabs*/ const colOpen = () => typeof Colonies !== 'undefined' && Colonies.on && (typeof Colonies.unlocked !== 'function' || Colonies.unlocked()) && typeof ColonyPanel !== 'undefined';   // a Colonies tab (ui/colonies.js), only once colonies are open (the unlock ladder: no locked tab)
+    let col = colOpen(), tab = 'voyages';
     const F = frame(host, { id: 'expeditions', title: 'Expeditions', sub: '', tabs: col ? ColonyPanel.tabs() : null, tab }, ctx), sig = {};
+    const wireTabs = () => { if (F.tabs) F.tabs.addEventListener('click', e => { const b = e.target.closest('.ptab'); if (b) { setTab(b.dataset.tab); ctx.sound.click(); } }); };
+    // colonies unlocked while this panel is open: the tabs come at once, but never under a finger that is down (the strip moves the list)
+    const addCol = () => { if (col || Hands.down || !colOpen()) return; col = true; F.addTabs(ColonyPanel.tabs(), tab); wireTabs(); };
     const render = () => {
       const s = ctx.state(); if (!s) return;
+      addCol();
       if (col && tab === 'colonies') { ColonyPanel.render(F, ctx, sig); return; }   /*col:render*/
       if (col) ColonyPanel.badge(F);
       const T = Sim.totals(), slots = ctx.meta.slots(), list = ctx.meta.expeditions().filter(x => x.status !== 'claimed');
@@ -1185,10 +1196,10 @@ const Panels = {
       else if (act === 'debrief') ctx.ui.debrief(b.dataset.exp, b);
       else if (act === 'instant') ctx.ui.instantReturn(b.dataset.exp);
     });
-    /*col:tab*/ const setTab = id => { tab = col && id === 'colonies' ? 'colonies' : 'voyages'; F.setTab(tab); render(); };
-    if (F.tabs) F.tabs.addEventListener('click', e => { const b = e.target.closest('.ptab'); if (b) { setTab(b.dataset.tab); ctx.sound.click(); } });
+    /*col:tab*/ const setTab = id => { addCol(); tab = col && id === 'colonies' ? 'colonies' : 'voyages'; F.setTab(tab); render(); };
+    wireTabs();
     render();
-    return { update() { tickTimers(F.body, ctx.meta); render(); }, destroy() { }, setTab };
+    return { update() { tickTimers(F.body, ctx.meta); render(); }, destroy() { dropMapLabels(F.body); }, setTab };
   },
 
   // ---------------------------------------------------------- Map (4.5, 5.2): SVG constellation + sector card
@@ -1301,7 +1312,7 @@ const Panels = {
     });
     F.body.addEventListener('keydown', e => { const n = e.target.closest && e.target.closest('.node[data-sector]'); if (n && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); picked = n.dataset.sector; sig.map = ''; render(); } });
     render();
-    return { update: render, destroy() { }, pick(id) { picked = id; sig.map = ''; render(); } };
+    return { update: render, destroy() { dropMapLabels(F.body); }, pick(id) { picked = id; sig.map = ''; render(); } };
   },
 
   // ---------------------------------------------------------- Missions (4.7, 5.2)
