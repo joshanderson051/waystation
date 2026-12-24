@@ -593,6 +593,15 @@ const EngineStage = (() => {
     A.total += list.length;
     return Promise.all(list.map(u => loadTexture(u).then(t => { A.done++; settleLater(); return t; })));
   }
+  // Lets a loaded picture go (a region's ground on a phone, once the player has left it). Nothing may still show it.
+  function unloadTexture(url) {
+    if (!url || A.pending.has(url)) return;
+    if (A.textures.get(url) === null) A.textures.delete(url);   // it never came in: stop asking, and ask afresh next time
+    if (!A.textures.get(url)) return;
+    A.textures.delete(url);
+    const key = A.keys.get(url) || url; A.keys.delete(url);
+    drop(key);
+  }
   // `later`: pictures nothing on the first screen shows. They are fetched once everything counted toward Engine.loading is
   // in (or after 20 s, the title's own give-up), four at a time, so they do not share the connection with what the start
   // button waits for. A layer that needs one sooner asks with `load` as always and gets it at once.
@@ -620,7 +629,7 @@ const EngineStage = (() => {
     get active() { return hasPack(); },
     get loading() { return { done: A.done, total: A.total, pct: A.total ? Math.round(100 * A.done / A.total) : 100 }; },
     get laterLeft() { return A.queue.length + A.running; },   // pictures still to come in the background
-    url: packUrl, ids: packIds, sheet, texture, load: loadTexture, preload, later, soon, frame: frameTexture,
+    url: packUrl, ids: packIds, sheet, texture, load: loadTexture, unload: unloadTexture, preload, later, soon, frame: frameTexture,
   };
 
   // Zoom band for a camera zoom: the bake scale (>= zoom) so sprites are never upscaled.
