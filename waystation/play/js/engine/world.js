@@ -192,6 +192,11 @@ const EngineWorld = (() => {
     ART_BOX.set(tex.source, b);
     return b;
   }
+  // a building's picture without its moving part (engine/motion.js) stands exactly where the whole picture stood
+  function sameBox(tex, whole) {
+    const b = tex && tex.source && whole && artBox(whole); if (!b) return;
+    const k = tex.width / b.W; ART_BOX.set(tex.source, k === 1 ? b : { x0: b.x0 * k, y0: b.y0 * k, x1: b.x1 * k, y1: b.y1 * k, w: b.w * k, h: b.h * k, W: tex.width, H: tex.height, mask: b.mask, N: b.N });
+  }
   // scale and anchor that stand a texture's footprint on a cell (world px per texture px; anchor in 0..1)
   function standGeom(tex, id, lvl) {
     const b = artBox(tex); if (!b) return null;
@@ -1408,6 +1413,7 @@ const EngineWorld = (() => {
       if (building) { alpha = 0.35; tint = TINT_BUILDING; }
       else if (!powered) { alpha = 0.7; tint = TINT_OVERDRAW; }
       rec.mini.alpha = alpha * artK; rec.mini.tint = tint;
+      if (rec.artState === 'art' && typeof EngineMotion !== 'undefined') EngineMotion.follow(rec.mini, rec.artUrl, rec.packId);   // its flags, wheels, water
       rec.plate.alpha = alpha * (1 - artK); rec.plate.tint = tint;
       rec.shadow.alpha = building ? 0.11 : 0.27;
       // glow: one soft additive light per module; the reactor breathes with its load; dark while building
@@ -1558,7 +1564,7 @@ const EngineWorld = (() => {
   }
 
   return {
-    init, update, rebuild, thumbnail, tube: tubeTexture, standGeom,   /*bt:geom*/ // standGeom: engine/battle-town.js stands a piece's picture as a module's
+    init, update, rebuild, thumbnail, tube: tubeTexture, standGeom, sameBox,   /*bt:geom*/ // standGeom: engine/battle-town.js stands a piece's picture as a module's
     cellAt, cellCentre, cellBounds, occupied, bankAt, readyBanksNear, isScaffold, pathToStorage, nearModule, inPlot, ringOf,
     onBuilt, onDemolished, onBuildDone, onUpgrade, onHopper, onPlot,
     setLivery, get livery() { return livery(); },                      // A5
