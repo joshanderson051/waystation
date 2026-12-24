@@ -136,7 +136,10 @@ const BATTLE = {
       'Captain Soren Vos', 'Commander Ada Kaufmann', 'Station Master Iker Solano', 'Captain Noor Haddad', 'Commander Levi Strand', 'Captain Mira Castell',
       'Overseer Tomas Reyes', 'Commander Zara Quinn', 'Captain Elias Brandt', 'Station Master Juno Achebe', 'Captain Felix Moreau', 'Commander Hana Sato',
       'Overseer Bram Holt', 'Captain Talia Ferro', 'Commander Oskar Nyberg', 'Captain Priya Raman', 'Station Master Dario Lenz', 'Commander Ilse Varn',
-      'Captain Rafe Okoro', 'Overseer Selma Kade', 'Commander Anton Marek', 'Captain Lina Bakker', 'Station Master Cyrus Vale', 'Commander Esme Dray'],
+      'Captain Rafe Okoro', 'Overseer Selma Kade', 'Commander Anton Marek', 'Captain Lina Bakker', 'Station Master Cyrus Vale', 'Commander Esme Dray',
+      'Captain Ondine Pryce', 'Commander Tobin Eskola', 'Station Master Nils Abara', 'Captain Renzo Palmgren', 'Overseer Marit Oduya', 'Commander Leila Torvund',
+      'Captain Sunniva Cole', 'Overseer Hollis Tane', 'Commander Paz Winther', 'Station Master Edda Mirza', 'Captain Kofi Brennick', 'Commander Joss Ekwall',
+      'Overseer Corin Mbeya', 'Captain Anouk Delmar'],
   },
   // the outpost (BATTLES.md section 21; js/fort.js): the battle base apart from the station. Names only; its buildings wear
   // these module pictures (the keep is the hub, the barracks a habitat, the storehouse a warehouse, the watch post security)
