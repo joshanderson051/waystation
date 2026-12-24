@@ -319,13 +319,17 @@ const EngineStage = (() => {
       return t;
     };
   }
-  // After a resize (a phone turned, the address bar gone) the buffers of the old size would never be asked for again.
-  function dropFitted() {
+  // After a resize (a phone turned, the address bar gone) the buffers of the old size would never be asked for again:
+  // they take the new size, Pixi's own way. They are not destroyed, because a filter may still hold them.
+  function refit() {
     if (!fitted) return;
-    const keep = 'fit|' + S.canvas.width + 'x' + S.canvas.height;
+    const cw = S.canvas.width, ch = S.canvas.height, now = 'fit|' + cw + 'x' + ch;
     for (const key in fitted._texturePool) {
-      if (!key.startsWith('fit|') || key === keep || key === keep + '|aa') continue;
-      for (const t of fitted._texturePool[key].splice(0)) { delete fitted._poolKeyHash[t.uid]; destroyTexture(t); }
+      const to = now + (key.endsWith('|aa') ? '|aa' : '');
+      if (!key.startsWith('fit|') || key === to) continue;
+      const pool = fitted._texturePool[to] || (fitted._texturePool[to] = []);
+      for (const t of fitted._texturePool[key].splice(0)) { t.source.resize(cw, ch, 1); fitted._poolKeyHash[t.uid] = to; pool.push(t); }
+      delete fitted._texturePool[key];
     }
   }
 
@@ -390,7 +394,7 @@ const EngineStage = (() => {
     else onResized(w, h);
   }
   function onResized(w, h) {
-    dropFitted();
+    refit();
     S.w = Math.max(1, w); S.h = Math.max(1, h);
     for (const fn of S.resizeListeners) { try { fn(S.w, S.h); } catch (e) { reportError('resize', e); } }
   }
