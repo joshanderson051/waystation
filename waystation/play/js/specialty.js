@@ -60,11 +60,13 @@ const Specialty = (() => {
   const fill = (t, o) => String(t || '').replace(/\{(\w+)\}/g, (m, k) => (o[k] != null ? o[k] : m));
   // the specialties this game has: a known sector, a kind, a name and one to five parts (the resort's entry only points at Tourism)
   const SPEC = {}, ORDER = [];
+  // a part's own photograph (pack id spec_<part>) takes the place of the building it borrowed; `like` keeps the price
+  const ownPic = a => { const id = 'spec_' + a.id, g = typeof ARTPACK !== 'undefined' && ARTPACK && ARTPACK.groups && ARTPACK.groups.modules; return g && Array.isArray(g.ids) && g.ids.includes(id) ? Object.assign({}, a, { like: a.like || a.art, art: id }) : a; };
   const sectorIds = typeof SECTOR_ORDER !== 'undefined' && Array.isArray(SECTOR_ORDER) ? SECTOR_ORDER : Object.keys(typeof SECTORS !== 'undefined' ? SECTORS : {});
   for (const sid of sectorIds) {
     const x = D.sectors[sid]; if (!isObj(x) || typeof x.kind !== 'string' || typeof SECTORS === 'undefined' || !SECTORS[sid]) continue;
     if (x.kind === 'resort') { SPEC[sid] = { id: sid, kind: 'resort', name: x.name || '', resort: true }; ORDER.push(sid); continue; }
-    const parts = (Array.isArray(x.parts) ? x.parts : []).filter(a => a && typeof a.id === 'string' && typeof a.name === 'string').slice(0, 5);
+    const parts = (Array.isArray(x.parts) ? x.parts : []).filter(a => a && typeof a.id === 'string' && typeof a.name === 'string').slice(0, 5).map(ownPic);
     if (!parts.length || typeof x.name !== 'string') continue;
     const by = {}; for (const a of parts) by[a.id] = a;
     const share = Math.max(0, Math.min(0.2, num(x.share, 0.05)));

@@ -126,7 +126,7 @@ const Ladder = (() => {
   // everything release 1221 let it see (rules1221), whether or not that file has loaded yet
   function state(p, t) {
     p = p || profile(); if (!p) return null;
-    if (isObj(p.ladder) && p.ladder.v === 1 && isObj(p.ladder.shown)) return p.ladder;
+    if (isObj(p.ladder) && p.ladder.v === 1 && isObj(p.ladder.shown)) { if (!isObj(p.ladder.fresh)) p.ladder.fresh = {}; return p.ladder; }   // a damaged save keeps what it was shown
     t = t || now();
     const fresh = !(Number(p.createdAt) > 0) || t - Number(p.createdAt) < 15 * 60e3;
     const L = { v: 1, n: fresh ? 1 : 2, at: t, shown: {}, fresh: {}, rev: 0, revAt: 0, hold: 0 };

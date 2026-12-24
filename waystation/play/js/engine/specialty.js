@@ -17,6 +17,7 @@ const EngineSpecialty = (() => {
   const ST = EngineStage, CELL = ST.CELL;
   const LANDING = [0, 0], SLOTS = [[-1, 0], [1, 0], [0, -1], [-1, -1], [1, -1]];
   const depthZ = d => Math.round(d * 100);
+  const GROUND = typeof GAME_THEME !== 'undefined' && GAME_THEME && !!GAME_THEME.ground;   // carts keep to the ground, tugs drift in an arc
   const S = { on: false, deck: null, side: null, glow: null, sign: null, recs: [], key: '', anchor: null, cells: new Set(), bridge: null, look: null, sector: '',
     fx: null, haulers: [], sparks: [], lastCheck: 0, kind: '', drillAt: null, good: false, full: false };
   const worksOf = () => { try { return typeof Specialty !== 'undefined' && Specialty.on ? Specialty.works() : null; } catch (e) { return null; } };
@@ -52,7 +53,19 @@ const EngineSpecialty = (() => {
     if (S.side) { S.side.clear(); S.side.visible = false; }
     if (S.glow) S.glow.alpha = 0;
     if (S.fx) S.fx.clear();
-    S.haulers = []; S.sparks = [];
+    for (const sp of S.tugs || []) sp.destroy();
+    S.haulers = []; S.sparks = []; S.tugs = [];
+  }
+  // the haulers' photograph (pack id spec_ore_tug, a tug with its rock), once the pack has it; nothing until then, a drawn one looks like a stray blob
+  let tugUrl = null;   // asked for once; read every frame
+  function tugTex() {
+    if (!tugUrl) { const ids = ST.assets.ids('modules'); if (!ids || !ids.includes('spec_ore_tug')) return null; tugUrl = ST.assets.url('modules', 'spec_ore_tug', 256); ST.assets.load(tugUrl); }
+    return ST.assets.texture(tugUrl);
+  }
+  function tugSprite(i) {
+    if (!S.tugs) S.tugs = [];
+    if (!S.tugs[i]) { const sp = new PIXI.Sprite(); sp.anchor.set(0.5); sp.eventMode = 'none'; sp.zIndex = S.fx.zIndex; S.fx.parent.addChild(sp); S.tugs[i] = sp; }
+    return S.tugs[i];
   }
 
   function rebuild(w, s) {
@@ -137,7 +150,9 @@ const EngineSpecialty = (() => {
     const pill = new PIXI.Graphics().roundRect(-wTot / 2 - 7, -h - 2, wTot + 14, h + 4, 4).fill({ color: 0x04050A, alpha: 0.74 });
     S.sign = new PIXI.Container(); S.sign.eventMode = 'none'; S.sign.addChild(pill, name);
     const p = ST.ISO.centre(a.r, a.c);
-    S.sign.position.set(p.x, p.y - ST.ISO.HH * 0.9); S.sign.zIndex = depthZ(a.r + a.c + 1) + 50;
+    // under the deck's front corner, so it covers none of the buildings
+    const front = [...S.cells].map(k => k.split(',').map(Number)).reduce((m, x) => (x[0] + x[1] > m[0] + m[1] ? x : m)), fp = ST.ISO.centre(front[0], front[1]);
+    S.sign.position.set(fp.x, fp.y + ST.ISO.HH * 1.25 + h); S.sign.zIndex = 1e6 - 1;   // over cliffs and scenery, so the name always reads
     ST.layers.world.minis.addChild(S.sign);
     S.glow.texture = ST.glowTexture(w.good ? '#7EE2A8' : (L.glow || '#FFD9A0'), 32);
     S.glow.position.set(p.x, p.y); S.glow.scale.set(CELL * 1.4 / 64);
@@ -158,21 +173,17 @@ const EngineSpecialty = (() => {
   // the moving things: haulers (a tug and its rock, or a cart and its load) and drill sparks, drawn each frame in one Graphics
   function drawFx(t) {
     const g = S.fx; g.clear();
+    for (const sp of S.tugs || []) sp.visible = false;
     if (!S.anchor || S.kind !== 'mine' || !S.haulers.length) return;
     if (ST.reduced || ST.tier === 0) return;                   // reduced motion or the lowest tier: the works stand still
-    const I = ST.ISO, a = S.anchor, L = S.look || {};
+    const I = ST.ISO, a = S.anchor;
     const dest = I.centre(a.r, a.c - 1), start = I.centre(a.r - 3, a.c - 6);
-    const hull = color(L.hauler, 0xC9D2E0), rock = color(L.rock, 0x8A7F72), lamp = color(L.glow, 0xFFD9A0);
-    for (const h of S.haulers) {
+    const tug = tugTex();
+    if (tug) for (let n = 0; n < S.haulers.length; n++) {
+      const h = S.haulers[n];
       const k = ((t / 14000) + h.t0) % 1, e = k < 0.85 ? k / 0.85 : 1, fade = k < 0.08 ? k / 0.08 : k > 0.85 ? Math.max(0, 1 - (k - 0.85) / 0.15) : 1;
-      const x = start.x + (dest.x - start.x) * e, y = start.y + (dest.y - start.y) * e + Math.sin(e * Math.PI) * -18;
-      const dx = dest.x - start.x, dy = dest.y - start.y, len = Math.hypot(dx, dy) || 1, ux = dx / len, uy = dy / len;
-      // the load behind, on a line
-      const rx = x - ux * 16, ry = y - uy * 16;
-      g.moveTo(x - ux * 4, y - uy * 4).lineTo(rx + ux * 5, ry + uy * 5).stroke({ width: 1, color: hull, alpha: 0.5 * fade });
-      g.poly([rx - 6, ry - 2, rx - 3, ry - 6, rx + 3, ry - 6, rx + 6, ry - 1, rx + 3, ry + 4, rx - 4, ry + 4]).fill({ color: rock, alpha: 0.95 * fade });
-      g.roundRect(x - 5, y - 3, 10, 6, 2).fill({ color: hull, alpha: fade });
-      g.circle(x + ux * 5, y + uy * 5, 1.4).fill({ color: lamp, alpha: fade });
+      const x = start.x + (dest.x - start.x) * e, y = start.y + (dest.y - start.y) * e + Math.sin(e * Math.PI) * (GROUND ? 0 : -18);
+      const sp = tugSprite(n); sp.texture = tug; sp.scale.set((GROUND ? 34 : 44) / tug.width); sp.position.set(x, y); sp.alpha = fade; sp.visible = true;
     }
     // sparks at the drill: short bright dots, a few at a time, on a fixed rhythm (no Math.random)
     const d = S.drillAt; if (!d) return;

@@ -89,7 +89,7 @@ const Engine = (() => {
     }
     const fresh = known && standing.size <= 1 && ships === 0;   // a station that has only its hub and no ship yet
     const first = [], rest = [];
-    for (const id of (A.ids('modules') || [])) if (!id.includes('@')) (!known || standing.has(id) ? first : rest).push(A.url('modules', id, 512));   /*lv:preload*/ // level pictures load when a building needs them
+    for (const id of (A.ids('modules') || [])) if (!id.includes('@') && !id.startsWith('spec_')) (!known || standing.has(id) ? first : rest).push(A.url('modules', id, 512));   /*lv:preload*/ // level, specialty and resort pictures load when a building needs them
     const people = [];
     for (const id of ['crew', 'officer', 'dockworker', 'passenger_a', 'passenger_b', 'security', 'trader_alien']) { const sh = A.sheet(id); if (sh) people.push(sh.url); }
     (fresh ? rest : first).push(...people);
