@@ -1909,6 +1909,18 @@ const BATTLE_SRC = (() => {
   if (!files.every(x => fs.existsSync(x))) return null;
   return files.map(x => ({ f: path.basename(x), code: fs.readFileSync(x, 'utf8') }));
 })();
+// the seven worlds' name lists are checked by buildtheages tools/battle-validate.mjs, which does not read Port Solace's
+function testRivalNames() {
+  sec('Battles: the rival names');
+  const ctx = vm.createContext({ console });
+  vm.runInContext(fs.readFileSync(path.join(ROOT, 'battle-data.js'), 'utf8'), ctx, { filename: 'battle-data.js' });
+  const { towns, leaders } = vm.runInContext('BATTLE.rivals', ctx), low = a => a.map(n => n.toLowerCase());
+  const twice = a => a.filter((n, i) => a.indexOf(n) !== i);
+  const people = leaders.map(n => n.replace(/^(Commander|Captain|Overseer|Station Master) /, ''));
+  check('at least 60 stations and 40 leaders, as in the seven worlds', towns.length >= 60 && leaders.length >= 40, { towns: towns.length, leaders: leaders.length });
+  check('no rival name twice: stations, leaders, or one person under two ranks', !twice(low(towns.concat(leaders))).length && !twice(low(people)).length, twice(low(towns.concat(leaders, people))));
+  check('every leader has a rank, a first name and a surname, in 26 characters at most', leaders.every((n, i) => n !== people[i] && /^\S+ \S+$/.test(people[i]) && n.length <= 26), leaders.filter((n, i) => n === people[i] || !/^\S+ \S+$/.test(people[i]) || n.length > 26));
+}
 function testLiveOpsSprint() {
   sec('LiveOps 6. The sprint race: two hours against five computer towns, clock-safe, prizes capped');
   const W = liveWorld(), L = W.L, M = W.Meta, p = M.profile, tick = ms => { W.clock.now += ms; W.tickL(); };
@@ -3872,7 +3884,7 @@ function testMapLabels() {
 
 (async function main() {
   console.log(`Port Solace v2 sim-test  (${FILES.join(', ')})`);
-  const tests = [testNewProfileAndTutorial, testHoppers, testOffline, testExpeditions, testMissions, testDaily, testRanks, testSectors, testExportImportAndReset, testMigration, testV1Sim, testStore, testConvoyAndMisc, testShippedPreset, testPlots, testAchievements, testLiveries, testMigrateScript, testImportPage, testGifts, testTreasuryStore, testRecovery, testBattleModes, testFort];
+  const tests = [testNewProfileAndTutorial, testHoppers, testOffline, testExpeditions, testMissions, testDaily, testRanks, testSectors, testExportImportAndReset, testMigration, testV1Sim, testStore, testConvoyAndMisc, testShippedPreset, testPlots, testAchievements, testLiveries, testMigrateScript, testImportPage, testGifts, testTreasuryStore, testRecovery, testBattleModes, testFort, testRivalNames];
   tests.push(testColonies, testColonyDay, testColonyReview);
   tests.push(testPuzzle, testPuzzleCap, testColoniesV2);   // realms-1218: js/puzzle.js, colonies v2
   tests.push(testLiveOpsCalendar, testLiveOpsDays, testLiveOpsWeeks, testLiveOpsSeason, testLiveOpsCaps, testSeasonPass, testMedalShop, testPacks, testLiveOpsSprint);   // js/liveops.js
