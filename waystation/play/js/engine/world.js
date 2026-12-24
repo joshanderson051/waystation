@@ -520,7 +520,8 @@ const EngineWorld = (() => {
     const want = Packs.of(rec.r, rec.c) || '';
     if (want === (rec.packId || '') && rec.packUrl === rec.artUrl) { if (want) DRESS.touch(rec.artUrl, want); return; }
     const base = ST.assets.texture(rec.artUrl); if (!base) return;
-    const tex = want ? DRESS.texture(rec.artUrl, base, want) : base; if (!tex) return;
+    const tex = want ? DRESS.texture(rec.artUrl, base, want) : base;
+    if (!tex) { if (rec.packId) DRESS.touch(rec.packUrl, rec.packId); return; }   // what it still shows must not be let go
     rec.packId = want; rec.packUrl = rec.artUrl;
     rec.mini.texture = tex; rec.geom = standGeom(tex, rec.id, rec.lvl);
     if (rec.rise) rec.riseStep = -1;

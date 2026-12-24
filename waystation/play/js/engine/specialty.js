@@ -68,7 +68,7 @@ const EngineSpecialty = (() => {
   let walkUrl = null, walk = null;
   function walkFrames() {
     if (walk || !HAUL) return walk;
-    if (!walkUrl) { walkUrl = ARTPACK.base + 'motion/hauler.webp'; ST.assets.load(walkUrl); }
+    if (!walkUrl) { walkUrl = ARTPACK.base + 'motion/hauler.webp'; ST.assets.soon(walkUrl); }
     const t = ST.assets.texture(walkUrl); if (!t) return null;
     const w = t.width / 6, h = t.height / 4; walk = [];
     for (let i = 0; i < 24; i++) walk.push(new PIXI.Texture({ source: t.source, frame: new PIXI.Rectangle((i % 6) * w, Math.floor(i / 6) * h, w, h) }));
