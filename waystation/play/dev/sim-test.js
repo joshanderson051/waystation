@@ -176,12 +176,12 @@ function testHoppers() {
   const early = M.collectAll();
   check('collectAll is open before rank 3', early === 600 && M.hopper(hub.r, hub.c).bank === 0, early);
   M._addXP(900, 'test');
-  check('rank 3 reached (Harbourmaster)', M.rank.level === 3 && M.rank.title === 'Harbourmaster');
+  check(`rank 3 reached (${rankTitle(W, 3)})`, M.rank.level === 3 && M.rank.title === rankTitle(W, 3), M.rank.title);
   const all = M.collectAll();
   check('collectAll with every bank empty gathers nothing', all === 0, all);
   check('Meta.totalRate is the active station rate per real minute (rank 3: +2%)', Math.abs(M.totalRate() - 30.6) < 1e-6, M.totalRate());
   M.profile.rank.xp = 4500; M.profile.rank.level = 5;
-  check('Admiral of the Reach adds 5% to rates', near(M.hopper(dock.r, dock.c).rate, 21, 1e-9) && M.totalRate() === 31.5, M.hopper(dock.r, dock.c).rate);
+  check(`${rankTitle(W, 5)} adds 5% to rates`, near(M.hopper(dock.r, dock.c).rate, 21, 1e-9) && M.totalRate() === 31.5, M.hopper(dock.r, dock.c).rate);
   // demolish loses the bank
   W.advance(10 * MIN);
   const wh = W.placeNear('warehouse'); W.advance(20 * MIN);
@@ -325,7 +325,8 @@ function testMissions() {
   check('reading a transmission completes Incoming Transmission', !!rw, { tx: M.profile.stats.transmissions });
   check('tutorial paid 30 AM in total (20 + 30 = 50 on hand)', M.am === 50, M.am);
   const ms = M.missions();
-  check('the six original Commissioning missions claimed; Clear Your First Ring is now active', ms.filter(m => m.chapter === 'Commissioning' && m.id !== 'c_plot1').every(m => m.claimed) && active().includes('c_plot1'));
+  const first = ms.filter(m => m.chapter === firstChapter(W) && m.id !== 'c_plot1');
+  check(`the six original ${firstChapter(W)} missions claimed; Clear Your First Ring is now active`, first.length === 6 && first.every(m => m.claimed) && active().includes('c_plot1'), first.map(m => m.id));
   check('mission events: progress, complete and claimed all fired', W.events.some(e => e.evt === 'mission' && e.data.state === 'complete') && W.events.some(e => e.evt === 'mission' && e.data.state === 'claimed'));
   check('Trade and Reach chapters are open now', active().includes('t_fuel') && active().includes('k_quarters'));
   check('50 missions in 7 chapters (48 + the two plot missions)', W.MISSIONS.length === 50 && new Set(W.MISSIONS.map(m => m.chapter)).size === 7 && W.MISSIONS.some(m => m.id === 'c_plot1') && W.MISSIONS.some(m => m.id === 'w_plot4'));
@@ -385,19 +386,33 @@ function testDaily() {
   check('nextUp includes the daily timer at local midnight', M.nextUp().some(x => x.kind === 'daily' && x.endsAt > W.clock.now));
 }
 
+// The words the checks expect. Port Solace's are written out here. Run on a world's data (tools/release-gate.mjs and
+// validate-content.mjs set SIM_GAME) they are that world's own, and testWords looks at the list itself.
+const PS_RANKS = ['Ensign', 'Lieutenant', 'Harbourmaster', 'Commodore', 'Admiral of the Reach'];
+const simGame = () => (typeof SIM_GAME === 'string' && SIM_GAME) || '';
+const rankTitle = (W, n) => (simGame() ? W.RANKS[n - 1].title : PS_RANKS[n - 1]);
+const firstChapter = W => (simGame() ? W.MISSIONS.find(m => m.id === 'c_dock').chapter : 'Commissioning');
+function testWords() {
+  if (!simGame()) return;
+  sec(`7a. The words of ${simGame()}`);
+  const W = makeWorld({ seed: 9 }), titles = W.RANKS.map(r => r.title), only = ['Ensign', 'Lieutenant', 'Commodore', 'Admiral of the Reach'];   // a Harbourmaster is at home in Greece and Egypt too
+  check('ten rank titles, all there and all different', titles.length === 10 && titles.every(t => typeof t === 'string' && t.trim()) && new Set(titles).size === 10, titles);
+  check('no rank keeps a title of Port Solace', !titles.some(t => only.includes(t)), titles);
+  check('the first chapter of missions has a name of its own', !!firstChapter(W) && firstChapter(W) !== 'Commissioning', firstChapter(W));
+}
 function testRanks() {
   sec('7. Ranks: thresholds, AM grants, slots');
   const W = makeWorld({ seed: 9 });
   W.record('rank', 'am');
   const M = W.Meta; M.init();
-  check('rank 1 Ensign at 0 XP', M.rank.level === 1 && M.rank.title === 'Ensign' && M.rank.next === 300);
+  check(`rank 1 ${rankTitle(W, 1)} at 0 XP`, M.rank.level === 1 && M.rank.title === rankTitle(W, 1) && M.rank.next === 300);
   const am0 = M.am;
-  M._addXP(299, 'test'); check('299 XP still Ensign', M.rank.level === 1);
-  M._addXP(1, 'test'); check('300 XP -> Lieutenant, +20 AM', M.rank.level === 2 && M.am === am0 + 20);
-  M._addXP(600, 'test'); check('900 XP -> Harbourmaster, +30 AM, Collect All', M.rank.level === 3 && M.am === am0 + 50 && M.canCollectAll());
+  M._addXP(299, 'test'); check(`299 XP still ${rankTitle(W, 1)}`, M.rank.level === 1);
+  M._addXP(1, 'test'); check(`300 XP -> ${rankTitle(W, 2)}, +20 AM`, M.rank.level === 2 && M.am === am0 + 20);
+  M._addXP(600, 'test'); check(`900 XP -> ${rankTitle(W, 3)}, +30 AM, Collect All`, M.rank.level === 3 && M.am === am0 + 50 && M.canCollectAll());
   check('three mission slots below Commodore', M.missionSlots() === 3);
   M._addXP(1100, 'test'); check('2,000 XP -> Commodore, fourth mission slot', M.rank.level === 4 && M.missionSlots() === 4);
-  M._addXP(2500, 'test'); check('4,500 XP -> Admiral of the Reach', M.rank.level === 5 && M.rank.title === 'Admiral of the Reach');
+  M._addXP(2500, 'test'); check(`4,500 XP -> ${rankTitle(W, 5)}`, M.rank.level === 5 && M.rank.title === rankTitle(W, 5), M.rank.title);
   M._addXP(3000, 'test'); check('7,500 XP -> rank 6 (+3,000 per rank)', M.rank.level === 6);
   check('rank events fired for each promotion', W.count('rank') === 5);
   check('rank.pct within 0..1', M.rank.pct >= 0 && M.rank.pct <= 1);
@@ -727,7 +742,7 @@ function testPlots() {
   const W2 = makeWorld({ seed: 26 }); W2.Meta.init(); W2.Meta.addCredits(5000, 'test');
   for (const id of ['c_dock', 'c_warehouse', 'c_solar', 'c_collect', 'c_serve3', 'c_transmission']) { W2.Meta.profile.missions.completed[id] = 1; W2.Meta.profile.missions.claimed[id] = 1; }
   W2.Meta.evalMissions(W2.clock.now, true);
-  check('Clear Your First Ring is the next Commissioning mission', W2.Meta.missions().find(m => m.id === 'c_plot1').active);
+  check(`Clear Your First Ring is the next ${firstChapter(W2)} mission`, W2.Meta.missions().find(m => m.id === 'c_plot1').active);
   W2.Meta.expandPlot(); W2.advance(15 * MIN); W2.advance(300);
   check('...and completes when ring 1 is cleared (+5 AM on claim)', W2.Meta.missions().find(m => m.id === 'c_plot1').claimable && W2.Meta.claimMission('c_plot1').am === 5);
   check('Room to Grow tracks ring 4 in Town', W2.MISSIONS.find(m => m.id === 'w_plot4').goal === 4 && W2.MISSIONS.find(m => m.id === 'w_plot4').chapter === 'Town');
@@ -3872,6 +3887,9 @@ function testMapLabels() {
   const gap = (p, q) => Math.max(q.left - p.left - p.bw, p.left - q.left - q.bw), tall = (p, q) => Math.max(q.top - p.top - p.bh, p.top - q.top - q.bh);
   const row = [item(100, 100, 84, 14), item(187, 100, 84, 14)], r = place(W, H, row);
   check('two names 3 px apart side by side are set apart', row[1].x - row[0].x - 84 === 3 && (gap(r[0], r[1]) >= 6 || tall(r[0], r[1]) >= 2) && inside(row, r) && clear(row, r), r);
+  // 24 Dec: on a 320 px phone the Map's picture is drawn smaller than its units, so the gap is asked for in pixels
+  const px = 1.5, small = [item(100, 100, 84, 14), item(190, 100, 84, 14)], s = place(W, H, small, 1, px), bw = gap(s[0], s[1]) / px, th = tall(s[0], s[1]) / px;
+  check('on a map drawn smaller than its units the gap is still 6 px beside or 2 px below on the screen', bw >= 6 || th >= 2, { bw, th, s });
   check('a map with no names gives an empty list', Array.isArray(place(W, H, [])) && place(W, H, []).length === 0);
   const slim = [item(35, 100, 84)], n = place(70, H, slim);
   check('a map narrower than a name shows the name from its start', n.length === 1 && n[0].left === 3 && n[0].bw === 84 && Number.isFinite(n[0].top), n);
@@ -3882,9 +3900,30 @@ function testMapLabels() {
   check('the same map gives the same names\' places every time', JSON.stringify(place(W, H, near)) === JSON.stringify(d));
 }
 
+// A tab that comes while its panel is open waits for a finger that is down (ui/panels.js Hands), but not for ever: a press
+// whose end was never heard counts for 10 s, for the redraw and for the Colonies tab alike
+function testHands() {
+  sec('A press that never ended does not hold the panel');
+  const src = fs.readFileSync(path.join(ROOT, 'ui', 'panels.js'), 'utf8').replace(/\r\n/g, '\n'), line = src.split('\n').find(l => l.startsWith('const Hands = '));
+  const Hands = vm.runInNewContext(line.replace(/\/\/.*$/, '') + ';Hands', { Date });
+  const none = Hands.held(); Hands.down = {}; Hands.at = Date.now(); const now = Hands.held(); Hands.at = Date.now() - 10001; const old = Hands.held();
+  check('held: no press no, a press now yes, one from over 10 s ago no', none === false && now === true && old === false, { none, now, old });
+  check('nothing in the panels reads a press without its age', !src.split('\n').some(l => /Hands\.down/.test(l) && !/Hands\.held\(\)|Hands\.down = |e\.pointerType === 'mouse'/.test(l)));
+}
+
+// Voyages and colonies: each world draws its own two icons (ui/format.js WORLD_ICONS), Port Solace keeps the rocket and the planet
+function testWorldIcons() {
+  sec('Icons: a boat or a wagon in the worlds, a rocket in Port Solace');
+  const src = fs.readFileSync(path.join(ROOT, 'ui', 'format.js'), 'utf8').replace(/\r\n/g, '\n'), from = src.indexOf('const UI_ICONS = '), to = src.indexOf('if (typeof ICONS', from), worlds = ['greece', 'rome', 'china', 'egypt', 'maya', 'oldwest', 'norse'];
+  const look = id => { const u = vm.runInNewContext(src.slice(from, to) + ';UI_ICONS', id ? { GAME_INFO: { id } } : {}); return [u.expeditions.d, u.planet.d]; };
+  const ps = look(''), all = worlds.flatMap(look);
+  check('Port Solace keeps its rocket and its ringed planet', ps[0].startsWith('M12 2.5c3 2.5') && ps[1].startsWith('M18 12a6 6'), ps);
+  check('the seven worlds have fourteen icons of their own, none of them Port Solace\'s', new Set(all).size === 14 && !all.some(d => ps.includes(d)) && all.every(d => /^M[-\d.\sA-Za-z]+$/.test(d)));
+}
+
 (async function main() {
   console.log(`Port Solace v2 sim-test  (${FILES.join(', ')})`);
-  const tests = [testNewProfileAndTutorial, testHoppers, testOffline, testExpeditions, testMissions, testDaily, testRanks, testSectors, testExportImportAndReset, testMigration, testV1Sim, testStore, testConvoyAndMisc, testShippedPreset, testPlots, testAchievements, testLiveries, testMigrateScript, testImportPage, testGifts, testTreasuryStore, testRecovery, testBattleModes, testFort, testRivalNames];
+  const tests = [testNewProfileAndTutorial, testHoppers, testOffline, testExpeditions, testMissions, testDaily, testWords, testRanks, testSectors, testExportImportAndReset, testMigration, testV1Sim, testStore, testConvoyAndMisc, testShippedPreset, testPlots, testAchievements, testLiveries, testMigrateScript, testImportPage, testGifts, testTreasuryStore, testRecovery, testBattleModes, testFort, testRivalNames];
   tests.push(testColonies, testColonyDay, testColonyReview);
   tests.push(testPuzzle, testPuzzleCap, testColoniesV2);   // realms-1218: js/puzzle.js, colonies v2
   tests.push(testLiveOpsCalendar, testLiveOpsDays, testLiveOpsWeeks, testLiveOpsSeason, testLiveOpsCaps, testSeasonPass, testMedalShop, testPacks, testLiveOpsSprint);   // js/liveops.js
@@ -3894,7 +3933,7 @@ function testMapLabels() {
   tests.push(testTourism);   // the resort (RESORT.md): js/tourism.js
   tests.push(testOnlyHere, testSpecialty, testAurelia);   // the sector specialties and the resort at Aurelia Gate (SPECIALTY.md): js/specialty.js, js/tourism.js
   tests.push(testColoniesV3);   // colonies-v3: lands, areas, specialties (COLONIES-V3.md)
-  tests.push(testSpecialsClock, testMapLabels);
+  tests.push(testSpecialsClock, testMapLabels, testHands, testWorldIcons);
   tests.push(testGrades);   // building levels 4 to 10 (LEVELS.md)
   for (const t of tests) {
     try { await t(); } catch (e) { results.fail++; results.failures.push(`${t.name}: threw ${e && e.stack}`); console.log(`  THREW ${e && e.stack}`); }

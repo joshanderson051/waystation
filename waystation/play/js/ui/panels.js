@@ -278,7 +278,7 @@ function sectorArt(id, def, size, cls = 'round') { return Art.img('sectors', id,
 //    what is in it unless the new HTML gives that box another value.
 // Hands also tells the HUD how the player is steering (hud.js onKey: Space on a control reached with Tab presses it;
 // Space after a mouse click is the pause key).
-const Hands = { down: null, at: 0, keys: false };
+const Hands = { down: null, at: 0, keys: false, held() { return !!this.down && Date.now() - this.at < 10000; } };   // held: a finger or button is down now (a press whose end was never heard counts for 10 s only)
 if (typeof document !== 'undefined' && document.addEventListener) {
   const up = () => { Hands.down = null; };
   document.addEventListener('pointerdown', e => { Hands.down = e.target; Hands.at = Date.now(); Hands.keys = false; }, true);
@@ -305,7 +305,7 @@ const ctlFind = (root, m) => {
 function paint(el, html, store, key, meta) {
   if (!el) return false;
   if (store[key] === html && store.__last === key) return false;   // same key and same HTML: nothing to do; a different key (tab) always repaints
-  if (Hands.down && Date.now() - Hands.at < 10000 && el.contains(Hands.down)) return false;   // a control in here is being pressed
+  if (Hands.held() && el.contains(Hands.down)) return false;   // a control in here is being pressed
   const first = store[key] == null, same = !first && store.__last === key;
   store[key] = html; store.__last = key;
   const scroll = el.scrollTop;
@@ -364,9 +364,11 @@ function tickTimers(root, meta) {
 // (their round tap areas) and the other names. w, h: the map; an item: x, y its place, r its tap area's radius, its name's
 // size bw, bh, its usual top bt and, where it can be set on one line, that size (one: { bw, bh }, with a top bt of its own
 // for a name that usually stands over its place) and how much farther from its place it may stand (far). Two names keep a
-// small gap (8 to the side, 3 up and down) where the map allows it, or they read as one line. It gives { left,
+// small gap (8 to the side, 3 up and down, in pixels of the screen: px is how many of the map's units one pixel is, on a map
+// drawn smaller than its units) where the map allows it, or they read as one line. It gives { left,
 // top, bw, bh, up, one } for each: up = on the other side than usual, one = on one line. A name with room is not moved.
-function placeLabels(w, h, items, m = 3) {
+function placeLabels(w, h, items, m = 3, px = 1) {
+  const gx = 8 * Math.max(1, px), gy = 3 * Math.max(1, px);
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v)), over = (a, b) => Math.max(0, Math.min(a.left + a.bw, b.left + b.bw) - Math.max(a.left, b.left)) * Math.max(0, Math.min(a.top + a.bh, b.top + b.bh) - Math.max(a.top, b.top));
   // how far a name reaches into a place's circle
   const into = (o, q) => Math.max(0, q.r - Math.hypot(q.x - clamp(q.x, o.left, o.left + o.bw), q.y - clamp(q.y, o.top, o.top + o.bh)));
@@ -375,7 +377,7 @@ function placeLabels(w, h, items, m = 3) {
   const cost = (i, o) => {
     const home = at(items[i], 0, false, o.one);
     let c = Math.abs(o.left - home.left) * .05 + o.off * .2 + (o.up ? 4 : 0) + (o.one ? 3 : 0) + (o.top < m || o.top + o.bh > h - m ? 1e6 : 0);
-    const near = { left: o.left - 8, top: o.top - 3, bw: o.bw + 16, bh: o.bh + 6 };
+    const near = { left: o.left - gx, top: o.top - gy, bw: o.bw + 2 * gx, bh: o.bh + 2 * gy };
     items.forEach((q, k) => { if (k !== i) c += 300 * into(o, q) + 10 * over(o, out[k]) + over(near, out[k]); });
     return c;
   };
@@ -416,7 +418,7 @@ function placeMapNames(map) {
     // the picture shrinks with the panel, its letters do not: 12 px on the screen at any width. On the taller map of a
     // narrow phone (Panels.map) a name of two words takes two lines, or one where that fits better
     const { width: w, height: h } = map.viewBox.baseVal, nodes = [...map.querySelectorAll('.node')], texts = nodes.map(n => n.querySelector('.node-lbl'));
-    const size = Math.max(12, Math.ceil(120 * w / (map.clientWidth || map.getBoundingClientRect().width)) / 10), tall = h > w / 2;
+    const px = w / (map.clientWidth || map.getBoundingClientRect().width), size = Math.max(12, Math.ceil(120 * px) / 10), tall = h > w / 2;
     const set = (t, lines) => { t.innerHTML = lines.length < 2 ? esc(lines[0]) : lines.map((s, i) => `<tspan x="${t.getAttribute('x')}" dy="${i ? '1.1em' : 0}">${esc(s)}</tspan>`).join(''); };
     const items = nodes.map((n, i) => {
       const t = texts[i], c = n.querySelector('.halo'), d = n.querySelector('.disc'), x = +c.getAttribute('cx'), y = +c.getAttribute('cy'), gap = +d.getAttribute('r') + 5, over = +t.getAttribute('y') < y;
@@ -427,7 +429,7 @@ function placeMapNames(map) {
       if (tall && words.length > 1) { let k = 1, long = Infinity; for (let j = 1; j < words.length; j++) { const l = Math.max(words.slice(0, j).join(' ').length, words.slice(j).join(' ').length); if (l < long) { long = l; k = j; } } two = as([words.slice(0, k).join(' '), words.slice(k).join(' ')]); }
       return { x, y, r: +c.getAttribute('r'), far: tall ? size : 0, ...(two || one), ...(two ? { one } : {}) };
     });
-    placeLabels(w, h, items, 1).forEach((o, i) => { const s = o.one ? items[i].one : items[i], dx = o.left - s.box.x, dy = o.top - s.box.y; set(texts[i], s.lines); if (Math.abs(dx) > .01 || Math.abs(dy) > .01) texts[i].setAttribute('transform', `translate(${dx.toFixed(2)} ${dy.toFixed(2)})`); });
+    placeLabels(w, h, items, 1, px).forEach((o, i) => { const s = o.one ? items[i].one : items[i], dx = o.left - s.box.x, dy = o.top - s.box.y; set(texts[i], s.lines); if (Math.abs(dx) > .01 || Math.abs(dy) > .01) texts[i].setAttribute('transform', `translate(${dx.toFixed(2)} ${dy.toFixed(2)})`); });
     return;
   }
   const nodes = [...map.querySelectorAll('.col-node')], name = n => n.querySelector('.col-node-name'), pips = n => n.querySelector('.col-pips');
@@ -1143,7 +1145,7 @@ const Panels = {
     const F = frame(host, { id: 'expeditions', title: 'Expeditions', sub: '', tabs: col ? ColonyPanel.tabs() : null, tab }, ctx), sig = {};
     const wireTabs = () => { if (F.tabs) F.tabs.addEventListener('click', e => { const b = e.target.closest('.ptab'); if (b) { setTab(b.dataset.tab); ctx.sound.click(); } }); };
     // colonies unlocked while this panel is open: the tabs come at once, but never under a finger that is down (the strip moves the list)
-    const addCol = () => { if (col || Hands.down || !colOpen()) return; col = true; F.addTabs(ColonyPanel.tabs(), tab); wireTabs(); };
+    const addCol = () => { if (col || Hands.held() || !colOpen()) return; col = true; F.addTabs(ColonyPanel.tabs(), tab); wireTabs(); };
     const render = () => {
       const s = ctx.state(); if (!s) return;
       addCol();

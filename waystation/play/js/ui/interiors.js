@@ -54,7 +54,7 @@ const Interiors = {
   },
 
   // "Deck 2 · Surgery" -> "Surgery"
-  _what(deck) { return String((deck && deck.name) || '').replace(/^\s*deck\s*\d+\s*[·:.–—-]\s*/i, ''); },
+  _what(deck) { return String((deck && deck.name) || '').replace(/^\s*(?:level|deck)\s*\d+\s*[·:.–—-]\s*/i, ''); },
 
   // Opens the sheet for a module at its level (1 to 3): level 1 shows deck 1, level 2 decks 1 and 2, level 3 all three.
   open(id, level) {
