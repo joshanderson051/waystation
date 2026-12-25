@@ -73,6 +73,46 @@ const UI_ICONS = {
   menu:        { d: 'M4 7h16 M4 12h16 M4 17h16' },
   more:        { d: 'M4 4h6.5v6.5H4Z M13.5 4H20v6.5h-6.5Z M4 13.5h6.5V20H4Z M13.5 13.5H20V20h-6.5Z' },
 };
+// A world's own voyages (expeditions) and colonies (planet) icons, in the same grammar, in place of the rocket and the
+// ringed planet, which are Port Solace's (it has no GAME_INFO and keeps them)
+const WORLD_ICONS = {
+  // a galley, a temple
+  greece: {
+    expeditions: { d: 'M2.5 14h16l2.5-2.5c.5 4.5-1.5 7-5 7H7.5c-2.5 0-4.2-1.5-5-4.5Z M11 14V3.5 M6.5 5h9v6h-9Z M8.5 18.5 7 21 M12.5 18.5 11 21 M16.5 18.5 15 21' },
+    planet:      { d: 'M3 8.5 12 3.5l9 5Z M6.5 8.5v9 M10.2 8.5v9 M13.8 8.5v9 M17.5 8.5v9 M5 17.5h14 M3.5 20h17' },
+  },
+  // a merchantman, a town gate
+  rome: {
+    expeditions: { d: 'M3 14.5h17c-.5 3.5-2.5 5.5-6 5.5H9c-3.5 0-5.5-2-6-5.5Z M20 14.5c1.7-1 1.7-3 .2-3.7 M11.5 14.5V3 M6 7.5h11l-1.5 4.5h-8Z M8 7.5 11.5 3.5 15 7.5' },
+    planet:      { d: 'M3.5 20V5h17v15h-5v-5.5a3.5 3.5 0 0 0-7 0V20Z M3.5 8.5h17' },
+  },
+  // a junk, a pagoda
+  china: {
+    expeditions: { d: 'M2.5 14.5 5 20h13.5l3-7-4 1.5Z M11 14.5V3 M11 3.5c4 .5 6.5 3 7 7.5h-7 M11 6h5 M11 8.5h6.5 M8 6.5V11H4.5C4.8 8.8 6 7.3 8 6.5Z' },
+    planet:      { d: 'M12 2.5v2 M7 8.5c2.5-.7 4-2 5-4 1 2 2.5 3.3 5 4Z M5 14.5c2.5-.8 3.7-2.5 4-6h6c.3 3.5 1.5 5.2 4 6Z M7 14.5v6 M17 14.5v6 M10.3 20.5v-3h3.4v3 M4 20.5h16' },
+  },
+  // a river boat, pyramids
+  egypt: {
+    expeditions: { d: 'M2 11.5c1 5.5 4.5 8 10 8s9-2.5 10-8c-2 2.7-5 3.5-10 3.5s-8-.8-10-3.5Z M12 15V3 M8 4h8l1.5 7h-11Z' },
+    planet:      { d: 'M2.5 19.5 10 5l7.5 14.5Z M10 5l2.5 14.5 M14.3 13.3l2-3.3 5.2 9.5h-4' },
+  },
+  // a canoe and paddle, a stepped temple
+  maya: {
+    expeditions: { d: 'M2 12c1 5 4.5 7.5 10 7.5S21 17 22 12c-2.5 1.7-5.5 2.3-10 2.3S4.5 13.7 2 12Z M9 14.2 15.3 6 M15.3 6c-.6-1.5.3-3.3 2.2-3.8 1 1.7.3 3.7-1.2 4.5Z' },
+    planet:      { d: 'M3 20h18 M4.5 20v-4h15v4 M6.5 16v-4h11v4 M8.5 12V8.5h7V12 M10 8.5v-4h4v4 M10.7 20V8.5 M13.3 20V8.5' },
+  },
+  // a covered wagon, a homestead
+  oldwest: {
+    expeditions: { d: 'M4.5 13C3.3 9 4 5.5 6.5 4.5h11C20 5.5 20.7 9 19.5 13 M3 13h18v3H3Z M9.5 4.5V13 M14.5 4.5V13 M9.3 18.7a2.3 2.3 0 1 1-4.6 0 2.3 2.3 0 0 1 4.6 0Z M19.3 18.7a2.3 2.3 0 1 1-4.6 0 2.3 2.3 0 0 1 4.6 0Z' },
+    planet:      { d: 'M2.5 12 12 4.5l9.5 7.5 M5 10v10h14V10 M10 20v-5.5h4V20 M16.5 8V4.5H19V10' },
+  },
+  // a longship, a longhouse
+  norse: {
+    expeditions: { d: 'M2.5 8C2 14.5 4.5 18.5 9 18.5h6c4.5 0 7-4 6.5-10.5 M2.5 8c.2-1.7 2.3-1.7 2.3 0 M21.5 8c-.2-1.7-2.3-1.7-2.3 0 M3.5 13.5c4.5 1.3 12.5 1.3 17 0 M12 14.3V11 M12 4.5V2.5 M7 4.5h10V11H7Z M10.3 4.5V11 M13.7 4.5V11' },
+    planet:      { d: 'M3.5 14.5 13.5 3 M20.5 14.5 10.5 3 M6 12v8h12v-8 M10 20v-4.5h4V20 M3.5 20h17' },
+  },
+};
+if (typeof GAME_INFO !== 'undefined' && GAME_INFO && WORLD_ICONS[GAME_INFO.id]) Object.assign(UI_ICONS, WORLD_ICONS[GAME_INFO.id]);
 if (typeof ICONS !== 'undefined' && ICONS) {
   for (const k of Object.keys(UI_ICONS)) if (!Object.prototype.hasOwnProperty.call(ICONS, k)) ICONS[k] = UI_ICONS[k];
 }
