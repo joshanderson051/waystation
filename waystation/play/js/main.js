@@ -162,7 +162,7 @@
   // nothing of them shows before station level 4 and 5, and tourism.js puts its part of the save in order when it arrives.
   let packsAdded = false;
   function loadPacks(now) {
-    const go = () => { if (packsAdded) return; packsAdded = true; for (const f of ['js/packs-data.js', 'js/packs.js', 'js/engine/dress.js', 'js/ui/collection.js', 'js/tourism.js', 'js/engine/resort.js', 'js/ui/tourism.js', 'js/specialty.js', 'js/engine/specialty.js', 'js/ui/specialty.js', 'js/leagues.js', 'js/stats.js']) { const s = document.createElement('script'); s.src = f; s.async = false; document.body.appendChild(s); } };
+    const go = () => { if (packsAdded) return; packsAdded = true; for (const f of ['js/packs-data.js', 'js/packs.js', 'js/engine/dress.js', 'js/ui/collection.js', 'js/engine/motion.js', 'js/tourism.js', 'js/engine/resort.js', 'js/ui/tourism.js', 'js/specialty.js', 'js/engine/specialty.js', 'js/ui/specialty.js', 'js/leagues.js', 'js/stats.js']) { const s = document.createElement('script'); s.src = f; s.async = false; document.body.appendChild(s); } };
     if (now || typeof requestIdleCallback !== 'function') go(); else requestIdleCallback(go, { timeout: 1500 });
   }
   function startGame(fresh) {

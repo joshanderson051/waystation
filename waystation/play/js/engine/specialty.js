@@ -62,6 +62,18 @@ const EngineSpecialty = (() => {
     if (!tugUrl) { const ids = ST.assets.ids('modules'); if (!ids || !ids.includes('spec_ore_tug')) return null; tugUrl = ST.assets.url('modules', 'spec_ore_tug', 256); ST.assets.load(tugUrl); }
     return ST.assets.texture(tugUrl);
   }
+  // the hauler at work (tools/blender/haul-walk.py, tug-tow.py): 24 frames, 6 by 4, on one sheet; ARTPACK.motion.haul is
+  // { stride: photograph px (of 512) covered by one walk cycle of 8 frames } on the ground, { ms: a frame } in space
+  const HAUL = (typeof ARTPACK !== 'undefined' && ARTPACK.motion && ARTPACK.motion.haul) || null;
+  let walkUrl = null, walk = null;
+  function walkFrames() {
+    if (walk || !HAUL) return walk;
+    if (!walkUrl) { walkUrl = ARTPACK.base + 'motion/hauler.webp'; ST.assets.soon(walkUrl); }
+    const t = ST.assets.texture(walkUrl); if (!t) return null;
+    const w = t.width / 6, h = t.height / 4; walk = [];
+    for (let i = 0; i < 24; i++) walk.push(new PIXI.Texture({ source: t.source, frame: new PIXI.Rectangle((i % 6) * w, Math.floor(i / 6) * h, w, h) }));
+    return walk;
+  }
   function tugSprite(i) {
     if (!S.tugs) S.tugs = [];
     if (!S.tugs[i]) { const sp = new PIXI.Sprite(); sp.anchor.set(0.5); sp.eventMode = 'none'; sp.zIndex = S.fx.zIndex; S.fx.parent.addChild(sp); S.tugs[i] = sp; }
@@ -177,13 +189,14 @@ const EngineSpecialty = (() => {
     if (!S.anchor || S.kind !== 'mine' || !S.haulers.length) return;
     if (ST.reduced || ST.tier === 0) return;                   // reduced motion or the lowest tier: the works stand still
     const I = ST.ISO, a = S.anchor;
-    const dest = I.centre(a.r, a.c - 1), start = I.centre(a.r - 3, a.c - 6);
-    const tug = tugTex();
+    const tug = tugTex(), work = tug ? walkFrames() : null, feet = GROUND ? work : null, size = GROUND ? 34 : 44;
+    const dest = I.centre(a.r, a.c - 1), start = feet ? I.centre(a.r, a.c - 6) : I.centre(a.r - 3, a.c - 6);   // a walker goes the way it faces
     if (tug) for (let n = 0; n < S.haulers.length; n++) {
       const h = S.haulers[n];
-      const k = ((t / 14000) + h.t0) % 1, e = k < 0.85 ? k / 0.85 : 1, fade = k < 0.08 ? k / 0.08 : k > 0.85 ? Math.max(0, 1 - (k - 0.85) / 0.15) : 1;
+      const k = ((t / (feet ? 24000 : 14000)) + h.t0) % 1, e = k < 0.85 ? k / 0.85 : 1, fade = k < 0.08 ? k / 0.08 : k > 0.85 ? Math.max(0, 1 - (k - 0.85) / 0.15) : 1;
       const x = start.x + (dest.x - start.x) * e, y = start.y + (dest.y - start.y) * e + Math.sin(e * Math.PI) * (GROUND ? 0 : -18);
-      const sp = tugSprite(n); sp.texture = tug; sp.scale.set((GROUND ? 34 : 44) / tug.width); sp.position.set(x, y); sp.alpha = fade; sp.visible = true;
+      const sp = tugSprite(n); const pic = feet ? feet[Math.floor((x - start.x) / (size * HAUL.stride / 512) * 8) % 24] : work ? work[Math.floor(t / HAUL.ms + n * 7) % 24] : tug;   // the feet keep pace with the ground
+      sp.texture = pic; sp.scale.set(size / pic.width); sp.position.set(x, y); sp.alpha = fade; sp.visible = true;
     }
     // sparks at the drill: short bright dots, a few at a time, on a fixed rhythm (no Math.random)
     const d = S.drillAt; if (!d) return;
@@ -207,7 +220,7 @@ const EngineSpecialty = (() => {
     if (!S.anchor) return;
     for (const rec of S.recs) {
       if (!rec.ready) place(rec);
-      if (rec.ready) rec.sp.alpha = rec.building ? 0.45 + 0.2 * Math.sin(t / 420) : 1;
+      if (rec.ready) { rec.sp.alpha = rec.building ? 0.45 + 0.2 * Math.sin(t / 420) : 1; if (typeof EngineMotion !== 'undefined') EngineMotion.follow(rec.sp, rec.url); }
     }
     S.glow.alpha = S.full ? 0.25 + 0.25 * (0.5 + 0.5 * Math.sin(t / 600)) : S.good ? 0.3 : 0.15;
     drawFx(t);

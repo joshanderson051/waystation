@@ -176,7 +176,7 @@ const EngineResort = (() => {
     if (!S.anchor) return;
     for (const rec of S.recs) {
       if (!rec.ready) place(rec);
-      if (rec.ready) rec.sp.alpha = rec.building ? 0.45 + 0.2 * Math.sin(t / 420) : 1;
+      if (rec.ready) { rec.sp.alpha = rec.building ? 0.45 + 0.2 * Math.sin(t / 420) : 1; if (typeof EngineMotion !== 'undefined') EngineMotion.follow(rec.sp, rec.url); }
     }
     // a liner's arrival: the landing glows for two seconds
     const k = S.pulseT0 ? Math.max(0, 1 - (t - S.pulseT0) / 2000) : 0;
