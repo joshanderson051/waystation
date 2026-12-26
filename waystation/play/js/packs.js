@@ -470,6 +470,19 @@ const Packs = (() => {
     if (n) emit('pack', { granted: '*', reason: 'admin' });
     return n;
   }
+  // A dear pack is asked about once: the first tap on its buy button only asks, a second tap on the same pack within a few
+  // seconds buys. One quick double tap is one tap. ask(id) is true when the pack may be bought now; it spends nothing itself.
+  const ASK = { from: 220, ms: 5000, gap: 350 };
+  let asked = null;                                          // { id, at }: the pack asked about, and when
+  const dear = id => { const p = byId(id); return !!p && p.source === 'store' && p.gold >= ASK.from; };
+  const asking = id => { if (asked && !(Date.now() - asked.at >= 0 && Date.now() - asked.at < ASK.ms)) asked = null; return !!asked && asked.id === id; };
+  function ask(id) {
+    if (!dear(id)) { asked = null; return true; }
+    if (!asking(id)) { asked = { id, at: Date.now() }; return false; }
+    if (Date.now() - asked.at < ASK.gap) return false;
+    asked = null; return true;
+  }
+  const unask = () => { asked = null; };
   // Bought with gold. from: 'world' (this world's own gold, the default) or 'treasury' (the account's, signed in).
   async function buy(id, from) {
     const p = byId(id), m = meta();
@@ -555,5 +568,5 @@ const Packs = (() => {
   }
 
   return { on, list, byId, itemOf, idOfItem, itemName, ranges, paint, paintData, measure, hsv,
-    owned, wearable, town, of, scene, preview, get trying() { return trying; }, applyTown, applyCell, cellPack, grant, grantPass, adminUnlockAll, buy, eventOpen, claimEvent, sync, checkRewards, collection, offers, start };
+    owned, wearable, town, of, scene, preview, get trying() { return trying; }, applyTown, applyCell, cellPack, grant, grantPass, adminUnlockAll, buy, ask, asking, unask, ASK, eventOpen, claimEvent, sync, checkRewards, collection, offers, start };
 })();

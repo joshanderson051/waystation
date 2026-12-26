@@ -278,7 +278,7 @@ function sectorArt(id, def, size, cls = 'round') { return Art.img('sectors', id,
 //    what is in it unless the new HTML gives that box another value.
 // Hands also tells the HUD how the player is steering (hud.js onKey: Space on a control reached with Tab presses it;
 // Space after a mouse click is the pause key).
-const Hands = { down: null, at: 0, keys: false };
+const Hands = { down: null, at: 0, keys: false, held() { return !!this.down && Date.now() - this.at < 10000; } };   // held: a finger or button is down now (a press whose end was never heard counts for 10 s only)
 if (typeof document !== 'undefined' && document.addEventListener) {
   const up = () => { Hands.down = null; };
   document.addEventListener('pointerdown', e => { Hands.down = e.target; Hands.at = Date.now(); Hands.keys = false; }, true);
@@ -305,7 +305,7 @@ const ctlFind = (root, m) => {
 function paint(el, html, store, key, meta) {
   if (!el) return false;
   if (store[key] === html && store.__last === key) return false;   // same key and same HTML: nothing to do; a different key (tab) always repaints
-  if (Hands.down && Date.now() - Hands.at < 10000 && el.contains(Hands.down)) return false;   // a control in here is being pressed
+  if (Hands.held() && el.contains(Hands.down)) return false;   // a control in here is being pressed
   const first = store[key] == null, same = !first && store.__last === key;
   store[key] = html; store.__last = key;
   const scroll = el.scrollTop;
@@ -337,8 +337,9 @@ function paint(el, html, store, key, meta) {
 }
 // Live readouts between renders: [data-until] countdowns, .ring-arc[data-until] arcs,
 // [data-live="bank:r,c" | "bankpct:r,c" | "banked"] hopper figures.
-// OFFERS.md 7: a special's end to the second ("23:59:41") while under two days, so the time is seen running
-const clockOf = ms => { const t = Math.max(0, Math.floor(ms / 1000)); if (t >= 48 * 3600) return Fmt.ms(ms); const p = n => String(n).padStart(2, '0'); return `${Math.floor(t / 3600)}:${p(Math.floor(t / 60) % 60)}:${p(t % 60)}`; };
+// OFFERS.md 7: a special's end to the second ("23:59:41", and "5d 03:12:41" from two days up), so the time is always seen
+// running: "5 d 3 h" stood still for an hour at a time and looked frozen
+const clockOf = ms => { const t = Math.max(0, Math.floor(ms / 1000)), p = n => String(n).padStart(2, '0'); if (t >= 48 * 3600) return `${Math.floor(t / 86400)}d ${p(Math.floor(t / 3600) % 24)}:${p(Math.floor(t / 60) % 60)}:${p(t % 60)}`; return `${Math.floor(t / 3600)}:${p(Math.floor(t / 60) % 60)}:${p(t % 60)}`; };
 function tickTimers(root, meta) {
   if (!root) return;
   const now = Date.now();
@@ -355,6 +356,89 @@ function tickTimers(root, meta) {
     if (kind === 'bank') { const s = Fmt.n(Math.floor(hp.bank)); if (el.textContent !== s) el.textContent = s; }
     else if (kind === 'bankpct') el.style.setProperty('--p', (hp.cap ? Math.min(100, hp.bank / hp.cap * 100) : 0).toFixed(1) + '%');
   }
+}
+
+// ---------------------------------------------------------------- the names on a map (the Map panel, the colonies' map)
+// A name is centred on its place, so a long one near the edge ran past it and was cut off. placeLabels keeps every name
+// inside: it slides along the edge, goes to the other side of its place or onto one line, and stays off the other places
+// (their round tap areas) and the other names. w, h: the map; an item: x, y its place, r its tap area's radius, its name's
+// size bw, bh, its usual top bt and, where it can be set on one line, that size (one: { bw, bh }, with a top bt of its own
+// for a name that usually stands over its place) and how much farther from its place it may stand (far). Two names keep a
+// small gap (8 to the side, 3 up and down, in pixels of the screen: px is how many of the map's units one pixel is, on a map
+// drawn smaller than its units) where the map allows it, or they read as one line. It gives { left,
+// top, bw, bh, up, one } for each: up = on the other side than usual, one = on one line. A name with room is not moved.
+function placeLabels(w, h, items, m = 3, px = 1) {
+  const gx = 8 * Math.max(1, px), gy = 3 * Math.max(1, px);
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v)), over = (a, b) => Math.max(0, Math.min(a.left + a.bw, b.left + b.bw) - Math.max(a.left, b.left)) * Math.max(0, Math.min(a.top + a.bh, b.top + b.bh) - Math.max(a.top, b.top));
+  // how far a name reaches into a place's circle
+  const into = (o, q) => Math.max(0, q.r - Math.hypot(q.x - clamp(q.x, o.left, o.left + o.bw), q.y - clamp(q.y, o.top, o.top + o.bh)));
+  const at = (it, k, up, one, off = 0) => { const { bw, bh, bt = it.bt } = one ? it.one : it, top = up ? 2 * it.y - bt - bh : bt; return { left: clamp(it.x - bw / 2 + k * bw, m, Math.max(m, w - m - bw)), top: top < it.y ? top - off : top + off, bw, bh, up, one, off }; };
+  const out = items.map(it => at(it, 0, false, false));
+  const cost = (i, o) => {
+    const home = at(items[i], 0, false, o.one);
+    let c = Math.abs(o.left - home.left) * .05 + o.off * .2 + (o.up ? 4 : 0) + (o.one ? 3 : 0) + (o.top < m || o.top + o.bh > h - m ? 1e6 : 0);
+    const near = { left: o.left - gx, top: o.top - gy, bw: o.bw + 2 * gx, bh: o.bh + 2 * gy };
+    items.forEach((q, k) => { if (k !== i) c += 300 * into(o, q) + 10 * over(o, out[k]) + over(near, out[k]); });
+    return c;
+  };
+  for (let pass = 0; pass < 4; pass++) {
+    let moved = false;
+    items.forEach((it, i) => {
+      let best = out[i], low = cost(i, best);
+      for (const one of it.one ? [false, true] : [false]) for (const up of [false, true]) for (const off of it.far ? [0, it.far / 2, it.far] : [0]) for (const k of [0, -.125, .125, -.25, .25, -.375, .375, -.5, .5]) {
+        const o = at(it, k, up, one, off), c = cost(i, o);
+        if (c < low - .01) { low = c; best = o; moved = true; }
+      }
+      out[i] = best;
+    });
+    if (!moved) break;
+  }
+  return out;
+}
+// Puts placeLabels to work on a drawn map: the Map panel's picture (svg.galaxy) or the colonies' (.col-map), measured in the
+// map's own units, so a panel still sliding in is measured right. Again whenever the map's size changes or its letters arrive.
+// body: the panel's body, which keeps one watcher however often its map is drawn again; sel: the map in it.
+const MAP_WATCH = new WeakMap();
+function fitMapLabels(body, sel) {
+  const map = body.querySelector(sel); let w = MAP_WATCH.get(body);
+  if (!w) {
+    if (!map) return;
+    w = { map, ro: typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => placeMapNames(w.map)) : null }; MAP_WATCH.set(body, w);
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => placeMapNames(w.map));
+  }
+  w.map = map;
+  if (w.ro) { w.ro.disconnect(); if (map) w.ro.observe(map); }
+  placeMapNames(map);
+}
+// the panel is closing: its watcher goes with it (the letters' arrival may still call placeMapNames, with no map)
+function dropMapLabels(body) { const w = MAP_WATCH.get(body); if (!w) return; if (w.ro) w.ro.disconnect(); w.map = null; MAP_WATCH.delete(body); }
+function placeMapNames(map) {
+  if (!map || !map.isConnected || !map.getBoundingClientRect().width) return;
+  if (map.viewBox) {
+    // the picture shrinks with the panel, its letters do not: 12 px on the screen at any width. On the taller map of a
+    // narrow phone (Panels.map) a name of two words takes two lines, or one where that fits better
+    const { width: w, height: h } = map.viewBox.baseVal, nodes = [...map.querySelectorAll('.node')], texts = nodes.map(n => n.querySelector('.node-lbl'));
+    const px = w / (map.clientWidth || map.getBoundingClientRect().width), size = Math.max(12, Math.ceil(120 * px) / 10), tall = h > w / 2;
+    const set = (t, lines) => { t.innerHTML = lines.length < 2 ? esc(lines[0]) : lines.map((s, i) => `<tspan x="${t.getAttribute('x')}" dy="${i ? '1.1em' : 0}">${esc(s)}</tspan>`).join(''); };
+    const items = nodes.map((n, i) => {
+      const t = texts[i], c = n.querySelector('.halo'), d = n.querySelector('.disc'), x = +c.getAttribute('cx'), y = +c.getAttribute('cy'), gap = +d.getAttribute('r') + 5, over = +t.getAttribute('y') < y;
+      const name = t.dataset.name || (t.dataset.name = t.textContent), words = name.split(' ');
+      t.removeAttribute('transform'); t.style.fontSize = size + 'px';
+      const as = lines => { set(t, lines); const b = t.getBBox(); return { lines, box: b, bw: b.width, bh: b.height, bt: over ? y - gap - b.height : y + gap }; };
+      const one = as([name]); let two = null;
+      if (tall && words.length > 1) { let k = 1, long = Infinity; for (let j = 1; j < words.length; j++) { const l = Math.max(words.slice(0, j).join(' ').length, words.slice(j).join(' ').length); if (l < long) { long = l; k = j; } } two = as([words.slice(0, k).join(' '), words.slice(k).join(' ')]); }
+      return { x, y, r: +c.getAttribute('r'), far: tall ? size : 0, ...(two || one), ...(two ? { one } : {}) };
+    });
+    placeLabels(w, h, items, 1, px).forEach((o, i) => { const s = o.one ? items[i].one : items[i], dx = o.left - s.box.x, dy = o.top - s.box.y; set(texts[i], s.lines); if (Math.abs(dx) > .01 || Math.abs(dy) > .01) texts[i].setAttribute('transform', `translate(${dx.toFixed(2)} ${dy.toFixed(2)})`); });
+    return;
+  }
+  const nodes = [...map.querySelectorAll('.col-node')], name = n => n.querySelector('.col-node-name'), pips = n => n.querySelector('.col-pips');
+  for (const n of nodes) { n.classList.remove('up', 'one'); name(n).style.transform = pips(n).style.transform = ''; }
+  const size = n => { const a = name(n), p = pips(n); return { bw: Math.max(a.offsetWidth, p.offsetWidth), bh: p.offsetTop + p.offsetHeight - a.offsetTop }; };
+  const items = nodes.map(n => ({ x: n.offsetLeft, y: n.offsetTop, r: n.querySelector('.col-node-art').offsetHeight / 2, ...size(n), bt: n.offsetTop - 24 + name(n).offsetTop }));
+  for (const n of nodes) n.classList.add('one');
+  nodes.forEach((n, i) => { const s = size(n); if (s.bh < items[i].bh) items[i].one = s; });
+  placeLabels(map.clientWidth, map.clientHeight, items).forEach((o, i) => { const n = nodes[i], dx = o.left - (items[i].x - o.bw / 2); n.classList.toggle('up', o.up); n.classList.toggle('one', o.one); if (Math.abs(dx) > .5) name(n).style.transform = pips(n).style.transform = `translateX(${dx.toFixed(1)}px)`; });
 }
 
 const TIER_WORDS = ['bronze', 'silver', 'gold'];
@@ -423,7 +507,8 @@ function frame(host, spec, ctx) {
   // the town look (town polish, 2026-12-10): every panel's title sits on a plate with its own crest and every tab carries an
   // icon over its word; the Battle panel draws its own (battle-panel.js adds .bt-panel; style.css btq)
   const own = spec.id !== 'battle', tabIc = t => own ? `<span class="ptab-ic" aria-hidden="true">${icon(t.icon || PTAB_ICON[t.id] || def.icon || 'award', 16)}</span>` : '';
-  const tabs = spec.tabs ? `<div class="panel-tabs" role="tablist">${spec.tabs.map(t => `<button type="button" role="tab" class="ptab${t.id === spec.tab ? ' active' : ''}" data-tab="${t.id}" aria-selected="${t.id === spec.tab}">${tabIc(t)}${esc(t.label)}${t.badge ? `<span class="ptab-badge">${t.badge}</span>` : ''}</button>`).join('')}</div>` : '';
+  const strip = (list, tab) => `<div class="panel-tabs" role="tablist">${list.map(t => `<button type="button" role="tab" class="ptab${t.id === tab ? ' active' : ''}" data-tab="${t.id}" aria-selected="${t.id === tab}">${tabIc(t)}${esc(t.label)}${t.badge ? `<span class="ptab-badge">${t.badge}</span>` : ''}</button>`).join('')}</div>`;
+  const tabs = spec.tabs ? strip(spec.tabs, spec.tab) : '';
   host.classList.remove('bt-panel');   // the Battle panel's own look must not stay on the panel opened after it
   host.innerHTML = `<i class="spine"></i><header class="panel-head"><div class="panel-head-main">${own ? `<span class="panel-crest" aria-hidden="true">${icon(def.icon || spec.icon || 'award', 22)}</span>` : ''}<h2 class="panel-title">${esc(spec.title)}</h2><div class="panel-sub micro">${subWrap(spec.sub || '')}</div></div>` +
     `<button type="button" class="btn icon ghost panel-close" title="Close (Esc)" aria-label="Close panel">${icon('close', 16)}</button></header>${tabs}<div class="panel-body" tabindex="0"></div>${spec.foot ? '<footer class="panel-foot"></footer>' : ''}`;
@@ -432,6 +517,8 @@ function frame(host, spec, ctx) {
   return {
     body, foot, sub: host.querySelector('.panel-sub'), tabs: host.querySelector('.panel-tabs'),
     setSub(html) { const s = host.querySelector('.panel-sub'); html = subWrap(html); if (s && s.innerHTML !== html) s.innerHTML = html; },
+    // a panel that opened without tabs gets its strip while it stays open (Expeditions, when colonies unlock)
+    addTabs(list, tab) { if (this.tabs) return; body.insertAdjacentHTML('beforebegin', strip(list, tab)); this.tabs = host.querySelector('.panel-tabs'); },
     setTab(id) { for (const b of $$('.ptab', host)) { const on = b.dataset.tab === id; b.classList.toggle('active', on); b.setAttribute('aria-selected', String(on)); } },
   };
 }
@@ -1053,11 +1140,15 @@ const Panels = {
 
   // ---------------------------------------------------------- Expeditions (4.6, 5.2)
   expeditions(host, ctx) {
-    /*col:tabs*/ const col = typeof Colonies !== 'undefined' && Colonies.on && (typeof Colonies.unlocked !== 'function' || Colonies.unlocked()) && typeof ColonyPanel !== 'undefined';   // a Colonies tab (ui/colonies.js), only once colonies are open (the unlock ladder: no locked tab)
-    let tab = 'voyages';
+    /*col:tabs*/ const colOpen = () => typeof Colonies !== 'undefined' && Colonies.on && (typeof Colonies.unlocked !== 'function' || Colonies.unlocked()) && typeof ColonyPanel !== 'undefined';   // a Colonies tab (ui/colonies.js), only once colonies are open (the unlock ladder: no locked tab)
+    let col = colOpen(), tab = 'voyages';
     const F = frame(host, { id: 'expeditions', title: 'Expeditions', sub: '', tabs: col ? ColonyPanel.tabs() : null, tab }, ctx), sig = {};
+    const wireTabs = () => { if (F.tabs) F.tabs.addEventListener('click', e => { const b = e.target.closest('.ptab'); if (b) { setTab(b.dataset.tab); ctx.sound.click(); } }); };
+    // colonies unlocked while this panel is open: the tabs come at once, but never under a finger that is down (the strip moves the list)
+    const addCol = () => { if (col || Hands.held() || !colOpen()) return; col = true; F.addTabs(ColonyPanel.tabs(), tab); wireTabs(); };
     const render = () => {
       const s = ctx.state(); if (!s) return;
+      addCol();
       if (col && tab === 'colonies') { ColonyPanel.render(F, ctx, sig); return; }   /*col:render*/
       if (col) ColonyPanel.badge(F);
       const T = Sim.totals(), slots = ctx.meta.slots(), list = ctx.meta.expeditions().filter(x => x.status !== 'claimed');
@@ -1107,10 +1198,10 @@ const Panels = {
       else if (act === 'debrief') ctx.ui.debrief(b.dataset.exp, b);
       else if (act === 'instant') ctx.ui.instantReturn(b.dataset.exp);
     });
-    /*col:tab*/ const setTab = id => { tab = col && id === 'colonies' ? 'colonies' : 'voyages'; F.setTab(tab); render(); };
-    if (F.tabs) F.tabs.addEventListener('click', e => { const b = e.target.closest('.ptab'); if (b) { setTab(b.dataset.tab); ctx.sound.click(); } });
+    /*col:tab*/ const setTab = id => { addCol(); tab = col && id === 'colonies' ? 'colonies' : 'voyages'; F.setTab(tab); render(); };
+    wireTabs();
     render();
-    return { update() { tickTimers(F.body, ctx.meta); render(); }, destroy() { }, setTab };
+    return { update() { tickTimers(F.body, ctx.meta); render(); }, destroy() { dropMapLabels(F.body); }, setTab };
   },
 
   // ---------------------------------------------------------- Map (4.5, 5.2): SVG constellation + sector card
@@ -1126,7 +1217,7 @@ const Panels = {
       if (!picked) picked = active.def.id;
       const owned = rows.filter(r => r.status === 'active' || r.status === 'owned').length;
       F.setSub(`${owned} of ${rows.length} sectors ${MID} ${esc(active.def.name)} active`);
-      const W = 400, H = 200, HALO = innerWidth < 375 ? 32 : 26;   // the halo is the touch area: 44 px on the narrowest phones too
+      const W = 400, H = innerWidth < 400 ? 270 : 200, HALO = innerWidth < 340 ? 34 : innerWidth < 400 ? 32 : 26;   // the halo is the touch area: 44 px on a narrow phone too, whatever the name's width
       let svg = `<svg class="galaxy" viewBox="0 0 ${W} ${H}" width="100%" aria-label="Galaxy map" role="group">`;
       // routes
       for (let i = 0; i < rows.length - 1 && i < NODE.length - 1; i++) {
@@ -1176,7 +1267,7 @@ const Panels = {
         if (def.unlock && def.unlock.pass) card += `<button type="button" class="btn big am" data-act="store">${icon('store', 16)}<span>Sector Pass</span></button>`;
       }
       card += `</div></div>`;
-      paint(F.body, `<div class="galaxy-wrap">${svg}</div>${card}`, sig, 'map');
+      if (paint(F.body, `<div class="galaxy-wrap">${svg}</div>${card}`, sig, 'map')) fitMapLabels(F.body, '.galaxy');
     };
     // what only this region can build, owned or not; the button only where its screen is open already (the ladder's word)
     const onlyHere = (id, owned) => {
@@ -1223,7 +1314,7 @@ const Panels = {
     });
     F.body.addEventListener('keydown', e => { const n = e.target.closest && e.target.closest('.node[data-sector]'); if (n && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); picked = n.dataset.sector; sig.map = ''; render(); } });
     render();
-    return { update: render, destroy() { }, pick(id) { picked = id; sig.map = ''; render(); } };
+    return { update: render, destroy() { dropMapLabels(F.body); }, pick(id) { picked = id; sig.map = ''; render(); } };
   },
 
   // ---------------------------------------------------------- Missions (4.7, 5.2)
@@ -1409,7 +1500,7 @@ const Panels = {
         `<div class="offer-main">${badge}<span class="offer-name">${esc(o.title)}</span>` +
         `<span class="offer-what">${esc(Fmt.cap(shopContentLine(o.content)))}</span>${o.blurb ? `<span class="offer-blurb">${esc(o.blurb)}</span>` : ''}` +
         `<span class="offer-val">${valueChip(r, best)}${each ? `<span class="val-chip">${esc(each)}</span>` : ''}</span>` +
-        (o.endsAt ? `<span class="offer-ends">${icon('clock', 12)}<span>${o.kind === 'timed' ? 'One time only, ends in' : 'Ends in'} ${countdown(o.endsAt)}</span></span>` : '')   /*OFFERS.md 6*/ + `</div>` +
+        (o.endsAt ? `<span class="offer-ends">${icon('clock', 12)}<span>${o.kind === 'timed' ? 'One time only, ends in' : 'Ends in'} ${countdown(o.endsAt, 'clock')}</span></span>` : '')   /*OFFERS.md 6*/ + `</div>` +
         `<button type="button" class="btn am offer-buy" data-offer="${esc(o.id)}" aria-label="${esc(o.title)} for ${esc(o.priceLabel)}">${esc(o.priceLabel)}</button></div>`;
     };
     const treasury = () => {
