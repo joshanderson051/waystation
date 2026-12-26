@@ -147,7 +147,7 @@
       }
       else if (act === 'buy') {
         if (busy) return;
-        if (!Packs.ask(p.id)) { clearTimeout(askT); askT = setTimeout(paintBuy, Packs.ASK.ms + 50); paintBuy(); return; }
+        if (!Packs.ask(p.id)) { clearTimeout(askT); askT = setTimeout(paintBuy, Packs.ASK.ms + 50); paintBuy(); Packs.shown(); requestAnimationFrame(() => Packs.shown()); return; }
         clearTimeout(askT); heard.textContent = '';
         busy = true; render();
         const r = await Packs.buy(p.id);
