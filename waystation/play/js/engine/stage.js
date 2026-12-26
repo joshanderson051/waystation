@@ -210,6 +210,8 @@ const EngineUtil = (() => {
 const EngineStage = (() => {
   const U = EngineUtil;
 
+  // A phone: only for how graphics memory is kept below. Not public: Port Solace draws the same pictures on every screen.
+  const PHONE = (() => { try { return matchMedia('(pointer: coarse)').matches || Math.min(screen.width, screen.height) < 600; } catch (e) { return false; } })();
   // World cell size in CSS px at zoom 1 (v1 cell at 1440x900 was 55px). Since A7 it is the size unit for
   // sprites (ships, people, chips) and the side of a cell in the flat "ground" coordinates; positions on screen
   // come from the projection below.
@@ -266,7 +268,9 @@ const EngineStage = (() => {
       autoDensity: true,
       preference: 'webgl',
       powerPreference: 'high-performance',
+      textureGCMaxIdle: PHONE ? 1800 : 3600,       // frames a texture may go undrawn before the GPU lets it go
     });
+    if (PHONE) fitPool(app);
     S.app = app;
     S.canvas = app.canvas;
     app.canvas.style.display = 'block';
@@ -293,6 +297,40 @@ const EngineStage = (() => {
     app.ticker.add(() => { const ms = U.nowMs() - S.frameT0; S.frameMs = S.frameMs ? S.frameMs * 0.9 + ms * 0.1 : ms; }, null, PIXI.UPDATE_PRIORITY.UTILITY);
     S.ready = true;
     return app;
+  }
+
+  // Pixi's off-screen buffers (the grade, a mask) are rounded up to powers of two: a 780 x 1560 screen takes 1024 x 2048,
+  // nearly twice the memory, for each. On a phone a buffer the size of the whole screen is made exactly that size instead.
+  // Everything smaller, or with a filter's padding round it, is left to Pixi.
+  let fitted = null;
+  function fitPool(app) {
+    const P = PIXI.TexturePool; if (!P || !P.getOptimalTexture || !P._texturePool || !P._poolKeyHash || !P.createTexture) return;
+    const was = P.getOptimalTexture;
+    const up = n => { let p = 1; while (p < n) p *= 2; return p; };
+    fitted = P;
+    P.getOptimalTexture = function (w, h, res = 1, aa) {
+      const cw = app.canvas.width, ch = app.canvas.height, pw = Math.ceil(w * res - 1e-6), ph = Math.ceil(h * res - 1e-6);
+      if (pw > cw || ph > ch || up(pw) <= cw || up(ph) <= ch) return was.call(this, w, h, res, aa);
+      const key = 'fit|' + cw + 'x' + ch + (aa ? '|aa' : ''), pool = this._texturePool[key] || (this._texturePool[key] = []);
+      const t = pool.pop() || this.createTexture(cw, ch, aa), s = t.source;
+      s._resolution = res; s.width = cw / res; s.height = ch / res; s.pixelWidth = cw; s.pixelHeight = ch;
+      t.frame.x = 0; t.frame.y = 0; t.frame.width = w; t.frame.height = h; t.updateUvs();
+      this._poolKeyHash[t.uid] = key;
+      return t;
+    };
+  }
+  // After a resize (a phone turned, the address bar gone) the buffers of the old size would never be asked for again:
+  // they take the new size, Pixi's own way. They are not destroyed, because a filter may still hold them.
+  function refit() {
+    if (!fitted) return;
+    const cw = S.canvas.width, ch = S.canvas.height, now = 'fit|' + cw + 'x' + ch;
+    for (const key in fitted._texturePool) {
+      const to = now + (key.endsWith('|aa') ? '|aa' : '');
+      if (!key.startsWith('fit|') || key === to) continue;
+      const pool = fitted._texturePool[to] || (fitted._texturePool[to] = []);
+      for (const t of fitted._texturePool[key].splice(0)) { t.source.resize(cw, ch, 1); fitted._poolKeyHash[t.uid] = to; pool.push(t); }
+      delete fitted._texturePool[key];
+    }
   }
 
   // Layer tree (3.1). Space layers move with a fraction of the camera; everything from
@@ -356,6 +394,7 @@ const EngineStage = (() => {
     else onResized(w, h);
   }
   function onResized(w, h) {
+    refit();
     S.w = Math.max(1, w); S.h = Math.max(1, h);
     for (const fn of S.resizeListeners) { try { fn(S.w, S.h); } catch (e) { reportError('resize', e); } }
   }
@@ -490,7 +529,9 @@ const EngineStage = (() => {
 
   // ---------------------------------------------------------------- textures
   function textureFromCanvas(canvas) {
-    const source = new PIXI.CanvasSource({ resource: canvas, autoGarbageCollect: false });
+    // Freed from the GPU when nothing has drawn it for a while (a stand-in after its photograph came in); the canvas stays,
+    // and Pixi sends it up again the next time it is drawn.
+    const source = new PIXI.CanvasSource({ resource: canvas, autoGarbageCollect: true });
     return new PIXI.Texture({ source });
   }
   function updateTexture(tex) { if (tex && tex.source) tex.source.update(); }
