@@ -86,10 +86,15 @@ const ColonyPanel = (() => {
 .col-card small, .col-site small, .col-top small, .col-card .lvl-n, .col-row small, .col-row .lvl-n { font-size: 12px; }
 .col-back { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; margin: 0 0 8px; padding: 0 14px 0 8px; }
 .col-back .ic { transform: scaleX(-1); }
-.col-map { position: relative; width: 100%; aspect-ratio: 34 / 36; max-height: 420px; margin: 0 0 8px; border-radius: 6px; overflow: hidden; border: 1px solid var(--edge);
+.col-map { position: relative; width: 100%; aspect-ratio: 34 / 36; min-height: 390px; max-height: 420px; margin: 0 0 8px; border-radius: 6px; overflow: hidden; border: 1px solid var(--edge);
   background: radial-gradient(1px 1px at 12% 22%, rgba(255,255,255,.7), transparent 60%), radial-gradient(1px 1px at 38% 68%, rgba(255,255,255,.55), transparent 60%), radial-gradient(1px 1px at 64% 14%, rgba(255,255,255,.6), transparent 60%), radial-gradient(1px 1px at 82% 52%, rgba(255,255,255,.5), transparent 60%), radial-gradient(1.5px 1.5px at 24% 88%, rgba(255,255,255,.6), transparent 60%), radial-gradient(1px 1px at 92% 84%, rgba(255,255,255,.5), transparent 60%), radial-gradient(120% 90% at 30% 20%, rgba(70,90,160,.28), transparent 60%), radial-gradient(90% 80% at 80% 90%, rgba(150,70,120,.2), transparent 60%), #05070d; }
 .col-map.houses { background: repeating-linear-gradient(0deg, transparent 0 39px, color-mix(in srgb, var(--ink) 7%, transparent) 39px 40px), repeating-linear-gradient(90deg, transparent 0 39px, color-mix(in srgb, var(--ink) 7%, transparent) 39px 40px), radial-gradient(120% 100% at 50% 40%, color-mix(in srgb, var(--amber) 14%, var(--glass-2)), var(--glass-3, var(--glass-2))); }
 .col-node { position: absolute; transform: translate(-50%, -24px); display: flex; flex-direction: column; align-items: center; gap: 3px; width: 84px; min-height: 66px; padding: 0; background: none; border: 0; color: var(--ink); cursor: pointer; font: inherit; }
+/* two buttons' boxes can overlap where places stand close: only the round picture, the words and the dots take the tap, so each place keeps its own 48 px */
+.col-node { pointer-events: none; } .col-node-art, .col-node-name, .col-pips { pointer-events: auto; }
+/* the name above its place (panels.js fitMapLabels), where there is no room under it: the button goes up with it */
+.col-node.up { flex-direction: column-reverse; transform: translate(-50%, calc(24px - 100%)); }
+.col-node.one .col-node-name { max-width: none; white-space: nowrap; }
 .col-node-art { position: relative; width: 48px; height: 48px; border-radius: 50%; overflow: hidden; box-shadow: 0 0 0 1px var(--edge-2, var(--edge)), 0 2px 10px rgba(0,0,0,.45); background: rgba(0,0,0,.25); }
 .col-node-art img, .col-node-art svg { width: 100%; height: 100%; object-fit: cover; display: block; }
 .col-node.has .col-node-art { box-shadow: 0 0 0 2px var(--ice), 0 2px 10px rgba(0,0,0,.45); }
@@ -168,6 +173,9 @@ const ColonyPanel = (() => {
   }
   const NODE = [[.12, .70], [.24, .30], [.36, .74], [.48, .28], [.60, .72], [.72, .26], [.84, .68], [.90, .24]];
 
+  // China calls the land and the colony on it both "commandery": there the hint says "place on the map"
+  const landWord = W => { const land = String(W.land).toLowerCase(); return land === String(W.one).toLowerCase() ? 'place on the map' : land; };
+
   // ---------------------------------------------------------------- 1. the map
   function mapHtml(v) {
     const W = v.words, look = (W.look === 'houses' ? 'houses' : 'domes');
@@ -175,6 +183,7 @@ const ColonyPanel = (() => {
     const ready = v.colonies.filter(c => c.bank >= 1 || c.goods >= 1).length;
     if (ready > 1) h += `<div class="col-top"><button type="button" class="btn primary" data-col-act="collect-all">${icon('collect', 14)}<span>Collect all ${M()} ${ready}</span></button></div>`;
     h += shelf(W.map, esc(`${v.used} of ${v.slots} ${v.slots === 1 ? W.one : W.many}`), { first: true, hue: 'var(--ice)' });
+    if (!v.colonies.length) h += `<p class="col-sum">Tap a ${esc(landWord(W))} to found your first ${esc(W.one)}.</p>`;   // over the map: under it, it fell on a phone panel's bottom edge
     h += `<div class="col-map ${look}" role="group" aria-label="${esc(W.map)}">`;
     for (const L of v.lands) {
       const [x, y] = L.map || NODE[L.index % NODE.length];
@@ -183,7 +192,6 @@ const ColonyPanel = (() => {
         `<span class="col-node-art">${pic(L.region, 128, 48, 48, L.name)}${L.attention ? `<span class="col-node-dot">${L.attention}</span>` : ''}</span><span class="col-node-name">${esc(L.name)}</span><span class="col-pips">${pips}</span></button>`;
     }
     h += `</div>`;
-    if (!v.colonies.length) h += `<p class="col-sum">Tap a ${esc(String(W.land).toLowerCase())} to found your first ${esc(W.one)}.</p>`;
     if (v.hidden) h += `<p class="col-sum">${esc(W.moreLands)}</p>`;
     if (v.slotWhy && v.used >= v.slots) h += `<p class="col-sum">${esc(v.slotWhy)}.</p>`;
     if (v.colonies.length) {
@@ -355,7 +363,7 @@ const ColonyPanel = (() => {
     if (L) h = landHtml(v, L);
     else if (c) h = colonyHtml(c, v);
     else { nav = { view: 'map', id: null }; h = mapHtml(v); }
-    paint(F.body, h, sig, 'col');
+    if (paint(F.body, h, sig, 'col')) fitMapLabels(F.body, '.col-map');   // panels.js: no name past the map's edge
     tickTimers(F.body);
   }
 

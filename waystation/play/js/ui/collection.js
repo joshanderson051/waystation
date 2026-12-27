@@ -3,7 +3,7 @@
 // Every pack as a card: the ones this player owns first, then the ones still to collect, each saying how it is come
 // by. Choosing a card tries it on the town at once (Packs.preview: nothing is saved); the bar under the head then
 // offers what can be done with it: Apply to all, Apply to this building (the building selected in the world), buy it
-// for gold, or how to earn it. Leaving the panel takes a look that was only being tried off again.
+// for gold (a pack of 220 and up asks for a second tap, Packs.ask), or how to earn it. Leaving the panel takes a look that was only being tried off again.
 // Adds itself to the rail before the Store. Loaded after ui/panels.js; a build without packs does not carry this file.
 // ============================================================
 'use strict';
@@ -37,6 +37,12 @@
       `${picture(p) || swatch(p)}<span class="pk-main"><span class="pk-name">${esc(p.name)}</span><span class="pk-rar">${RARITY[p.rarity]}${p.art && p.art.standin ? ' · stand-in pictures' : ''}</span></span>${state}</button>`;
   }
 
+  // the buy button's words, in the bar and on the phone's strip; asked = its first tap was made and the second one buys
+  const buyWords = (p, slim) => (Packs.asking(p.id)
+    ? `<span class="pk-ask">${slim ? 'Tap again<br>to buy' : 'Tap again to buy for'} ${icon('am', 14)} ${Fmt.n(p.gold)}</span>`
+    : `${icon('am', 14)}<span>${slim ? `Buy ${Fmt.n(p.gold)}` : `Buy for ${Fmt.n(p.gold)} AM`}</span>`);
+  const buyLabel = p => `${Packs.asking(p.id) ? 'Tap again to buy' : 'Buy'} for ${Fmt.n(p.gold)} AM`;
+
   Panels.collection = (host, ctx) => {
     const F = frame(host, { id: 'collection', title: 'Collection', sub: '' }, ctx);
     // On a phone the sheet would cover the town it is dressing. While a pack is tried on, the sheet drops to a slim
@@ -44,11 +50,14 @@
     // Back, which lifts the sheet again.
     const strip = document.createElement('div'); strip.className = 'pk-strip'; strip.hidden = true;
     host.querySelector('.panel-head-main').appendChild(strip);
+    // the same words for a screen reader when the button starts to ask (outside the list, which is drawn anew)
+    const heard = document.createElement('span'); heard.className = 'pk-say'; heard.setAttribute('role', 'status');
+    host.querySelector('.panel-head-main').appendChild(heard);
     const phone = () => !!(ctx.ui && ctx.ui.phone);
     function showStrip(p) {
       if (!p || !phone()) { hideStrip(); return; }
       const act = p.owned ? (p.worn ? '' : '<button type="button" class="btn primary" data-pk="all">Apply</button>')
-        : p.source === 'store' ? (ctx.meta.am() >= p.gold ? `<button type="button" class="btn am" data-pk="buy" aria-label="Buy for ${Fmt.n(p.gold)} AM">${icon('am', 14)}<span>Buy ${Fmt.n(p.gold)}</span></button>`
+        : p.source === 'store' ? (ctx.meta.am() >= p.gold ? `<button type="button" class="btn am${Packs.asking(p.id) ? ' asking' : ''}" data-pk="buy" aria-label="${buyLabel(p)}">${buyWords(p, true)}</button>`
           // short of it: the way to the Store, where the shop is open (never inside a store app: hud.js data-store="off")
           : document.body.getAttribute('data-store') !== 'off' ? `<button type="button" class="btn am" data-pk="store" aria-label="Get more in the Store">${icon('am', 14)}<span>Store</span></button>` : '')
         : p.source === 'event' && Packs.eventOpen(p.id) ? '<button type="button" class="btn primary" data-pk="claim">Claim</button>' : '';
@@ -62,7 +71,14 @@
       strip.hidden = true; host.classList.remove('pk-trying'); document.body.removeAttribute('data-pk-try');
       if (ctx.ui && ctx.ui.setPeek) ctx.ui.setPeek(false);
     }
-    let chosen = Packs.town() || null, busy = false, sig = '';
+    let chosen = Packs.town() || null, busy = false, sig = '', askT = 0;
+    // the buy buttons say what a tap does now; changed where they stand, so a keyboard's focus stays on them
+    function paintBuy() {
+      const p = chosen ? Packs.byId(chosen) : null; if (!p) return;
+      for (const b of host.querySelectorAll('[data-pk="buy"]')) { b.classList.toggle('asking', Packs.asking(p.id)); b.setAttribute('aria-label', buyLabel(p)); b.innerHTML = buyWords(p, strip.contains(b)); }
+      heard.textContent = Packs.asking(p.id) ? buyLabel(p) : '';
+    }
+    const unask = () => { clearTimeout(askT); Packs.unask(); heard.textContent = ''; };
     const selected = () => { const s = ctx.ui && typeof Engine !== 'undefined' ? Engine.selected : null; return s && Sim.cellMeta(s.r, s.c) ? s : null; };
     const selName = s => { const m = Sim.state.grid[s.r][s.c]; return (m && MODULES[m.id] && MODULES[m.id].name) || 'module'; };
     function bar(p) {
@@ -78,7 +94,7 @@
         // Inside a store app the shop is shut (hud.js sets body[data-store="off"]), so there is no way to it from here;
         // and where no account can be had (the App Store app, account.js) nothing is said of one.
         const shop = document.body.getAttribute('data-store') !== 'off', canSign = typeof Account !== 'undefined' && Account && Account.available && !(typeof Store !== 'undefined' && Store && Store.shell === 'ios' && Store.mode !== 'native');   // an App Store app that sells nothing holds back keepsakes (gifts.js)
-        h += `<div class="actions pk-acts"><button type="button" class="btn am" data-pk="buy"${short || busy ? ' disabled' : ''}>${icon('am', 14)}<span>Buy for ${Fmt.n(p.gold)} AM</span></button>` +
+        h += `<div class="actions pk-acts"><button type="button" class="btn am${Packs.asking(p.id) ? ' asking' : ''}" data-pk="buy" aria-label="${buyLabel(p)}"${short || busy ? ' disabled' : ''}>${buyWords(p, false)}</button>` +
           (short && shop ? `<button type="button" class="btn" data-pk="store">Get Antimatter</button>` : '') + `</div>`;
         h += `<p class="fine">${short ? `You hold ${Fmt.n(have)} AM. ` : ''}Yours for good.${canSign ? ' Signed in, it reaches every game on your account.' : ''}</p>`;
       } else if (p.source === 'event' && Packs.eventOpen(p.id)) {
@@ -104,7 +120,7 @@
     const onClick = async e => {
       const c = e.target.closest('[data-pack]');
       if (c) {
-        chosen = c.dataset.pack; Packs.preview(chosen); sig = state(); render(); showStrip(Packs.collection().find(x => x.id === chosen));
+        unask(); chosen = c.dataset.pack; Packs.preview(chosen); sig = state(); render(); showStrip(Packs.collection().find(x => x.id === chosen));
         // the bar with the chosen pack's name and its buttons is at the top of the list: a card chosen further down
         // brings it back into sight (on a phone the strip carries them while the sheet is down)
         if (strip.hidden && F.body.scrollTop > 0) {
@@ -116,6 +132,7 @@
       const b = e.target.closest('[data-pk]'); if (!b || b.disabled) return;
       e.stopPropagation();
       const act = b.dataset.pk, p = Packs.byId(chosen);
+      if (act !== 'buy') { unask(); paintBuy(); }
       if (act === 'back') { hideStrip(); F.body.scrollTop = 0; return; }
       if (act === 'off') { if (Packs.town()) Packs.applyTown(''); Packs.preview(null); chosen = null; say('The station looks as it did'); }
       else if (act === 'store') { ctx.ui.openPanel('store'); return; }
@@ -129,6 +146,9 @@
         if (r.ok) { say(`${p.name} is yours`, 'gold'); Packs.preview(p.id); } else say(r.why || 'That did not go through', 'warn');
       }
       else if (act === 'buy') {
+        if (busy) return;
+        if (!Packs.ask(p.id)) { clearTimeout(askT); askT = setTimeout(paintBuy, Packs.ASK.ms + 50); paintBuy(); Packs.shown(); requestAnimationFrame(() => Packs.shown()); return; }
+        clearTimeout(askT); heard.textContent = '';
         busy = true; render();
         const r = await Packs.buy(p.id);
         busy = false;
@@ -138,11 +158,14 @@
       if (!strip.hidden) showStrip(Packs.collection().find(x => x.id === chosen));
     };
     F.body.addEventListener('click', onClick); strip.addEventListener('click', onClick);
+    // Enter held down clicks again and again: only a new press may be the second tap
+    const onKey = e => { if (e.repeat && e.target.closest('[data-pk="buy"]')) e.preventDefault(); };
+    F.body.addEventListener('keydown', onKey); strip.addEventListener('keydown', onKey);
     render(); sig = state();
     if (chosen) Packs.preview(null);
     return {
       update() { const s = state(); if (s !== sig) { sig = s; render(); } },
-      destroy() { hideStrip(); Packs.preview(null); },
+      destroy() { unask(); hideStrip(); Packs.preview(null); },
     };
   };
 

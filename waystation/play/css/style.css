@@ -1212,7 +1212,7 @@ body[data-placing] .hint { color: var(--ivory); }
 .sheet-box.wide { width: 720px; }
 #sheet.open .sheet-box { animation: modal-in var(--dur-state) var(--ease-out) backwards; }
 .sheet-box > .spine { top: var(--cut); }
-.sheet-close { position: absolute; top: 12px; right: 12px; }
+.sheet-close { position: absolute; top: 12px; right: 12px; z-index: 1; }
 .sheet-kicker { font: 600 13px/1 var(--font-cond); letter-spacing: .14em; text-transform: uppercase; color: var(--spine, var(--amber)); margin-bottom: 10px; }
 .sheet-title { font: 700 30px/1.05 var(--font-cond); letter-spacing: .06em; text-transform: uppercase; color: var(--ink); margin-bottom: 10px; }
 .sheet-lead { color: var(--ink-2); font-size: var(--fs-body-lg); line-height: 1.55; margin-bottom: 18px; }
@@ -1758,7 +1758,7 @@ img.art { display: block; object-fit: contain; flex: none; user-select: none; -w
   .seg > button, .seg.small > button { height: 32px; }
   .btn.icon.small { width: 32px; height: 32px; min-height: 32px; }
   .shelf.chapter { height: 36px; }
-  .panel-sub .linkish { padding: 9px 0; margin: -9px 0; }
+  .panel-sub .linkish { padding: 15px 0; margin: -15px 0; }   /* a 44 px tap */
   .panel-body .linkish { padding: 6px 0; margin: -6px 0; }
   .hero-row { grid-template-columns: 1fr; }
   .am-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 8px; }
@@ -1807,7 +1807,7 @@ img.art { display: block; object-fit: contain; flex: none; user-select: none; -w
   .sheet-box, .sheet-box.wide { width: auto; max-width: none; max-height: calc(100dvh - var(--sb-h) - 10px); padding: 26px calc(14px + var(--sar)) calc(18px + var(--sab)) calc(18px + var(--sal)); --c: var(--cut); clip-path: polygon(var(--c) 0, 100% 0, 100% 100%, 0 100%, 0 var(--c)); background-size: var(--c) var(--c), 0 0; overscroll-behavior: contain; }
   .sheet-box::before { content: ''; position: absolute; left: 50%; top: 8px; width: 40px; height: 4px; margin-left: -20px; border-radius: 2px; background: rgba(243,233,214,.35); }
   .sheet-close { top: 10px; right: 8px; }
-  .sheet-title { font-size: 24px; }
+  .sheet-title { font-size: 24px; padding-right: 40px; }   /* a long title turns before the close button */
   .sheet-lead { font-size: var(--fs-body); margin-bottom: 14px; }
   .sheet-actions { flex-wrap: wrap; margin-top: 16px; }
   .sheet-actions .btn { flex: 1 1 auto; }
@@ -2556,7 +2556,7 @@ body:not([data-collection]) .rail-btn[data-panel="collection"] { display: none; 
 .btf-strength { display: grid; gap: 4px; }
 .btf-acts { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; margin: 4px 0 12px; }
 .btf-kinds .btd-kind { min-width: 64px; }
-#fort-fab { position: fixed; z-index: 5; left: calc(var(--rail-w, 76px) + 12px); bottom: calc(16px + env(safe-area-inset-bottom, 0px)); display: inline-flex; align-items: center; gap: 6px; min-width: 44px; min-height: 44px; padding: 0 14px 0 10px; border-radius: 22px; color: var(--ink, #F5EAD0); font: 700 14px/1 var(--font-cond, 'Barlow Condensed', sans-serif); letter-spacing: .04em; cursor: pointer; }
+#fort-fab { position: fixed; z-index: 5; left: calc(var(--rail-w, 76px) + 12px); bottom: calc(var(--cb-h, 48px) + 14px + env(safe-area-inset-bottom, 0px)); display: inline-flex; align-items: center; gap: 6px; min-width: 44px; min-height: 44px; padding: 0 14px 0 10px; border-radius: 22px; color: var(--ink, #F5EAD0); font: 700 14px/1 var(--font-cond, 'Barlow Condensed', sans-serif); letter-spacing: .04em; cursor: pointer; }
 #fort-fab .ic { width: 22px; height: 22px; }
 #fort-fab.weak { box-shadow: 0 0 0 2px rgba(232, 85, 60, .85); }
 .fort-fab-dot { width: 9px; height: 9px; margin-left: 2px; border-radius: 50%; background: #E8553C; }
@@ -3551,7 +3551,7 @@ span.pile.plain .art { width: 44px; height: 44px; }
 .am-tile .am-lbl { font-size: 12px; letter-spacing: .02em; text-transform: none; white-space: nowrap; }
 .sku.has-pic { align-items: center; }
 
-.offer-pop { position: fixed; left: calc(var(--rail-w) + var(--inset) + 8px); bottom: calc(var(--cb-h) + 18px); z-index: 6; width: 384px; max-width: calc(100vw - 16px); display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 6px 12px; padding: 12px 12px 6px 16px; border: 1px solid rgba(var(--am-rgb),.5); border-radius: 4px; pointer-events: auto; --spine: var(--am); --spine-glow: var(--glow-am); animation: toast-in 240ms var(--ease-out) backwards; }
+.offer-pop { position: fixed; left: calc(var(--rail-w) + var(--inset) + 8px); bottom: calc(var(--cb-h) + 70px); /* above the fort button */ z-index: 6; width: 384px; max-width: calc(100vw - 16px); display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 6px 12px; padding: 12px 12px 6px 16px; border: 1px solid rgba(var(--am-rgb),.5); border-radius: 4px; pointer-events: auto; --spine: var(--am); --spine-glow: var(--glow-am); animation: toast-in 240ms var(--ease-out) backwards; }
 .offer-pop.out { animation: toast-out 260ms var(--ease-exit) both; }
 .offer-pop .spine { top: 8px; bottom: 8px; }
 .offer-pop .pop-pic { width: 96px; height: 72px; grid-row: 1 / span 2; align-self: center; }
@@ -3630,6 +3630,7 @@ span.pile.plain .art { width: 44px; height: 44px; }
 .deal-ends { grid-area: ends; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 8px; padding: 7px 10px; border-radius: 4px; background: rgba(0,0,0,.38); border: 1px solid rgba(255,190,60,.65); font: 600 15px/20px var(--font-cond); letter-spacing: .03em; color: #FFD36A; }
 .deal-ends .ic { width: 16px; height: 16px; vertical-align: 0; }
 .deal-ends .cd { font: 700 20px/22px var(--font-mono); color: #FFE7A3; letter-spacing: .02em; }
+:is(.offer-ends, .deal-ends, .pop-ends) .cd { white-space: nowrap; }   /* "5d 03:12:41" stays on one line */
 .deal-buy { grid-area: buy; display: flex; align-items: center; justify-content: center; gap: 14px; width: 100%; min-height: 54px; padding: 0 18px; border: 0; border-radius: 5px; background: linear-gradient(180deg, #FFE48A 0%, #FFB627 55%, #F59B0B 100%); color: #2A1600; font: 800 20px/1 var(--font-cond); letter-spacing: .08em; text-transform: uppercase; box-shadow: 0 0 0 1px rgba(255,255,255,.35) inset, 0 0 24px rgba(255,180,40,.55), 0 6px 14px rgba(0,0,0,.45); cursor: pointer; transition: transform var(--dur-micro) var(--ease-out), filter var(--dur-micro) var(--ease-out); }
 .deal-buy .num { font: 800 21px/1 var(--font-mono); letter-spacing: 0; text-transform: none; }
 .deal-buy:hover { filter: brightness(1.08); transform: translateY(-1px); }
@@ -4080,6 +4081,14 @@ body[data-tour] #goal { display: none !important; }
 .pk-bar .fine { margin: 6px 0 0; }
 .pk-acts { display: flex; flex-wrap: wrap; gap: 8px; }
 .pk-acts .btn { flex: 1 1 150px; justify-content: center; min-height: 44px; }
+/* a dear pack's buy button after its first tap (Packs.ask): two short lines on the phone's strip, one in the bar. It turns
+   pale with dark letters; the ring stays the keyboard focus's own. .pk-say tells a screen reader the same words. */
+.pk-ask { white-space: normal; line-height: 1.15; text-align: center; }
+.pk-ask .ic { vertical-align: -2px; }
+.pk-strip .btn.asking[data-pk="buy"] { padding-left: 4px; padding-right: 4px; }   /* no wider than before it asked, so the name beside it keeps its line */
+.pk-strip .pk-ask .ic { width: 12px; height: 12px; }
+#panel .btn.am.asking[data-pk="buy"], #panel .btn.am.asking[data-pk="buy"]:hover:not(:disabled) { background: #F4EAFF; border-color: #C9A2F5; color: #3E1670; text-shadow: none; }
+.pk-say { position: absolute; left: 0; top: 0; clip-path: inset(50%); white-space: nowrap; pointer-events: none; }
 .pk-off { margin: 0 0 10px; }
 .mod-look + .mod-look { margin-top: -4px; }
 .pk-off .btn { min-height: 44px; }
@@ -4123,4 +4132,24 @@ body[data-tour] #goal { display: none !important; }
 }
 @media ((pointer: coarse) and (max-width: 1023px) and (max-height: 500px) and (orientation: landscape)), ((max-width: 760px) and (max-height: 500px) and (orientation: landscape)) {
   body[data-pk-try] { --peek-h: 72px; }
+}
+
+/* 24 Dec: the rail on a computer. Late in a game its buttons are taller than a laptop's screen and the last ones (Store,
+   Settings) ran under the bar at the foot. They draw together first, then the rail scrolls and shows that it does, and
+   Settings stays in sight at its foot. (The dock on a phone is another thing and is left alone.) */
+@media (min-width: 761px) and (min-height: 501px) and (pointer: fine), (min-width: 1024px) and (min-height: 501px) {
+  body[data-kit] #rail, #rail { overflow-x: hidden; overflow-y: auto; scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--pm-rim, #8a93a8) 70%, transparent) transparent; }
+  body[data-kit] #rail::-webkit-scrollbar { display: block; }
+  #rail .rail-btn { flex: 0 1 auto; min-height: min-content; }
+  #rail .rail-btn.pinned { position: sticky; bottom: -10px; z-index: 1; }
+  #rail .rail-btn.pinned:not(.active) { background-color: var(--surface-1, #0F1119); }
+  #rail .rail-btn.pinned:not(.active):hover { background-image: linear-gradient(rgba(255, 255, 255, .08), rgba(255, 255, 255, .08)); }   /* solid under the glow: the buttons scroll beneath it */
+}
+@media (min-width: 1024px) and (min-height: 501px) and (pointer: coarse) { #rail .rail-btn { min-height: 44px; } }   /* a tablet on its side: a finger's size */
+/* 24 Dec: the smallest phones (320 px). With nine digits of money the rank badge lay on the store's button, and Collect all
+   on the fort's: the two balances go without their pictures (each keeps its colour), and Collect all moves off the shield */
+@media (max-width: 359px) {
+  #statusbar :is(.ro.credits, .ro.am) .ro-ic { display: none; }
+  .collect-fab { left: calc(50% + 30px); gap: 7px; padding: 0 10px; }   /* room for eight digits */
+  .sheet-title { font-size: 21px; }   /* "Entertainment" in the Norse letters ends before the close button */
 }

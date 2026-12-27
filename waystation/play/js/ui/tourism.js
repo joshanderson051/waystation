@@ -83,8 +83,8 @@ const ResortPanel = (() => {
   function nextHtml(v) {
     const n = v.next; if (!n) return `<p class="rs-next">Five stars: the finest ${esc(v.words.place)} there is.</p>`;
     const parts = [];
-    if (n.have.n < n.n) parts.push(`${n.n} different attractions`);
-    if (n.have.lv < n.lv) parts.push(`${n.lv} levels in all (now ${n.have.lv})`);
+    if (n.have.n < n.n) parts.push(n.n === 1 ? 'one attraction' : `${n.n} different attractions`);
+    if (n.have.lv < n.lv) parts.push(`${n.lv} ${n.lv === 1 ? 'level' : 'levels'} in all (now ${n.have.lv})`);
     if (n.have.happy < n.happy) parts.push(`quality of life ${Math.round(n.happy * 100)}% (now ${Math.round(n.have.happy * 100)}%)`);
     return `<p class="rs-next">${starRow(n.stars)} next: ${esc(parts.join(', ') || 'keep going')}. ${esc(v.words.season)}: ${esc(v.words.seasonText)}</p>`;
   }

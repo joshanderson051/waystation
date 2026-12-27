@@ -176,12 +176,12 @@ function testHoppers() {
   const early = M.collectAll();
   check('collectAll is open before rank 3', early === 600 && M.hopper(hub.r, hub.c).bank === 0, early);
   M._addXP(900, 'test');
-  check('rank 3 reached (Harbourmaster)', M.rank.level === 3 && M.rank.title === 'Harbourmaster');
+  check(`rank 3 reached (${rankTitle(W, 3)})`, M.rank.level === 3 && M.rank.title === rankTitle(W, 3), M.rank.title);
   const all = M.collectAll();
   check('collectAll with every bank empty gathers nothing', all === 0, all);
   check('Meta.totalRate is the active station rate per real minute (rank 3: +2%)', Math.abs(M.totalRate() - 30.6) < 1e-6, M.totalRate());
   M.profile.rank.xp = 4500; M.profile.rank.level = 5;
-  check('Admiral of the Reach adds 5% to rates', near(M.hopper(dock.r, dock.c).rate, 21, 1e-9) && M.totalRate() === 31.5, M.hopper(dock.r, dock.c).rate);
+  check(`${rankTitle(W, 5)} adds 5% to rates`, near(M.hopper(dock.r, dock.c).rate, 21, 1e-9) && M.totalRate() === 31.5, M.hopper(dock.r, dock.c).rate);
   // demolish loses the bank
   W.advance(10 * MIN);
   const wh = W.placeNear('warehouse'); W.advance(20 * MIN);
@@ -325,7 +325,8 @@ function testMissions() {
   check('reading a transmission completes Incoming Transmission', !!rw, { tx: M.profile.stats.transmissions });
   check('tutorial paid 30 AM in total (20 + 30 = 50 on hand)', M.am === 50, M.am);
   const ms = M.missions();
-  check('the six original Commissioning missions claimed; Clear Your First Ring is now active', ms.filter(m => m.chapter === 'Commissioning' && m.id !== 'c_plot1').every(m => m.claimed) && active().includes('c_plot1'));
+  const first = ms.filter(m => m.chapter === firstChapter(W) && m.id !== 'c_plot1');
+  check(`the six original ${firstChapter(W)} missions claimed; Clear Your First Ring is now active`, first.length === 6 && first.every(m => m.claimed) && active().includes('c_plot1'), first.map(m => m.id));
   check('mission events: progress, complete and claimed all fired', W.events.some(e => e.evt === 'mission' && e.data.state === 'complete') && W.events.some(e => e.evt === 'mission' && e.data.state === 'claimed'));
   check('Trade and Reach chapters are open now', active().includes('t_fuel') && active().includes('k_quarters'));
   check('50 missions in 7 chapters (48 + the two plot missions)', W.MISSIONS.length === 50 && new Set(W.MISSIONS.map(m => m.chapter)).size === 7 && W.MISSIONS.some(m => m.id === 'c_plot1') && W.MISSIONS.some(m => m.id === 'w_plot4'));
@@ -385,19 +386,33 @@ function testDaily() {
   check('nextUp includes the daily timer at local midnight', M.nextUp().some(x => x.kind === 'daily' && x.endsAt > W.clock.now));
 }
 
+// The words the checks expect. Port Solace's are written out here. Run on a world's data (tools/release-gate.mjs and
+// validate-content.mjs set SIM_GAME) they are that world's own, and testWords looks at the list itself.
+const PS_RANKS = ['Ensign', 'Lieutenant', 'Harbourmaster', 'Commodore', 'Admiral of the Reach'];
+const simGame = () => (typeof SIM_GAME === 'string' && SIM_GAME) || '';
+const rankTitle = (W, n) => (simGame() ? W.RANKS[n - 1].title : PS_RANKS[n - 1]);
+const firstChapter = W => (simGame() ? W.MISSIONS.find(m => m.id === 'c_dock').chapter : 'Commissioning');
+function testWords() {
+  if (!simGame()) return;
+  sec(`7a. The words of ${simGame()}`);
+  const W = makeWorld({ seed: 9 }), titles = W.RANKS.map(r => r.title), only = ['Ensign', 'Lieutenant', 'Commodore', 'Admiral of the Reach'];   // a Harbourmaster is at home in Greece and Egypt too
+  check('ten rank titles, all there and all different', titles.length === 10 && titles.every(t => typeof t === 'string' && t.trim()) && new Set(titles).size === 10, titles);
+  check('no rank keeps a title of Port Solace', !titles.some(t => only.includes(t)), titles);
+  check('the first chapter of missions has a name of its own', !!firstChapter(W) && firstChapter(W) !== 'Commissioning', firstChapter(W));
+}
 function testRanks() {
   sec('7. Ranks: thresholds, AM grants, slots');
   const W = makeWorld({ seed: 9 });
   W.record('rank', 'am');
   const M = W.Meta; M.init();
-  check('rank 1 Ensign at 0 XP', M.rank.level === 1 && M.rank.title === 'Ensign' && M.rank.next === 300);
+  check(`rank 1 ${rankTitle(W, 1)} at 0 XP`, M.rank.level === 1 && M.rank.title === rankTitle(W, 1) && M.rank.next === 300);
   const am0 = M.am;
-  M._addXP(299, 'test'); check('299 XP still Ensign', M.rank.level === 1);
-  M._addXP(1, 'test'); check('300 XP -> Lieutenant, +20 AM', M.rank.level === 2 && M.am === am0 + 20);
-  M._addXP(600, 'test'); check('900 XP -> Harbourmaster, +30 AM, Collect All', M.rank.level === 3 && M.am === am0 + 50 && M.canCollectAll());
+  M._addXP(299, 'test'); check(`299 XP still ${rankTitle(W, 1)}`, M.rank.level === 1);
+  M._addXP(1, 'test'); check(`300 XP -> ${rankTitle(W, 2)}, +20 AM`, M.rank.level === 2 && M.am === am0 + 20);
+  M._addXP(600, 'test'); check(`900 XP -> ${rankTitle(W, 3)}, +30 AM, Collect All`, M.rank.level === 3 && M.am === am0 + 50 && M.canCollectAll());
   check('three mission slots below Commodore', M.missionSlots() === 3);
   M._addXP(1100, 'test'); check('2,000 XP -> Commodore, fourth mission slot', M.rank.level === 4 && M.missionSlots() === 4);
-  M._addXP(2500, 'test'); check('4,500 XP -> Admiral of the Reach', M.rank.level === 5 && M.rank.title === 'Admiral of the Reach');
+  M._addXP(2500, 'test'); check(`4,500 XP -> ${rankTitle(W, 5)}`, M.rank.level === 5 && M.rank.title === rankTitle(W, 5), M.rank.title);
   M._addXP(3000, 'test'); check('7,500 XP -> rank 6 (+3,000 per rank)', M.rank.level === 6);
   check('rank events fired for each promotion', W.count('rank') === 5);
   check('rank.pct within 0..1', M.rank.pct >= 0 && M.rank.pct <= 1);
@@ -727,7 +742,7 @@ function testPlots() {
   const W2 = makeWorld({ seed: 26 }); W2.Meta.init(); W2.Meta.addCredits(5000, 'test');
   for (const id of ['c_dock', 'c_warehouse', 'c_solar', 'c_collect', 'c_serve3', 'c_transmission']) { W2.Meta.profile.missions.completed[id] = 1; W2.Meta.profile.missions.claimed[id] = 1; }
   W2.Meta.evalMissions(W2.clock.now, true);
-  check('Clear Your First Ring is the next Commissioning mission', W2.Meta.missions().find(m => m.id === 'c_plot1').active);
+  check(`Clear Your First Ring is the next ${firstChapter(W2)} mission`, W2.Meta.missions().find(m => m.id === 'c_plot1').active);
   W2.Meta.expandPlot(); W2.advance(15 * MIN); W2.advance(300);
   check('...and completes when ring 1 is cleared (+5 AM on claim)', W2.Meta.missions().find(m => m.id === 'c_plot1').claimable && W2.Meta.claimMission('c_plot1').am === 5);
   check('Room to Grow tracks ring 4 in Town', W2.MISSIONS.find(m => m.id === 'w_plot4').goal === 4 && W2.MISSIONS.find(m => m.id === 'w_plot4').chapter === 'Town');
@@ -1056,6 +1071,26 @@ function testPacks() {
   const W4 = liveWorld(), M4 = W4.Meta, P4 = W4.G('Packs'), imp = M4.import(JSON.stringify(old));
   check('an old save loads and gets its pack fields', imp.ok && M4.profile.settings.pack === '' && Array.isArray(M4.profile.entitlements.packSync) && M4.profile.entitlements.packSync.length === 0, imp);
   check('...a pack it already owned is still owned and can be worn', P4.owned('ocean') && P4.applyTown('ocean').ok && M4.profile.settings.pack === 'ocean');
+  // the second tap before a dear pack (Packs.ask, ui/collection.js): 220 and up asks, a cheaper one does not; asking spends nothing
+  {
+    const A = P4, C = W4.clock, had = M4.profile.am;
+    A.unask();
+    check('ask: a pack under 220 is bought at the first tap', A.byId('turquoise').gold < 220 && A.ask('turquoise') === true && !A.asking('turquoise'));
+    check('ask: every pack sold for 220 and up asks first', A.list().filter(p => p.source === 'store' && p.gold >= 220).length > 0 && A.list().filter(p => p.source === 'store').every(p => { A.unask(); return A.ask(p.id) === (p.gold < 220); }));
+    A.unask();
+    const first = A.ask('imperial'); C.now += 100; const quick = A.ask('imperial'); C.now += 900; const second = A.ask('imperial');
+    check('ask: first tap asks, a double tap in one go is one tap, the second tap buys', first === false && quick === false && second === true, { first, quick, second });
+    check('ask: after a purchase it starts over', !A.asking('imperial') && A.ask('imperial') === false);
+    C.now += A.ASK.ms; check('ask: it resets after a few seconds', !A.asking('imperial') && A.ask('imperial') === false);
+    C.now += 1000; check('ask: another pack asks for itself', A.ask('gold_leaf') === false && A.asking('gold_leaf') && !A.asking('imperial'));
+    A.unask(); check('ask: leaving takes it back', !A.asking('gold_leaf') && A.ask('gold_leaf') === false);
+    C.now -= 3600e3; check('ask: a clock set back never leaves it standing', !A.asking('gold_leaf'));
+    C.now += 3600e3; A.unask();
+    check('ask: nothing was spent and nothing given by asking', M4.profile.am === had && !A.owned('imperial') && !A.owned('gold_leaf'));
+    const panel = fs.readFileSync(path.join(ROOT, 'ui', 'collection.js'), 'utf8'), at = panel.indexOf('Packs.ask(p.id)'), buy = panel.indexOf('Packs.buy(');
+    check('ask: the Collection asks before its one call that buys', at > 0 && buy > at && panel.split('Packs.buy(').length === 2);
+    check('ask: a key held down is never the second tap', /if \(e\.repeat && e\.target\.closest\('\[data-pk="buy"\]'\)\) e\.preventDefault\(\)/.test(panel) && panel.split("addEventListener('keydown', onKey)").length === 3);
+  }
 }
 function testLiveOpsCaps() {
   sec('LiveOps 5. Caps, a clock set back, and the save (fix-up, import, other devices)');
@@ -1889,6 +1924,18 @@ const BATTLE_SRC = (() => {
   if (!files.every(x => fs.existsSync(x))) return null;
   return files.map(x => ({ f: path.basename(x), code: fs.readFileSync(x, 'utf8') }));
 })();
+// the seven worlds' name lists are checked by buildtheages tools/battle-validate.mjs, which does not read Port Solace's
+function testRivalNames() {
+  sec('Battles: the rival names');
+  const ctx = vm.createContext({ console });
+  vm.runInContext(fs.readFileSync(path.join(ROOT, 'battle-data.js'), 'utf8'), ctx, { filename: 'battle-data.js' });
+  const { towns, leaders } = vm.runInContext('BATTLE.rivals', ctx), low = a => a.map(n => n.toLowerCase());
+  const twice = a => a.filter((n, i) => a.indexOf(n) !== i);
+  const people = leaders.map(n => n.replace(/^(Commander|Captain|Overseer|Station Master) /, ''));
+  check('at least 60 stations and 40 leaders, as in the seven worlds', towns.length >= 60 && leaders.length >= 40, { towns: towns.length, leaders: leaders.length });
+  check('no rival name twice: stations, leaders, or one person under two ranks', !twice(low(towns.concat(leaders))).length && !twice(low(people)).length, twice(low(towns.concat(leaders, people))));
+  check('every leader has a rank, a first name and a surname, in 26 characters at most', leaders.every((n, i) => n !== people[i] && /^\S+ \S+$/.test(people[i]) && n.length <= 26), leaders.filter((n, i) => n === people[i] || !/^\S+ \S+$/.test(people[i]) || n.length > 26));
+}
 function testLiveOpsSprint() {
   sec('LiveOps 6. The sprint race: two hours against five computer towns, clock-safe, prizes capped');
   const W = liveWorld(), L = W.L, M = W.Meta, p = M.profile, tick = ms => { W.clock.now += ms; W.tickL(); };
@@ -3805,9 +3852,78 @@ function testGrades() {
   }
 }
 
+// OFFERS.md 7: the Specials' countdown (ui/panels.js clockOf) moves every second, however far off the end is
+function testSpecialsClock() {
+  sec('Specials: the countdown is seen running');
+  const src = fs.readFileSync(path.join(ROOT, 'ui', 'panels.js'), 'utf8'), line = src.split('\n').find(l => l.startsWith('const clockOf = '));
+  const clockOf = vm.runInNewContext(line + ';clockOf');
+  check('under two days: h:mm:ss', clockOf(DAY - 1000) === '23:59:59' && clockOf(65e3) === '0:01:05' && clockOf(-5) === '0:00:00', clockOf(DAY - 1000));
+  check('two days and up: days, then hh:mm:ss', clockOf(5 * DAY + 3 * HOUR + 12 * MIN + 41e3) === '5d 03:12:41' && clockOf(2 * DAY) === '2d 00:00:00', clockOf(5 * DAY + 3 * HOUR + 12 * MIN + 41e3));
+  check('a second later it reads something else, all week', [7, 5, 3, 2, 1, 0.5].every(d => clockOf(d * DAY) !== clockOf(d * DAY - 1000)));
+  const ends = src.match(/Ends in'\}(?:<\/span>)? \$\{countdown\(o\.endsAt[^)]*\)/g) || [];
+  check('both kinds of Special in the Store use it', ends.length === 2 && ends.every(x => x.endsWith("'clock')")), ends);
+}
+
+// The names on a map (ui/panels.js placeLabels): inside the map, off the other places, and left alone where there is room
+function testMapLabels() {
+  sec('Maps: every name stays inside');
+  const src = fs.readFileSync(path.join(ROOT, 'ui', 'panels.js'), 'utf8').replace(/\r\n/g, '\n'), at = src.indexOf('function placeLabels(');
+  const place = vm.runInNewContext(src.slice(at, src.indexOf('\n}\n', at) + 2) + ';placeLabels');
+  const item = (x, y, bw, bh = 40) => ({ x, y, r: 24, bw, bh, bt: y + 27 }), W = 340, H = 360;
+  const inside = (its, o) => o.every((p, i) => p.left >= 0 && p.left + p.bw <= W && p.top >= 0 && p.top + p.bh <= H);
+  const clear = (its, o) => o.every((p, i) => its.every((q, k) => k === i || Math.hypot(q.x - Math.max(p.left, Math.min(q.x, p.left + p.bw)), q.y - Math.max(p.top, Math.min(q.y, p.top + p.bh))) >= q.r));
+  const room = [item(170, 100, 84)], a = place(W, H, room);
+  check('a name with room is centred under its place, as before', a[0].left === 128 && a[0].top === 127 && !a[0].up, a);
+  const edge = [item(320, 100, 84), item(15, 200, 84)], b = place(W, H, edge);
+  check('a long name at either side slides in', inside(edge, b) && !b[0].up && !b[1].up, b);
+  const foot = [item(170, 330, 84)], c = place(W, H, foot);
+  check('a name with no room under its place goes over it', inside(foot, c) && c[0].up, c);
+  const near = [item(300, 100, 84), item(300, 160, 84)], tight = [{ ...item(60, 80, 84), one: { bw: 90, bh: 23 } }, item(75, 156, 84)], d = place(W, H, near);
+  check('a name keeps off the next place', inside(near, d) && clear(near, d), d);
+  const e = place(W, H, tight); check('a name in a narrow gap goes onto one line', inside(tight, e) && clear(tight, e) && e[0].one, e);
+  const two = [item(150, 100, 84), item(190, 100, 84)], g = place(W, H, two), apart = (p, q) => p.left + p.bw <= q.left || q.left + q.bw <= p.left || p.top + p.bh <= q.top || q.top + q.bh <= p.top;
+  check('two names that would lie on each other are parted', two[0].x + 42 > two[1].x - 42 && apart(g[0], g[1]) && inside(two, g), g);
+  // QA 23 Dec: two names 3 px apart read as one line (Egypt's outposts, Greece's Map)
+  const gap = (p, q) => Math.max(q.left - p.left - p.bw, p.left - q.left - q.bw), tall = (p, q) => Math.max(q.top - p.top - p.bh, p.top - q.top - q.bh);
+  const row = [item(100, 100, 84, 14), item(187, 100, 84, 14)], r = place(W, H, row);
+  check('two names 3 px apart side by side are set apart', row[1].x - row[0].x - 84 === 3 && (gap(r[0], r[1]) >= 6 || tall(r[0], r[1]) >= 2) && inside(row, r) && clear(row, r), r);
+  // 24 Dec: on a 320 px phone the Map's picture is drawn smaller than its units, so the gap is asked for in pixels
+  const px = 1.5, small = [item(100, 100, 84, 14), item(190, 100, 84, 14)], s = place(W, H, small, 1, px), bw = gap(s[0], s[1]) / px, th = tall(s[0], s[1]) / px;
+  check('on a map drawn smaller than its units the gap is still 6 px beside or 2 px below on the screen', bw >= 6 || th >= 2, { bw, th, s });
+  check('a map with no names gives an empty list', Array.isArray(place(W, H, [])) && place(W, H, []).length === 0);
+  const slim = [item(35, 100, 84)], n = place(70, H, slim);
+  check('a map narrower than a name shows the name from its start', n.length === 1 && n[0].left === 3 && n[0].bw === 84 && Number.isFinite(n[0].top), n);
+  const high = [{ x: 170, y: 50, r: 24, bw: 60, bh: 36, bt: -4, one: { bw: 110, bh: 18, bt: 14 } }], u = place(W, H, high);
+  check('a two-line name with no room over its place goes onto one line there, its foot by the place', u[0].one && !u[0].up && u[0].top === 14 && u[0].bh === 18, u);
+  const off = [item(300, 100, 100, 20), { ...item(385, 95, 100, 20), r: 20, bt: 57, far: 18 }], v = place(400, 270, off);
+  check('a name that may stand farther from its place does so to keep off the next one', clear(off, v) && v[1].top < 57 && v[1].left + 100 <= 400 && place(400, 270, [off[1]])[0].top === 57, v);
+  check('the same map gives the same names\' places every time', JSON.stringify(place(W, H, near)) === JSON.stringify(d));
+}
+
+// A tab that comes while its panel is open waits for a finger that is down (ui/panels.js Hands), but not for ever: a press
+// whose end was never heard counts for 10 s, for the redraw and for the Colonies tab alike
+function testHands() {
+  sec('A press that never ended does not hold the panel');
+  const src = fs.readFileSync(path.join(ROOT, 'ui', 'panels.js'), 'utf8').replace(/\r\n/g, '\n'), line = src.split('\n').find(l => l.startsWith('const Hands = '));
+  const Hands = vm.runInNewContext(line.replace(/\/\/.*$/, '') + ';Hands', { Date });
+  const none = Hands.held(); Hands.down = {}; Hands.at = Date.now(); const now = Hands.held(); Hands.at = Date.now() - 10001; const old = Hands.held();
+  check('held: no press no, a press now yes, one from over 10 s ago no', none === false && now === true && old === false, { none, now, old });
+  check('nothing in the panels reads a press without its age', !src.split('\n').some(l => /Hands\.down/.test(l) && !/Hands\.held\(\)|Hands\.down = |e\.pointerType === 'mouse'/.test(l)));
+}
+
+// Voyages and colonies: each world draws its own two icons (ui/format.js WORLD_ICONS), Port Solace keeps the rocket and the planet
+function testWorldIcons() {
+  sec('Icons: a boat or a wagon in the worlds, a rocket in Port Solace');
+  const src = fs.readFileSync(path.join(ROOT, 'ui', 'format.js'), 'utf8').replace(/\r\n/g, '\n'), from = src.indexOf('const UI_ICONS = '), to = src.indexOf('if (typeof ICONS', from), worlds = ['greece', 'rome', 'china', 'egypt', 'maya', 'oldwest', 'norse'];
+  const look = id => { const u = vm.runInNewContext(src.slice(from, to) + ';UI_ICONS', id ? { GAME_INFO: { id } } : {}); return [u.expeditions.d, u.planet.d]; };
+  const ps = look(''), all = worlds.flatMap(look);
+  check('Port Solace keeps its rocket and its ringed planet', ps[0].startsWith('M12 2.5c3 2.5') && ps[1].startsWith('M18 12a6 6'), ps);
+  check('the seven worlds have fourteen icons of their own, none of them Port Solace\'s', new Set(all).size === 14 && !all.some(d => ps.includes(d)) && all.every(d => /^M[-\d.\sA-Za-z]+$/.test(d)));
+}
+
 (async function main() {
   console.log(`Port Solace v2 sim-test  (${FILES.join(', ')})`);
-  const tests = [testNewProfileAndTutorial, testHoppers, testOffline, testExpeditions, testMissions, testDaily, testRanks, testSectors, testExportImportAndReset, testMigration, testV1Sim, testStore, testConvoyAndMisc, testShippedPreset, testPlots, testAchievements, testLiveries, testMigrateScript, testImportPage, testGifts, testTreasuryStore, testRecovery, testBattleModes, testFort];
+  const tests = [testNewProfileAndTutorial, testHoppers, testOffline, testExpeditions, testMissions, testDaily, testWords, testRanks, testSectors, testExportImportAndReset, testMigration, testV1Sim, testStore, testConvoyAndMisc, testShippedPreset, testPlots, testAchievements, testLiveries, testMigrateScript, testImportPage, testGifts, testTreasuryStore, testRecovery, testBattleModes, testFort, testRivalNames];
   tests.push(testColonies, testColonyDay, testColonyReview);
   tests.push(testPuzzle, testPuzzleCap, testColoniesV2);   // realms-1218: js/puzzle.js, colonies v2
   tests.push(testLiveOpsCalendar, testLiveOpsDays, testLiveOpsWeeks, testLiveOpsSeason, testLiveOpsCaps, testSeasonPass, testMedalShop, testPacks, testLiveOpsSprint);   // js/liveops.js
@@ -3817,6 +3933,7 @@ function testGrades() {
   tests.push(testTourism);   // the resort (RESORT.md): js/tourism.js
   tests.push(testOnlyHere, testSpecialty, testAurelia);   // the sector specialties and the resort at Aurelia Gate (SPECIALTY.md): js/specialty.js, js/tourism.js
   tests.push(testColoniesV3);   // colonies-v3: lands, areas, specialties (COLONIES-V3.md)
+  tests.push(testSpecialsClock, testMapLabels, testHands, testWorldIcons);
   tests.push(testGrades);   // building levels 4 to 10 (LEVELS.md)
   for (const t of tests) {
     try { await t(); } catch (e) { results.fail++; results.failures.push(`${t.name}: threw ${e && e.stack}`); console.log(`  THREW ${e && e.stack}`); }
