@@ -102,7 +102,8 @@ const SpecialtyPanel = (() => {
       acts.push(`<button type="button" class="btn${can.ok ? ' primary' : ''}" data-sp-act="build" data-sp="${esc(x.id)}"${can.ok ? '' : ' disabled'}>${icon(x.lvl ? 'upgrade' : 'build', 14)}<span>${label} ${M()} ${Fmt.n(x.next.cost + x.next.goods.money)}<small> cr</small></span></button>`);
       if (!can.ok && can.why && !v.busy) state += `<div class="sp-why">${esc(can.why)}</div>`;
     } else state = `<div class="sp-line">${icon('check', 12)}<span>Top level</span></div>`;
-    return `<div class="sp-card${empty ? ' empty' : ''}"><i class="spine"></i><div class="sp-art">${pic(a.art, Math.max(1, x.lvl), 150, a.name)}</div>` +
+    if (typeof Interiors !== 'undefined') { const look = Interiors.button(a, x.lvl); if (look) acts.push(look); }
+    return `<div class="sp-card${empty ? ' empty' : ''}${CardPick.is('specialty', x.id) ? ' is-picked' : ''}" data-card="${esc(x.id)}"><i class="spine"></i><div class="sp-art">${pic(a.art, Math.max(1, x.lvl), 150, a.name)}</div>` +
       `<div class="sp-main"><div class="sp-pname">${esc(a.name)}${x.lvl >= 1 && typeof lvlTicks === 'function' ? lvlTicks(x.lvl) : ''}</div><p class="sp-text">${esc(a.text || '')}</p>${state}</div>` +
       (acts.length ? `<div class="sp-acts">${acts.join('')}</div>` : '') + `</div>`;
   }
@@ -133,17 +134,20 @@ const SpecialtyPanel = (() => {
       for (const x of v.parts) h += cardHtml(x, v);
       paint(F.body, h, sig, 'sp');
       tickTimers(F.body);
+      CardPick.show(F.body, 'specialty');
     };
     F.body.addEventListener('click', e => click(e, render));
+    CardPick.watch(F.body);
     render();
-    return { update: render, destroy() { sync(); } };
+    return { update: render, destroy() { CardPick.clear('specialty'); sync(); } };
   }
 
   // ---------------------------------------------------------------- actions
   const said = (res, fallback) => { if (!res || res.ok === false) { UI.toast((res && res.why) || fallback, 'warn', { chip: Specialty.words.title }); if (typeof Sound !== 'undefined' && Sound.error) Sound.error(); return false; } return true; };
   function click(e, rerender) {
+    if (typeof Interiors !== 'undefined' && Interiors.clicked(e)) return;
     const tab = e.target.closest('button[data-sp-sec]');
-    if (tab) { if (tab.dataset.spResort && typeof ResortPanel !== 'undefined') { ResortPanel.show(); return; } cur = tab.dataset.spSec; if (rerender) rerender(); return; }
+    if (tab) { if (tab.dataset.spResort && typeof ResortPanel !== 'undefined') { ResortPanel.show(); return; } cur = tab.dataset.spSec; CardPick.clear('specialty'); if (rerender) rerender(); return; }
     const b = e.target.closest('button[data-sp-act]'); if (!b || b.disabled) return;
     const act = b.dataset.spAct, id = b.dataset.sp, sid = cur, v = Specialty.view(sid), x = v && v.parts.find(y => y.id === id);
     if (act === 'collect') {
@@ -188,8 +192,8 @@ const SpecialtyPanel = (() => {
     // Collect all (the map's button and Q): the specialties' banks come with the buildings'
     const collectAll = UI.collectAll;
     if (typeof collectAll === 'function') UI.collectAll = function () { const r = collectAll.apply(this, arguments); try { if (on() && Specialty.collectAll() > 0) UI.refresh(); } catch (e) { /* the buildings were collected */ } return r; };
-    // a tap on the works on the map
-    if (typeof Engine !== 'undefined' && typeof Engine.on === 'function') Engine.on('specialty-click', d => { if (!on()) return; const sid = d && d.sector; if (sid && Specialty.open(sid)) { cur = sid; UI.openPanel('specialty'); } });
+    // a tap on the works on the map: on one of its buildings ({ sector, id }), the panel opens at that part's card
+    if (typeof Engine !== 'undefined' && typeof Engine.on === 'function') Engine.on('specialty-click', d => { if (!on()) return; const sid = d && d.sector; if (sid && Specialty.open(sid)) { cur = sid; CardPick.set('specialty', d.id); UI.openPanel('specialty'); /* release 1230: on a phone the tap that opened the panel also pressed the button that came up under the finger */ { const p = document.getElementById('panel'); if (p) { p.style.pointerEvents = 'none'; setTimeout(() => { p.style.pointerEvents = ''; }, 400); } } } });
     Sim.on('specialty', d => { sync(); if (UI.panel === 'specialty' && UI._inst) UI._inst.update(); });
     sync();
   }

@@ -402,8 +402,9 @@ const BattleView = (() => {
 
   // ---------------------------------------------------------------- sound (ui/sound.js: short synthesized cues on its sfx bus, under its own settings)
   const lastCue = {};
+  let quiet = false;         // a demo is drawing: nothing it does makes a sound
   function cue(name, k) {
-    const S = glob.sound; if (!S) return;
+    const S = glob.sound; if (!S || quiet) return;
     let ok = false; try { ok = S._ok(); } catch (e) { ok = false; }
     if (!ok) return;
     const now = performance.now(), gap = { hit: 70, arrow: 60, thud: 50, bolt: 80, drop: 40, heal: 220, die: 90, crumble: 90 }[name] || 0;
@@ -454,20 +455,22 @@ const BattleView = (() => {
 
   // ---------------------------------------------------------------- the view
   let current = null;        // the one open view
+  let demo = null;           // the one troop demo (mode 'demo'), in its own box on another sheet; never `current`, and shut before a real view opens
 
   class View {
     constructor(o) {
       this.o = o; this.B = globalThis.BattleCore; this.world = o.world || {}; this.words = this.world.words || {};
-      this.mode = o.mode === 'replay' ? 'replay' : o.mode === 'edit' ? 'edit' : 'fight';
-      this.isFort = !!(o.base && o.base.fort);
+      this.mode = o.mode === 'replay' ? 'replay' : o.mode === 'edit' ? 'edit' : o.mode === 'demo' ? 'demo' : 'fight';
+      this.isFort = !!(o.base && o.base.fort) && this.mode !== 'demo';   // (a demo's little base is a fort to the core only, so its walls stand; it is drawn on ordinary ground)
       this.look = this.world.style === 'space' || this.world.field ? 'space' : 'old';   // the premium look (BATTLES.md 23): holographic plates for a station, carved and gilded for the ancient worlds
       this.team = this.world.teamColour || '#D8342C'; this.rival = this.world.rivalColour || rivalOf(this.team); this.teamInt = toInt(this.team);
-      this.given = this.mode === 'replay' ? (Array.isArray(o.commands) ? o.commands.slice() : []) : null;
+      this.given = this.mode === 'replay' || this.mode === 'demo' ? (Array.isArray(o.commands) ? o.commands.slice() : []) : null;
       this.commands = [];                                    // every command the core accepted, in order: what the server replays
       this.speed = this.mode === 'replay' ? clamp(Number(o.speed) || 1, 1, 4) : 1;
       this.phone = matchMedia('(max-width: 760px), ((pointer: coarse) and (max-width: 1023px))').matches;
       this.reduced = glob.reduced;
       this.q = glob.lowTier || this.reduced ? 0.45 : this.phone ? 0.7 : 1;   // how much decoration: particles and the picture's sharpness
+      if (this.mode === 'demo') { this.q = Math.min(this.q, this.phone ? 0.5 : 0.7); this.loops = 0; this.demoMs = 0; this.seen = true; }
       this.dead = false; this.ready = false; this.ended = false; this.paused = false; this.lost = false;
       this.acc = 0; this.vt = 0; this.last = 0; this.fps = 60; this.frameMs = 16; this.slow = 0;
       this.S = []; this.U = []; this.parts = []; this.shots = []; this.timers = []; this.pool = []; this.barPool = [];
@@ -502,6 +505,7 @@ const BattleView = (() => {
     // ------------------------------------------------------------ the page
     buildDom() {
       if (this.mode === 'edit') return this.buildEditDom();
+      if (this.mode === 'demo') return this.buildDemoDom();
       const o = this.o, op = o.opponent || {}, W = this.words, replay = this.mode === 'replay';
       const stars = `<span class="bv-stars" aria-hidden="true">${[0, 1, 2].map(() => `<i>${SVG.star}</i>`).join('')}</span>`;
       const sub = [op.trophies != null ? `<span class="bv-tr">${SVG.trophy}<b class="num">${number(op.trophies)}</b></span>` : '', op.league ? `<span>${esc(op.league)}</span>` : ''].filter(Boolean).join('');
@@ -585,6 +589,21 @@ const BattleView = (() => {
       try { this.ro = new ResizeObserver(() => this.resize()); this.ro.observe(this.el.stage); } catch (e) { this.ro = null; }
       this.bindPointer();
     }
+    // A troop demo's page: a canvas in the box it was given (o.host), and nothing else. No sheet, no buttons, no input.
+    buildDemoDom() {
+      const root = document.createElement('div'); root.className = 'bv-demo'; root.dataset.phase = 'load'; root.dataset.loops = '0';
+      root.innerHTML = '<div class="bv-demo-stage"><canvas class="bv-demo-canvas" aria-hidden="true"></canvas></div>';
+      this.o.host.appendChild(root); this.root = root; this.sheet = false;
+      this.el = { stage: root.firstChild, canvas: root.querySelector('canvas'), stars: [], goals: [] };
+      this.on(document, 'visibilitychange', () => { this.last = performance.now(); });
+      try { this.ro = new ResizeObserver(() => this.resize()); this.ro.observe(this.el.stage); } catch (e) { this.ro = null; }
+      try { this.io = new IntersectionObserver(es => { this.seen = es[es.length - 1].isIntersecting; }); this.io.observe(this.el.stage); } catch (e) { this.io = null; }   // scrolled out of sight: it waits
+    }
+    // the stage's box; a demo's is its layout size, since the sheet it sits on may still be sliding or scaling in
+    stageRect() {
+      const st = this.el.stage; if (this.mode !== 'demo') return st.getBoundingClientRect();
+      const w = st.clientWidth, h = st.clientHeight; return { left: 0, top: 0, right: w, bottom: h, width: w, height: h };
+    }
     // ---- the editor's seam: a new base drawn in place (a new grid size builds the scene again), marks on the ground
     setBase(base) {
       if (this.dead || this.mode !== 'edit') return false;
@@ -649,12 +668,13 @@ const BattleView = (() => {
 
     // ------------------------------------------------------------ the renderer
     async initPixi() {
-      const cv = this.el.canvas, r = this.el.stage.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
-      this.res = Math.min(dpr, this.q < 0.6 ? 1.5 : 2);
+      const cv = this.el.canvas, r = this.stageRect(), dpr = window.devicePixelRatio || 1;
+      this.res = Math.min(dpr, this.q < 0.6 || this.mode === 'demo' ? 1.5 : 2);
       const app = new PIXI.Application();
       await app.init({ canvas: cv, width: Math.max(2, r.width), height: Math.max(2, r.height), resolution: this.res, autoDensity: true, background: this.world.field ? toInt(this.world.field.background) : 0x29521f, antialias: !this.phone,
         preference: 'webgl', powerPreference: 'high-performance', autoStart: false, sharedTicker: false });
       try { app.ticker.stop(); } catch (e) { /* never started */ }
+      if (this.dead) { try { app.destroy({ removeView: false }, { children: true, context: true }); } catch (e) { /* half made */ } return; }   // closed while the renderer was starting
       this.app = app; this.vw = r.width; this.vh = r.height;
       const C = () => new PIXI.Container(), L = this.L = {};
       L.world = C(); app.stage.addChild(L.world);
@@ -663,7 +683,7 @@ const BattleView = (() => {
       app.stage.eventMode = 'none';
       if (!this._ctx) {
         this._ctx = true;
-        this.on(cv, 'webglcontextlost', e => { e.preventDefault(); this.lost = true; this.lostAt = performance.now(); });
+        this.on(cv, 'webglcontextlost', e => { e.preventDefault(); this.lost = true; this.lostAt = performance.now(); if (this.mode === 'demo') this.fail(new Error('the drawing surface was lost')); });
         this.on(cv, 'webglcontextrestored', () => { this.lost = false; });
       }
     }
@@ -707,6 +727,7 @@ const BattleView = (() => {
         await this.prepareScene();
         if (this.dead) return;
       } catch (e) { this.fail(e); return; }
+      if (this.mode === 'demo') { this.startDemo(); return; }
       if (this.mode !== 'edit') this.buildBar(); else { this.measure(); this.fit(true); }
       this.ready = true;
       if (this.mode === 'fight' && !this.reduced) this.beginIntro();
@@ -720,6 +741,38 @@ const BattleView = (() => {
       this.last = performance.now();
       const loop = now => { if (this.dead) return; this.raf = requestAnimationFrame(loop); this.frame(now); };
       this.raf = requestAnimationFrame(loop);
+    }
+    // A demo plays its script over and over until it is closed. On a phone it draws thirty times a second at most: the town
+    // is still running behind the sheet. A demo whose sheet has gone without telling anyone lets itself go.
+    startDemo() {
+      if (!this.root.isConnected) { this.shutdown(); return; }
+      this.measure(); this.fit(true); this.ready = true; this.root.dataset.phase = 'play';
+      this.L.badges.visible = false;                         // the signs over the defences belong to a real fight
+      const least = this.phone || glob.lowTier ? 30 : 0;
+      this.last = performance.now();
+      const loop = now => {
+        if (this.dead) return;
+        if (!this.root.isConnected) { this.shutdown(); return; }
+        this.raf = requestAnimationFrame(loop);
+        if (!this.seen) { this.last = now; return; }
+        if (now - this.last >= least) this.demoFrame(now);
+      };
+      this.demoFrame(this.last + 1);
+      if (this.dead) return;
+      this.raf = requestAnimationFrame(loop);
+      if (typeof this.o.onReady === 'function') { try { this.o.onReady(this); } catch (e) { /* the caller's own */ } }
+    }
+    demoFrame(now) {
+      let dt = now - this.last; this.last = now; if (!(dt > 0)) dt = 0; if (dt > 400) dt = 50;
+      const len = (Number(this.o.loop) || 100) * TICK;
+      quiet = true;
+      try {
+        this.demoMs += dt;
+        if (this.demoMs >= len) { this.demoMs = 0; this.loops++; this.root.dataset.loops = this.loops; this.restart(); }
+        this.root.classList.toggle('bv-demo-cut', this.demoMs > len - 280);   // a short dip between one showing and the next
+        this.advance(dt, false); this.draw(Math.min(dt, 100));
+      } catch (e) { this.fail(e); }
+      finally { quiet = false; }
     }
     beginIntro() {
       const c = this.cam; if (!c) return;
@@ -757,7 +810,9 @@ const BattleView = (() => {
       this.retrying = false;
     }
     fail(e) {
+      if (this.dead) return;
       try { console.warn('[battle-view]', e); } catch (x) { /* no console */ }
+      if (this.mode === 'demo') { this.shutdown(); if (typeof this.o.onFail === 'function') { try { this.o.onFail(); } catch (x) { /* the caller's own */ } } return; }   // the still picture under it stays
       if (this.el && this.el.veil) { this.el.veil.classList.remove('bv-out'); this.el.veil.innerHTML = `<span>The battlefield could not be drawn.</span><span class="bv-row"><button type="button" class="bv-btn bv-primary" data-bv="retry">Try again</button><button type="button" class="bv-btn bv-ghost" data-bv="close">Close</button></span>`; if (!this.el.veil.isConnected) this.root.appendChild(this.el.veil); }
       this.broken = true;
     }
@@ -897,7 +952,7 @@ const BattleView = (() => {
     }
     async loadDecor() {
       const P = glob.pack, ids = P && P.groups && P.groups.decor && P.groups.decor.ids;
-      if (!ids || !ids.length || this.q < 0.5) return;
+      if (!ids || !ids.length || this.q < 0.5 || this.mode === 'demo') return;
       const size = P.groups.decor.sizes[0], tex = await Promise.all(ids.map(id => this.load(this.packUrl('decor', id, size))));
       if (this.dead) return;
       const b = this.battle, got = tex.filter(Boolean); if (!got.length) return;
@@ -1106,24 +1161,26 @@ const BattleView = (() => {
       // this battle can show are fetched (its army, its heroes, the guards' line); another role comes when it is first seen.
       const need = this.needRoles();
       for (const role of roles) {
+        if (this.mode === 'demo' && !need.has(role)) continue;   // a demo fetches only who is in it
         const own = role === 'guard' && P && P.sheets && P.sheets.battle_guard, R = STAND[role], real = own || (P && P.sheets && P.sheets['battle_' + (role === 'guard' ? 'line' : role)]);
         const m3 = B3 && B3.units[role === 'guard' ? 'line' : role];
         if (m3 && !own && B3.grid && B3.grid.hd) { if (need.has(role)) jobs.push(this.loadHd(role)); continue; }
         jobs.push((async () => {
           if (m3 && !own) {                                   // photographed from a model: nine headings of walk, attack, fall
-            const small = this.phone && !(this.vw > 700) && !BIG3D[role], g = B3.grid, k = small ? g.small : 1;   // phones take the lighter sheet (three quarters of the size); a desktop the full one
+            const small = (this.phone || this.mode === 'demo') && !(this.vw > 700) && !BIG3D[role], g = B3.grid, k = small ? g.small : 1;   // phones take the lighter sheet (three quarters of the size); a desktop the full one
             const t = await this.load(P.base + B3.dir + (role === 'guard' ? 'line' : role) + (small ? '-s' : '') + '.webp');
             if (t && !this.dead) {
               const cell = m3.cell || g.cell, cw = Math.round(cell[0] * k), ch = Math.round(cell[1] * k), cols = m3.idle + 1, rows = [];
               for (let d = 0; d < g.dirs; d++) { const row = []; for (let c = 0; c < cols; c++) row.push(this.sub(t, c * cw, d * ch, cw, ch)); rows.push(row); }
               const scale = m3.span * PX_M * (this.phone ? 1.15 : 1) / cw, h = m3.h * k * scale;
               this.tex.unit[role] = { d3: m3, rows, scale, ay: g.foot, h, attack: true, real: true, tint: role === 'guard' ? toInt(mix('#ffffff', this.rival, 0.55)) : 0xFFFFFF };
-              if (role !== 'guard') { const c = await this.load(P.base + B3.dir + role + '-card.webp'); if (c && this.tex.unit[role]) { this.tex.unit[role].cardTex = c; this.refreshCard(role); } }
+              if (role !== 'guard' && this.mode !== 'demo') { const c = await this.load(P.base + B3.dir + role + '-card.webp'); if (c && this.tex.unit[role]) { this.tex.unit[role].cardTex = c; this.refreshCard(role); } }
               return;
             }
           }
           if (real) {
             const two = real.file2x && (window.devicePixelRatio || 1) > 1.3 && !this.phone, t = await this.load(P.base + (two ? real.file2x : real.file));
+            if (this.dead) return;
             if (t) { atlas(role, t, real, two ? 2 : 1, real.big ? R.h * 1.08 : R.h); this.tex.unit[role].tint = role === 'guard' && !own ? toInt(mix('#ffffff', this.rival, 0.4)) : 0xFFFFFF; return; }
           }
           let got = null;
@@ -1152,11 +1209,11 @@ const BattleView = (() => {
       const L = this.hdLoads || (this.hdLoads = {}); if (L[role]) return L[role];
       const P = glob.pack, B3 = P.battle3d, name = role === 'guard' ? 'line' : role;
       return (L[role] = (async () => {
-        const A = await this.hdAtlas(role, this.phone);    // a phone, upright or on its side, starts on the half-size pages
+        const A = await this.hdAtlas(role, this.phone || this.mode === 'demo');    // a phone, upright or on its side, starts on the half-size pages (and a demo's small stage never needs more)
         if (!A || this.dead) return;
         this.tex.unit[role] = A;
         for (const u of this.U) if (u && !u.gone && u.role === role) u.atlas = A;
-        if (role !== 'guard') { const c = await this.load(P.base + B3.dir + name + '-card.webp'); if (c && this.tex.unit[role]) { this.tex.unit[role].cardTex = c; this.refreshCard(role); } }
+        if (role !== 'guard' && this.mode !== 'demo') { const c = await this.load(P.base + B3.dir + name + '-card.webp'); if (c && this.tex.unit[role]) { this.tex.unit[role].cardTex = c; this.refreshCard(role); } }
       })());
     }
     async hdAtlas(role, small) {
@@ -1185,7 +1242,7 @@ const BattleView = (() => {
     // the screen take their full pages, and give them back when the camera has been out again a while: sharp where it
     // is looked at, while what the graphics card holds stays near the phone's budget (BATTLES.md 24).
     sharpen() {
-      if (!this.phone || !this.hdLoads || this.mode === 'edit' || this.q < 0.5) return;
+      if (!this.phone || !this.hdLoads || this.mode === 'edit' || this.mode === 'demo' || this.q < 0.5) return;
       const now = performance.now(); if (now - (this.sharpAt || 0) < 450) return; this.sharpAt = now;
       const c = this.cam, close = c.z >= c.start * 1.55, up = this.sharp || (this.sharp = {});
       if (close) {
@@ -1419,7 +1476,7 @@ const BattleView = (() => {
     }
     after(ms, fn) { if (ms <= 0) fn(); else this.timers.push({ at: this.vt + ms, fn }); }
     runTimers() { const T = this.timers, vt = this.vt; for (let i = 0; i < T.length; i++) if (T[i].at <= vt) { const f = T[i].fn; T[i] = T[T.length - 1]; T.pop(); i--; f(); } }
-    shake(a) { if (!this.reduced) this.shakeAmp = Math.max(this.shakeAmp, a); }
+    shake(a) { if (this.mode === 'demo') a = Math.min(a, 1.5); if (!this.reduced) this.shakeAmp = Math.max(this.shakeAmp, a); }
 
     // ------------------------------------------------------------ the tick's events, turned into what is seen
     // The core's shots land at once; here an arrow takes a tick or two to arrive, and what it does (the bar, the
@@ -1582,7 +1639,7 @@ const BattleView = (() => {
       this.shake(2.2); cue('boom');
     }
     star(n) {
-      if (n <= this.shownStars) return;
+      if (n <= this.shownStars || this.mode === 'demo') return;
       const from = this.shownStars;
       this.shownStars = n; this.banner(`<span class="bv-bigstar">${SVG.star}</span><span class="bv-star-word">${esc(['', 'First', 'Second', 'Third'][n] || '')} ${esc(String(this.word('star', 'star')).toLowerCase())}!</span>`, 'star', 1300); cue('star', n);
       // the big star flies up into its place in the top bar, which lights as it lands (BATTLES.md 23)
@@ -1702,7 +1759,7 @@ const BattleView = (() => {
       this.advance(dt, false);
       this.draw(Math.min(dt, 100));
     }
-    speedNow() { return this.mode === 'replay' ? this.speed : BattleViewDebug.speed > 1 ? BattleViewDebug.speed : this.speed; }
+    speedNow() { return this.mode === 'replay' || this.mode === 'demo' ? this.speed : BattleViewDebug.speed > 1 ? BattleViewDebug.speed : this.speed; }
     // Fast forward in a fight (FEEL-1215): 1x, 2x, 4x. Only the view's clock runs faster: the core still steps one
     // 100 ms tick at a time and every command keeps the tick it was given at, so the server's replay is unchanged.
     showFf() { const f = this.el && this.el.ff; if (f && f.hidden && this.mode === 'fight') f.hidden = false; }
@@ -1800,6 +1857,7 @@ const BattleView = (() => {
 
     // ------------------------------------------------------------ the camera
     measure() {
+      if (this.mode === 'demo') { const q = this.rect = this.stageRect(); this.vw = Math.max(2, q.width); this.vh = Math.max(2, q.height); this.inTop = this.inBottom = 0; this.cx = this.vw / 2; this.cy = this.vh / 2; return; }
       const r = this.el.stage.getBoundingClientRect(), top = this.el.top ? Math.max(this.el.top.getBoundingClientRect().bottom, this.el.editTop && this.el.editTop.childElementCount ? this.el.editTop.getBoundingClientRect().bottom : 0) - r.top : 0, low = this.el.bar || this.el.replay || this.el.edit, bottom = low ? r.bottom - low.getBoundingClientRect().top : 0;
       this.vw = Math.max(2, r.width); this.vh = Math.max(2, r.height); this.rect = r;
       // the goals strip hangs under the top bar (under the End button where that sits on a second row); the town is framed below it
@@ -1814,6 +1872,7 @@ const BattleView = (() => {
     // bars, with room round it to send units in (that room may run a little under the bars, which are see-through).
     // A town too big for that at a size a finger can aim at starts at that size instead, centred, and is panned.
     fit(first) {
+      if (this.mode === 'demo') { this.fitDemo(); return; }
       const b = this.battle, c = this.cam, aw = this.vw, ah = this.vh - this.inTop - this.inBottom;
       const mw = (b.W + b.H) * HW, mh = (b.W + b.H) * HH + 40, TALL = 46;
       // the town itself (what stands), and the ground no one may be sent onto round it
@@ -1850,6 +1909,16 @@ const BattleView = (() => {
       c.z = clamp(c.z, c.min, c.max);
       this.clampCam();
     }
+    // a demo is framed on everything in it: what stands, and every place a unit is sent in at
+    fitDemo() {
+      const b = this.battle, c = this.cam, B = { x0: 1e9, x1: -1e9, y0: 1e9, y1: -1e9 };
+      const put = (x, y, up) => { const p = this.toWorld(x, y); B.x0 = Math.min(B.x0, p.x - HW * 0.8); B.x1 = Math.max(B.x1, p.x + HW * 0.8); B.y0 = Math.min(B.y0, p.y - up); B.y1 = Math.max(B.y1, p.y + HH * 0.7); };
+      for (const s of b.S) put(s.x, s.y, s.id === 'hub' || s.kind === 2 ? 66 : 48);
+      for (const d of this.given) if (d.kind === 'drop') put(d.x, d.y, 34);
+      this.townBox = B;
+      c.z = c.start = c.min = c.max = clamp(Math.min(this.vw / (B.x1 - B.x0), this.vh / (B.y1 - B.y0)) * 0.98, 0.2, 2);
+      c.x = (B.x0 + B.x1) / 2; c.y = (B.y0 + B.y1) / 2;
+    }
     // tools and the report: how much of the screen's width the town takes as the camera stands
     // share: the town's width over the screen's; fill: its height over the room between the bars (a short screen is held by that)
     townShare() { const t = this.townBox, c = this.cam; return t ? { share: +((t.x1 - t.x0) * c.z / this.vw).toFixed(3), fill: +((t.y1 - t.y0) * c.z / Math.max(1, this.vh - this.inTop - this.inBottom)).toFixed(3), cell: +(2 * HW * c.z).toFixed(1), zoom: +c.z.toFixed(3), max: +c.max.toFixed(2) } : null; }
@@ -1859,13 +1928,13 @@ const BattleView = (() => {
     zoomAt(sx, sy, z) { const c = this.cam, w = this.screenToWorld(sx, sy); c.z = clamp(z, c.min, c.max); c.x = w.x - (sx - this.cx) / c.z; c.y = w.y - (sy - this.cy) / c.z; this.clampCam(); }
     resize() {
       if (this.dead || !this.app || !this.el) return;
-      const r = this.el.stage.getBoundingClientRect(); if (r.width < 2 || r.height < 2) return;
+      const r = this.stageRect(); if (r.width < 2 || r.height < 2) return;
       if (Math.abs(r.width - this.vw) < 0.5 && Math.abs(r.height - this.vh) < 0.5) { this.measure(); return; }
       this.endIntro(true);
       const rel = this.cam.z / this.cam.start;
       try { this.app.renderer.resize(r.width, r.height); } catch (e) { return; }
       this.measure(); this.fit(false); this.cam.z = clamp(this.cam.start * rel, this.cam.min, this.cam.max); this.clampCam();
-      if (this.raf && this.ready) this.draw(0);
+      if (this.raf && this.ready) { const was = quiet; quiet = was || this.mode === 'demo'; try { this.draw(0); } finally { quiet = was; } }
     }
 
     // ------------------------------------------------------------ hands
@@ -2098,7 +2167,7 @@ const BattleView = (() => {
       if (this.sel && !this.left(this.sel) && !(b.heroes[this.sel] && b.heroes[this.sel].u >= 0)) { const next = this.order.find(r => this.left(r) > 0); if (next) this.select(next); }
     }
     hud() {
-      if (this.mode === 'edit') return;
+      if (this.mode === 'edit' || this.mode === 'demo') return;
       const b = this.battle, el = this.el;
       let label, ticks;
       if (b.start < 0) { label = this.word('scout', 'Scout'); ticks = this.B.rules.SCOUT_TICKS - b.t; } else { label = b.over ? this.word('battle', 'Battle') : 'Time left'; ticks = this.B.rules.FIGHT_TICKS - (b.t - b.start); }
@@ -2168,7 +2237,7 @@ const BattleView = (() => {
 
     // ------------------------------------------------------------ the end
     finish() {
-      if (this.ended) return;
+      if (this.ended || this.mode === 'demo') return;         // (a demo that is won stands as it is until its loop comes round)
       this.ended = true; this.hold = null; this.confirming = false; if (this.el.confirm) this.el.confirm.hidden = true;
       this.hint('', 0); this.root.dataset.phase = 'over'; this.coach(0); this.hideChip();
       this.result = this.B.result(this.battle);
@@ -2246,11 +2315,11 @@ const BattleView = (() => {
         requestAnimationFrame(step);
       });
     }
-    // a replay, from the top
+    // a replay, or a demo, from the top
     restart() {
-      if (this.mode !== 'replay' || this.dead || !this.ready) return;
+      if ((this.mode !== 'replay' && this.mode !== 'demo') || this.dead || !this.ready) return;
       clearTimeout(this.resultT); for (const t of this.resT || []) clearTimeout(t);
-      this.el.result.hidden = true; this.el.result.innerHTML = ''; this.resultShown = false; this.result = null;
+      if (this.el.result) { this.el.result.hidden = true; this.el.result.innerHTML = ''; } this.resultShown = false; this.result = null;
       for (const v of this.U) if (v && !v.gone) this.freeUnit(v);
       this.U = []; this.timers.length = 0;
       for (const p of this.parts) p.sp.destroy(); this.parts.length = 0;
@@ -2273,11 +2342,11 @@ const BattleView = (() => {
       if (this.dead) return;
       const b = this.battle;
       if (this.mode === 'fight' && b && !b.over) { const cmd = { t: b.t, kind: 'end' }; if (this.B.command(b, cmd)) this.commands.push(cmd); }
-      if (b && this.mode !== 'edit') { this.result = this.B.result(b); this.callEnd(); }
+      if (b && this.mode !== 'edit' && this.mode !== 'demo') { this.result = this.B.result(b); this.callEnd(); }
       this.dead = true;
       cancelAnimationFrame(this.raf); clearInterval(this.awayT); clearTimeout(this.resultT); clearTimeout(this.hintT); clearTimeout(this.bannerT); clearTimeout(this.coachT); for (const t of this.resT || []) clearTimeout(t);
       for (const [t, type, fn, opt] of this.listeners) t.removeEventListener(type, fn, opt);
-      this.listeners = []; if (this.ro) this.ro.disconnect();
+      this.listeners = []; if (this.ro) this.ro.disconnect(); if (this.io) this.io.disconnect();
       this.freeScene();
       if (this.town) { try { this.town.start(); } catch (e) { /* the town's own loop will say */ } this.town = null; }
       if (this.host) this.host.remove(); else if (this.root) this.root.remove();
@@ -2285,6 +2354,7 @@ const BattleView = (() => {
       if (this.el && this.el.canvas) { this.el.canvas.width = this.el.canvas.height = 0; }
       this.el = null;
       if (current === this) current = null;
+      if (demo === this) demo = null;
       if (typeof this.o.onClose === 'function') { try { this.o.onClose(this.result); } catch (e) { /* the caller's own */ } }
     }
   }
@@ -2293,6 +2363,8 @@ const BattleView = (() => {
   const BattleViewDebug = { speed: 1 };                      // tools only: a fight played faster than life, through the same code
   function open(o) {
     if (!o || typeof o !== 'object' || !globalThis.BattleCore || typeof PIXI === 'undefined' || typeof BattlePieces === 'undefined') return false;
+    if (o.mode === 'demo') return openDemo(o);
+    if (demo) demo.shutdown();                               // a real view never shares the screen with a demo
     if (current) current.close();
     let v;
     try { v = new View(o); } catch (e) { try { console.warn('[battle-view] open', e); } catch (x) { /* no console */ } return false; }
@@ -2301,8 +2373,20 @@ const BattleView = (() => {
     v.start();
     return true;
   }
+  // A troop demo (BATTLES.md, the troop info sheet): o = { mode: 'demo', host, base, army, seed, commands, loop (ticks), world,
+  // onReady(view), onFail() }. Gives back the view, whose close() lets everything go, or false when it may not or cannot
+  // play: a real fight, replay or editor is open or about to open, or less motion was asked for. One demo at a time.
+  function openDemo(o) {
+    if (!o.host || !o.host.appendChild || current || glob.reduced) return false;
+    if (typeof Battle !== 'undefined' && Battle && Battle.fighting) return false;
+    if (demo) demo.shutdown();
+    let v; try { v = new View(o); } catch (e) { try { console.warn('[battle-view] demo', e); } catch (x) { /* no console */ } return false; }
+    demo = v; v.start();
+    return v;
+  }
   return {
     open,
+    get demo() { return demo; },                             // the troop demo that is playing, for its owner and the tools
     close() { if (current) current.close(); },
     // What the battle paid, when the caller knows it (the server's answer). The same as returning it, or a promise of it, from onEnd.
     showOutcome(o) { if (current) current.setOutcome(o); },

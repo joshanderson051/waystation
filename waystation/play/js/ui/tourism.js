@@ -99,7 +99,8 @@ const ResortPanel = (() => {
       acts.push(`<button type="button" class="btn${can.ok ? ' primary' : ''}" data-rs-act="build" data-rs="${esc(x.id)}"${can.ok ? '' : ' disabled'}>${icon(x.lvl ? 'upgrade' : 'build', 14)}<span>${label} ${M()} ${Fmt.n(x.next.cost + x.next.goods.money)}<small> cr</small></span></button>`);
       if (!can.ok && can.why && !v.busy && !can.there) state += `<div class="rs-why">${esc(can.why)}</div>`;   // builders busy, or not here: said once, over the list
     } else state = `<div class="rs-line">${icon('check', 12)}<span>Top level</span></div>`;
-    return `<div class="rs-card${empty ? ' empty' : ''}"><i class="spine"></i><div class="rs-art">${pic(a.art, Math.max(1, x.lvl), 150, a.name)}</div>` +
+    if (typeof Interiors !== 'undefined') { const look = Interiors.button(a, x.lvl); if (look) acts.push(look); }
+    return `<div class="rs-card${empty ? ' empty' : ''}${CardPick.is('resort', x.id) ? ' is-picked' : ''}" data-card="${esc(x.id)}"><i class="spine"></i><div class="rs-art">${pic(a.art, Math.max(1, x.lvl), 150, a.name)}</div>` +
       `<div class="rs-main"><div class="rs-name">${esc(a.name)}${x.lvl >= 1 && typeof lvlTicks === 'function' ? lvlTicks(x.lvl) : ''}${x.heritage ? `<span class="rs-chip">${esc(v.words.heritage)}</span>` : ''}</div><p class="rs-text">${esc(a.text || '')}</p>${state}</div>` +
       (acts.length ? `<div class="rs-acts">${acts.join('')}</div>` : '') + `</div>`;
   }
@@ -128,15 +129,18 @@ const ResortPanel = (() => {
       if (v.reviews.length) { h += shelf('Guest reviews', null, { hue: 'var(--rose, #e0607e)' }); for (const r of v.reviews.slice(0, 3)) h += revHtml(r, Wd); }
       paint(F.body, h, sig, 'rs');
       tickTimers(F.body);
+      CardPick.show(F.body, 'resort');
     };
     F.body.addEventListener('click', e => click(e, render));
+    CardPick.watch(F.body);
     render();
-    return { update: render, destroy() { sync(); } };
+    return { update: render, destroy() { CardPick.clear('resort'); sync(); } };
   }
 
   // ---------------------------------------------------------------- actions
   const said = (res, fallback) => { if (!res || res.ok === false) { UI.toast((res && res.why) || fallback, 'warn', { chip: Tourism.words.title }); if (typeof Sound !== 'undefined' && Sound.error) Sound.error(); return false; } return true; };
   function click(e, rerender) {
+    if (typeof Interiors !== 'undefined' && Interiors.clicked(e)) return;
     const b = e.target.closest('button[data-rs-act]'); if (!b || b.disabled) return;
     const act = b.dataset.rsAct, id = b.dataset.rs, W = Tourism.words, v = Tourism.view(), x = v.attractions.find(y => y.id === id);
     if (act === 'move') { moveNow(); return; }
@@ -181,8 +185,8 @@ const ResortPanel = (() => {
     UI.badgeFor = function (id) { return id === 'resort' ? badge() : badgeFor.call(this, id); };
     const openPanel = UI.openPanel;
     UI.openPanel = function (id) { if (id === 'resort' && !(on() && Tourism.unlocked())) return; return openPanel.call(this, id); };
-    // a tap on the wing on the map
-    if (typeof Engine !== 'undefined' && typeof Engine.on === 'function') Engine.on('resort-click', () => { if (on() && Tourism.unlocked()) UI.openPanel('resort'); });
+    // a tap on the wing on the map: on one of its buildings ({ id }), the panel opens at that building's card
+    if (typeof Engine !== 'undefined' && typeof Engine.on === 'function') Engine.on('resort-click', d => { if (on() && Tourism.unlocked()) { CardPick.set('resort', d && d.id); UI.openPanel('resort'); /* release 1230: on a phone the tap that opened the panel also pressed the button that came up under the finger */ { const p = document.getElementById('panel'); if (p) { p.style.pointerEvents = 'none'; setTimeout(() => { p.style.pointerEvents = ''; }, 400); } } } });
     Sim.on('levelup', sync);
     Sim.on('tourism', d => { sync(); if (UI.panel === 'resort' && UI._inst) UI._inst.update(); if (d && d.kind === 'open') later(openCard); });
     sync();

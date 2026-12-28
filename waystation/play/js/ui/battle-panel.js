@@ -103,6 +103,31 @@ const BattlePanel = (() => {
     hero1: 'A leader who fights in the front rank. Never used up: rests after a battle.',
     hero2: 'A leader who strikes from far off. Never used up: rests after a battle.',
   };
+  // what to send it for, and what stops it: read off its row in BattleCore.ROLES (who it goes for, its reach, health, pace)
+  const BEST_USE = {
+    line: 'filling out any assault. Send plenty of them together.',
+    ranged: 'shooting down turrets and guards from behind a barrier or a shield.',
+    shield: 'going in first, so the turrets fire at it and not at the rest of the crew.',
+    raider: 'grabbing stores fast.',
+    breaker: 'opening a gap for the rest of the crew.',
+    cavalry: 'jumping the barriers to reach the big guns behind them.',
+    siege: 'knocking out modules that stand close together.',
+    healer: 'keeping your shields and heroes standing in a long fight.',
+    hero1: 'leading the main assault, with the rest of the crew close by.',
+    hero2: 'hitting from behind your front line. Use the ability where modules stand close together.',
+  };
+  const WEAK = {
+    line: 'big guns, which hit a whole group at once.',
+    ranged: 'turrets and anyone who gets close. It has little health.',
+    shield: 'jobs that need speed. It moves and hits slowly.',
+    raider: 'turrets, it ignores them.',
+    breaker: 'everything but barriers. Its other blows are light.',
+    cavalry: 'several turrets at once. It takes a lot of camp space, so losing one hurts.',
+    siege: 'guards. It cannot hit people, so keep others near it.',
+    healer: 'being alone. It cannot fight at all.',
+    hero1: 'many turrets firing at once.',
+    hero2: 'being caught at the front. It has less health than your other hero.',
+  };
   const ABILITY_TEXT = {
     rally: 'Friends within 4 cells hit half again as hard and move faster, for 8 seconds.',
     ward: 'Friends within 4 cells take less than half the damage, for 8 seconds.',
@@ -117,6 +142,65 @@ const BattlePanel = (() => {
     trap: 'Hidden until someone steps near, then springs once.',
     guard: 'Lets out defenders when attackers come near.',
   };
+  // ---------------------------------------------------------------- see it in action: one tiny scripted scene a role
+  // Played on the info sheet by BattleView's demo mode through the real core, so what is shown is what the rules do.
+  // s: what stands [id, row, col]; d: who is sent in [tick, role, row, col] (cells of the little fort; below 0 is the
+  // field outside it); a: the tick the hero uses the ability; loop: ticks before it starts again. Rows run down to the
+  // left of the picture and columns down to the right, so a march from high row, low col to low row, high col crosses
+  // it from left to right. tools/troop-demo-check.mjs plays every scene at every level and proves its event happens.
+  /*demos*/
+  const DEMOS = {
+    line: { loop: 120, s: [['guard', 1, 4], ['hub', 0, 6]], d: [[2, 'line', 4, 1], [3, 'line', 5, 2], [4, 'line', 3, 0], [5, 'line', 5, 1], [6, 'line', 4, 0], [7, 'line', 6, 2], [8, 'line', 5, 0], [9, 'line', 6, 1], [10, 'line', 3, -1], [11, 'line', 6, 3], [12, 'line', 6, 0], [13, 'line', 4, -1]] },
+    ranged: { loop: 110, s: [['tower', 1, 5], ['wall', 1, 3], ['wall', 2, 3], ['wall', 3, 3], ['wall', 3, 4], ['wall', 3, 5], ['hub', 0, 6]], d: [[2, 'ranged', 4, 1], [3, 'ranged', 5, 2], [4, 'ranged', 3, 1], [5, 'ranged', 5, 3], [6, 'ranged', 2, 1], [7, 'ranged', 5, 1], [8, 'ranged', 6, 3], [9, 'ranged', 4, 0], [10, 'ranged', 6, 2], [11, 'ranged', 3, 0], [12, 'ranged', 5, 4], [13, 'ranged', 2, 0]] },
+    shield: { loop: 110, s: [['tower', 1, 4], ['hub', 0, 6]], d: [[2, 'shield', 3, 2], [22, 'line', 5, 1], [23, 'line', 4, 0], [24, 'line', 6, 2], [25, 'line', 5, 0], [26, 'line', 3, -1], [27, 'line', 6, 1]] },
+    raider: { loop: 90, s: [['warehouse', 0, 5], ['tower', 2, 3], ['hub', 0, 7]], d: [[2, 'raider', 5, 0], [4, 'raider', 6, 1], [6, 'raider', 5, 1], [8, 'raider', 6, 0], [10, 'raider', 4, 0], [12, 'raider', 7, 1]] },
+    breaker: { loop: 120, s: [['wall', 0, 1], ['wall', 1, 1], ['wall', 1, 2], ['wall', 2, 2], ['wall', 2, 3], ['wall', 3, 3], ['wall', 3, 4], ['wall', 4, 4], ['wall', 4, 5], ['warehouse', 1, 4], ['hub', 0, 5]], d: [[2, 'breaker', 5, 1], [5, 'breaker', 4, 0], [30, 'line', 4, 1], [32, 'line', 5, 2], [34, 'line', 5, 1], [36, 'line', 4, 0]] },
+    cavalry: { loop: 90, s: [['artillery', 2, 4], ['wall', 1, 3], ['wall', 2, 3], ['wall', 3, 3], ['wall', 3, 4], ['wall', 3, 5], ['wall', 2, 5], ['wall', 1, 5], ['wall', 1, 4], ['hub', 0, 6]], d: [[2, 'cavalry', 6, 0], [6, 'cavalry', 7, 1]] },
+    siege: { loop: 100, s: [['warehouse', 1, 4], ['warehouse', 1, 5], ['warehouse', 0, 4], ['hub', 0, 6]], d: [[2, 'siege', 4, 2], [4, 'siege', 3, 1], [6, 'siege', 5, 2], [8, 'siege', 4, 1]] },
+    healer: { loop: 115, s: [['tower', 1, 4], ['tower', 0, 3], ['hub', 0, 5]], d: [[2, 'shield', 3, 2], [4, 'healer', 4, 0], [6, 'healer', 5, 1]] },
+    hero1: { loop: 110, a: 34, s: [['tower', 1, 4], ['warehouse', 0, 4], ['hub', 0, 6]], d: [[2, 'hero1', 4, 1], [4, 'line', 5, 0], [6, 'line', 6, 1], [8, 'line', 5, 1], [10, 'line', 4, 0]] },
+    hero2: { loop: 100, a: 30, s: [['tower', 1, 4], ['warehouse', 0, 4], ['warehouse', 1, 5], ['hub', 0, 6]], d: [[2, 'hero2', 4, 1], [6, 'line', 5, 1], [8, 'line', 4, 0]] },
+  };
+  // a scene as BattleView.open and BattleCore take it; lvl: the level everyone in it has; ability: a hero's own
+  function demoFor(id, lvl, ability) {
+    const D = DEMOS[id], B = ['hub', 'habitat', 'warehouse', 'security'], at = n => Math.round((n + 3.5) * 1000), units = {}, levels = {}, heroes = [], commands = [];
+    for (const [t, role, r, c] of D.d) {
+      if (role === 'hero1' || role === 'hero2') heroes.push(role); else units[role] = (units[role] || 0) + 1;
+      levels[role] = lvl; commands.push({ t, kind: 'drop', role, x: at(c), y: at(r) });
+    }
+    if (D.a) commands.push({ t: D.a, kind: 'ability', hero: id });
+    commands.sort((a, b) => a.t - b.t);
+    const piece = s => ({ id: s[0], r: s[1], c: s[2], lvl: 1 });
+    return { base: { fort: 1, rows: 7, cols: 8, level: 12, buildings: D.s.filter(s => B.includes(s[0])).map(piece), def: D.s.filter(s => !B.includes(s[0])).map(piece) },
+      army: { units, levels, heroes, abilities: ability && heroes.length ? { [id]: ability } : {} }, seed: 1230, commands, loop: D.loop };
+  }
+  /*end demos*/
+  // "Tap a troop to see it in action." is shown until the first of these sheets has been opened, then never again
+  const SEEN_KEY = 'bt.action-seen';
+  const actionSeen = () => { try { return localStorage.getItem(SEEN_KEY) === '1'; } catch (e) { return true; } };
+  const setActionSeen = () => { try { localStorage.setItem(SEEN_KEY, '1'); } catch (e) { /* no storage: the hint is not shown either */ } };
+  const PLAY_BADGE = '<i class="bt-play" aria-hidden="true"><svg viewBox="0 0 24 24" width="12" height="12"><path d="M7 4.500v15l12.500-7.500z" fill="currentColor"/></svg></i>';
+  // The scene that is playing: one at a time. The sheet's new content replaces the old without a word to its owner
+  // (Overlays.sheet), so it is closed by hand before every such change as well as when the sheet closes.
+  let demoView = null, demoTurn = 0;
+  const closeDemo = () => { demoTurn++; const v = demoView; demoView = null; if (v) { try { v.close(); } catch (e) { /* already gone */ } } };
+  function playDemo(id) {
+    closeDemo();
+    const turn = demoTurn, stage = $('#sheet .bt-stage'), still = typeof Motion !== 'undefined' && Motion && typeof Motion.reduced === 'function' ? Motion.reduced() : false;
+    if (!stage || still || !DEMOS[id] || Battle.fighting) return;
+    const on = () => turn === demoTurn && stage.isConnected;
+    // the sheet settles first, then the view's script and its pictures come in behind the portrait
+    setTimeout(() => {
+      if (!on()) return;
+      Battle.loadView().then(V => {
+        if (!on() || Battle.fighting) return;
+        const v = V.open(Object.assign(demoFor(id, Battle.unitLevel(id), Battle.HERO_IDS.includes(id) ? Battle.hero(id).ability : ''), {
+          mode: 'demo', host: stage, world: typeof Battle.worldFor === 'function' ? Battle.worldFor() : BATTLE,
+          onReady: () => { if (on()) stage.classList.add('playing'); }, onFail: () => { stage.classList.remove('playing'); if (turn === demoTurn) demoView = null; } }));
+        if (v && v !== true) demoView = v;
+      }).catch(() => { /* the portrait stays */ });
+    }, 280);
+  }
   const speedWord = v => (v >= 170 ? 'Very fast' : v >= 120 ? 'Fast' : v >= 90 ? 'Steady' : 'Slow');
   const rangeWord = v => (v <= 500 ? 'Hand to hand' : `${(v / 1000).toFixed(1).replace('.0', '')} cells`);
   const WHY = {
@@ -298,17 +382,18 @@ const BattlePanel = (() => {
           `<button type="button" class="btn small ghost" data-act="cancel" title="Take the last one out of the line, for its price back">${icon('close', 12)}<span>Undo last</span></button></div></div>`;
       }
       h += shelf(W('units', 'Units'), esc(`up to level ${R.unitLevelCap[town - 1]} at station level ${town}`));
+      if (!actionSeen()) h += `<p class="bt-note bt-see">${icon('info', 14)}<span>Tap a troop to see it in action.</span></p>`;
       h += `<div class="bt-units">`;
       for (const role of Battle.ROLE_IDS) {
         const d = unitDef(role), Rr = BC.ROLES[role], n = Battle.units[role] || 0, lvl = Battle.unitLevel(role), can = Battle.canTrain(role, 1), cost = Battle.unitCost(role);
-        h += `<div class="bt-unit" data-role="${role}"><button type="button" class="bt-unit-top" data-info="${role}" aria-label="${esc(d.name)}: more">${portrait(role, 64)}${n ? `<b class="bt-count num">${GLYPH.times}${n}</b>` : ''}${lvlPill(lvl, R.maxUnitLevel)}</button>` +
+        h += `<div class="bt-unit" data-role="${role}"><button type="button" class="bt-unit-top" data-info="${role}" aria-label="See ${esc(d.name)} in action">${portrait(role, 64)}${PLAY_BADGE}${n ? `<b class="bt-count num">${GLYPH.times}${n}</b>` : ''}${lvlPill(lvl, R.maxUnitLevel)}</button>` +
           `<div class="bt-unit-name">${esc(d.name)}</div><div class="bt-unit-meta micro">${Rr.space} space ${MIDDOT} ${Fmt.ms(Rr.trainSec * 1000)}</div>` +
           `<button type="button" class="btn bt-train${can.ok ? ' primary' : ''}" data-train="${role}"${can.ok ? '' : ' aria-disabled="true"'} title="${esc(can.ok ? W('train', 'Train') : why(can))}"><span>${esc(W('train', 'Train'))}</span>${coin(cost)}</button></div>`;
       }
       h += `</div>` + shelf(W('heroes', 'Heroes'), null);
       for (const id of Battle.HERO_IDS) {
         const x = Battle.hero(id), d = unitDef(id), up = Battle.upgradeInfo(id);
-        h += `<div class="bt-hero${x.open ? '' : ' locked'}" data-hero="${id}"><button type="button" class="bt-unit-top" data-info="${id}" aria-label="${esc(d.name)}: more">${portrait(id, 72)}${x.open ? lvlPill(x.lvl, R.maxUnitLevel) : ''}</button>` +
+        h += `<div class="bt-hero${x.open ? '' : ' locked'}" data-hero="${id}"><button type="button" class="bt-unit-top" data-info="${id}" aria-label="See ${esc(d.name)} in action">${portrait(id, 72)}${PLAY_BADGE}${x.open ? lvlPill(x.lvl, R.maxUnitLevel) : ''}</button>` +
           `<div class="bt-hero-main"><div class="bt-unit-name">${esc(d.name)}</div><div class="bt-hero-title micro">${esc(d.title || '')}</div>` +
           `<div class="bt-hero-ab"><b>${esc(d.abilityName || Fmt.cap(x.ability))}</b> ${esc(ABILITY_TEXT[x.ability] || '')}</div>` +
           (x.open
@@ -318,19 +403,33 @@ const BattlePanel = (() => {
       }
       paint(F.body, h, sig, 'army');
     };
-    // a unit's or a hero's own sheet: what it does, its numbers, its level, and where it comes from in history
+    // every level's health and damage (or healing), the one it has marked and the ones the station's level still holds back dimmed
+    const levelStrip = (id, lvl) => {
+      const Rr = BC.ROLES[id], cap = R.unitLevelCap[Battle.townLevel() - 1], heal = !!Rr.heal, all = Rr.hp.slice(0, R.maxUnitLevel);
+      const cls = n => (n === lvl ? ' class="now" aria-current="true"' : n > cap ? ' class="shut"' : '');
+      const line = (name, list) => `<tr><th scope="row">${name}</th>${list.map((v, k) => `<td${cls(k + 1)}>${Fmt.n(v)}</td>`).join('')}</tr>`;
+      return `<table class="bt-levels num"><thead><tr><th scope="row">Level</th>${all.map((v, k) => `<th scope="col"${cls(k + 1)}>${k + 1}</th>`).join('')}</tr></thead><tbody>` +
+        line('Health', all) + line(heal ? 'Heals' : 'Damage', (heal ? Rr.heal : Rr.dmg).slice(0, all.length)) + `</tbody></table>` +
+        `<p class="bt-levels-note">Each level adds health and ${heal ? 'healing' : 'damage'}. Speed and reach stay the same.</p>`;
+    };
+    // a unit's or a hero's own sheet: it in action, what it does and is for, its numbers, its levels, and where it comes from in history
     const infoSheet = id => {
+      closeDemo();
       const hero = Battle.HERO_IDS.includes(id), d = unitDef(id), Rr = BC.ROLES[id], lvl = Battle.unitLevel(id), up = Battle.upgradeInfo(id), i = lvl - 1;
       const row = (a, b) => `<span>${a}</span><span class="num">${b}</span>`;
       const next = k => (!up.max && !up.locked && Rr[k][i + 1] !== Rr[k][i] ? ` <small class="c-good">${GLYPH.arrow || '>'} ${Fmt.n(Rr[k][i + 1])}</small>` : '');
       const html = `<div class="bt-info"><div class="sheet-kicker">${esc(hero ? W('heroes', 'Heroes') : W('units', 'Units'))}</div><h2 class="sheet-title">${esc(d.name)} ${lvlPill(lvl, R.maxUnitLevel)}</h2>` +
-        `<div class="bt-info-top">${portrait(id, 112)}<div><p class="bt-info-role">${esc(ROLE_TEXT[id] || '')}</p>${hero ? `<p class="bt-info-ab"><b>${esc(d.abilityName || '')}</b> ${esc(ABILITY_TEXT[Battle.hero(id).ability] || '')}</p>` : ''}</div></div>` +
+        `<div class="bt-stage" data-demo="${id}" role="img" aria-label="${esc(d.name)} in action">${portrait(id, 112)}</div>` +
+        `<p class="bt-use"><b>What it does:</b> ${esc(ROLE_TEXT[id] || '')}</p><p class="bt-use good"><b>Best for:</b> ${esc(BEST_USE[id] || '')}</p><p class="bt-use bad"><b>Weak against:</b> ${esc(WEAK[id] || '')}</p>` +
+        (hero ? `<p class="bt-use"><b>${esc(d.abilityName || '')}:</b> ${esc(ABILITY_TEXT[Battle.hero(id).ability] || '')}</p>` : '') +
         `<div class="kv tight bt-stats">${row('Health', Fmt.n(Rr.hp[i]) + next('hp'))}${Rr.heal ? row('Heals', Fmt.n(Rr.heal[i]) + next('heal')) : row('Damage', Fmt.n(Rr.dmg[i]) + next('dmg'))}${row('Reach', rangeWord(Rr.range))}${row('Pace', speedWord(Rr.speed))}` +
-        (hero ? '' : `${row('Space in camp', Rr.space)}${row('Trains in', Fmt.ms(Rr.trainSec * 1000))}`) + `</div>` +
+        (hero ? '' : `${row('Space in camp', Rr.space)}${row('Trains in', Fmt.ms(Rr.trainSec * 1000))}`) + `</div>` + levelStrip(id, lvl) +
         (up.max ? `<p class="bt-note">Top level reached.</p>` : up.locked ? `<p class="bt-note">${icon('lock', 14)}<span>Level ${up.next} opens at station level ${up.locked}.</span></p>`
           : `<div class="bt-up"><span class="tile-lbl">Level ${up.next}</span><span class="bt-up-cost">${coin(up.money)}${medal(up.medals)}</span><button type="button" class="btn primary" data-sheet-up="${id}"><span>Level up</span></button></div>`) +
         learn(d) + `</div>`;
-      Overlays.sheet({ id: 'battle-info', hue: 'rose', html, actions: [{ id: 'close', label: 'Close', ghost: true }] });
+      Overlays.sheet({ id: 'battle-info', hue: 'rose', html, actions: [{ id: 'close', label: 'Close', ghost: true }], onClose: closeDemo });
+      playDemo(id);
+      if (!actionSeen()) { setActionSeen(); render(); }
       const box = $('#sheet .bt-info'); if (box) box.addEventListener('click', e => { const b = e.target.closest('[data-sheet-up]'); if (!b) return; const r = Battle.upgradeUnit(b.dataset.sheetUp); if (r.ok) { ctx.sound.click(); toast(`${unitDef(id).name} is now level ${r.lvl}`, 'good'); infoSheet(id); render(); } else toast(why(r), 'warn'); });
     };
     // "Learn more": the history note and where it comes from
@@ -384,6 +483,7 @@ const BattlePanel = (() => {
     // the piece picked in the town: what it is and does, and Upgrade, Move, Remove
     const pieceCard = d => `<div class="bt-piece btd-piece">${pieceHtml(d, false)}</div>`;
     const defSheet = id => {
+      closeDemo();
       const d = defDef(id), D = BC.DEFENCES[id], row = (a, b) => `<span>${a}</span><span class="num">${b}</span>`, lv = k => D[k].map(v => Fmt.n(v)).join(' / ');
       const html = `<div class="bt-info"><div class="sheet-kicker">${esc(W('defences', 'Defences'))}</div><h2 class="sheet-title">${esc(d.name)}</h2>` +
         `<div class="bt-info-top">${defPortrait(id, Math.min(3, Battle.defLevelCap()), 112)}<div><p class="bt-info-role">${esc(DEF_TEXT[id])}</p></div></div>` +

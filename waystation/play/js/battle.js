@@ -1206,7 +1206,7 @@ const Battle = (() => {
     get shieldUntil() { const b = P(); return b && b.shieldUntil > now() ? b.shieldUntil : 0; },
     // a rival and the fight
     get match() { return S.match; }, get fighting() { return S.fighting; }, get lastResult() { return S.lastResult; }, get pending() { return P() ? P().pending.length : 0; },
-    nextFee, find, canAttack, attack, watch, finish, autoCommands, sendPending, loadView,
+    nextFee, find, canAttack, attack, watch, finish, autoCommands, sendPending, loadView, worldFor,
     fightLocal,   // a fight the game sets itself (colonies.js garrisons): no trophies, no spoils
     // the base raiders meet: the fort (fort.js, BATTLES.md section 21), and the army space its barracks adds
     defBase: defNorm, fortSpace,
