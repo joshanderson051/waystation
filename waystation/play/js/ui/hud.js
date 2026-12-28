@@ -482,6 +482,8 @@ const UI = {
       `<button type="button" class="rail-btn${p.pinned ? ' pinned' : ''}" data-panel="${p.id}" data-tip="${esc(p.label)}${p.key ? ` ${MID2} ${p.key}` : ''}" aria-label="${esc(p.label)}" aria-pressed="false"><i class="spine"></i><span class="rail-ic">${icon(p.icon, 22)}</span><span class="rail-lbl">${esc(p.label)}</span><span class="rail-badge" hidden></span></button>` + (p.id === 'expeditions' ? colBtn : '')).join('') +
       // A4 phone: the dock shows Build, Station, Map and Missions; More opens the rest as a sheet
       `<button type="button" class="rail-btn phone-only" data-more="1" aria-label="More panels" aria-pressed="false" aria-haspopup="dialog"><i class="spine"></i><span class="rail-ic">${icon('more', 22)}</span><span class="rail-lbl">More</span><span class="rail-badge" hidden></span></button>`;
+    // 27 Dec: the Store stands on Settings at the rail's foot (style.css reads --pin-h); Settings' height follows the kit and the window
+    try { const s = el.querySelector('.rail-btn.pinned'); if (s && typeof ResizeObserver !== 'undefined') new ResizeObserver(() => el.style.setProperty('--pin-h', s.offsetHeight + 'px')).observe(s); } catch (e) {}
   },
   buildContextBar() {
     const el = $('#contextbar'); if (!el) return;

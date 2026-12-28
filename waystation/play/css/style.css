@@ -4142,8 +4142,10 @@ body[data-tour] #goal { display: none !important; }
   body[data-kit] #rail::-webkit-scrollbar { display: block; }
   #rail .rail-btn { flex: 0 1 auto; min-height: min-content; }
   #rail .rail-btn.pinned { position: sticky; bottom: -10px; z-index: 1; }
-  #rail .rail-btn.pinned:not(.active) { background-color: var(--surface-1, #0F1119); }
-  #rail .rail-btn.pinned:not(.active):hover { background-image: linear-gradient(rgba(255, 255, 255, .08), rgba(255, 255, 255, .08)); }   /* solid under the glow: the buttons scroll beneath it */
+  /* 27 Dec: the Store stands on Settings, so its name is never under it (hud.js measures Settings into --pin-h) */
+  #rail .rail-btn[data-panel="store"] { position: sticky; bottom: calc(var(--pin-h, 46px) - 8px); z-index: 1; }
+  #rail .rail-btn:is(.pinned, [data-panel="store"]):not(.active) { background-color: var(--surface-1, #0F1119); }
+  #rail .rail-btn:is(.pinned, [data-panel="store"]):not(.active):hover { background-image: linear-gradient(rgba(255, 255, 255, .08), rgba(255, 255, 255, .08)); }   /* solid under the glow: the buttons scroll beneath it */
 }
 @media (min-width: 1024px) and (min-height: 501px) and (pointer: coarse) { #rail .rail-btn { min-height: 44px; } }   /* a tablet on its side: a finger's size */
 /* 24 Dec: the smallest phones (320 px). With nine digits of money the rank badge lay on the store's button, and Collect all
