@@ -335,6 +335,23 @@ function paint(el, html, store, key, meta) {
   tickTimers(el, meta);
   return true;
 }
+// The building tapped on the map, in a panel with a card for each of its buildings (the resort's, the specialties'): its card
+// is ringed (.is-picked, style.css) and brought into view. Set before the panel opens; gone when it closes. For a few
+// seconds the card is kept in view (the Look inside buttons may still be coming and move it), until the player scrolls.
+const CardPick = {
+  panel: '', id: '', until: 0,
+  set(panel, id) { this.panel = id ? panel : ''; this.id = id || ''; this.until = id ? Date.now() + 4000 : 0; },
+  clear(panel) { if (this.panel === panel) this.set('', ''); },
+  is(panel, id) { return !!id && this.panel === panel && this.id === id; },
+  watch(body) { for (const ev of ['pointerdown', 'wheel', 'keydown']) body.addEventListener(ev, () => { this.until = 0; }, { passive: true }); },
+  // after each render. Offsets, not screen boxes: the panel is still sliding in. Only the panel scrolls, never the page
+  show(body, panel) {
+    if (this.panel !== panel || Date.now() > this.until) return;
+    const el = body.querySelector('.is-picked'); if (!el) return;
+    const top = el.offsetTop - (el.offsetParent === body ? 0 : body.offsetTop);
+    if (top < body.scrollTop || top + el.offsetHeight > body.scrollTop + body.clientHeight) body.scrollTop = Math.max(0, top - 12);
+  },
+};
 // Live readouts between renders: [data-until] countdowns, .ring-arc[data-until] arcs,
 // [data-live="bank:r,c" | "bankpct:r,c" | "banked"] hopper figures.
 // OFFERS.md 7: a special's end to the second ("23:59:41", and "5d 03:12:41" from two days up), so the time is always seen

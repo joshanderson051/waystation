@@ -8,7 +8,8 @@
 // empty pad. In good order (tended) the deck lights glow green; a bank worth collecting pulses the landing.
 // A mine (kind 'mine') shows haulers towing rocks in to the works and sparks at the part marked drill.
 // Reads Specialty.works() and Sim.state; never writes them. Nothing shows before the specialty is open.
-// A tap anywhere on the works emits 'specialty-click' (engine/input.js) with the sector; ui/specialty.js opens the panel.
+// A tap anywhere on the works emits 'specialty-click' (engine/input.js) with the sector, and the part's id when
+// the tap is on a building (pick()); ui/specialty.js opens the panel, at that part's card.
 // Classic script: exports the global `EngineSpecialty`.
 // ============================================================
 'use strict';
@@ -29,6 +30,8 @@ const EngineSpecialty = (() => {
     S.on = true;
     S.deck = new PIXI.Graphics(); S.deck.eventMode = 'none'; S.deck.visible = false;
     ST.layers.world.groundTop.addChild(S.deck);
+    S.ring = new PIXI.Graphics(); S.ring.eventMode = 'none';   // the hover ring, over the deck (engine/world.js draws it)
+    ST.layers.world.groundTop.addChild(S.ring);
     S.side = new PIXI.Graphics(); S.side.eventMode = 'none'; S.side.visible = false;
     ST.layers.world.truss.addChild(S.side);
     S.glow = ST.sprite(ST.glowTexture('#FFD9A0', 32), { blend: 'add', alpha: 0 });
@@ -151,9 +154,10 @@ const EngineSpecialty = (() => {
       const art = artUrl(sl.art, Math.max(1, sl.lvl || 1));
       const sp = new PIXI.Sprite(); sp.eventMode = 'none'; sp.visible = false; sp.zIndex = depthZ(r + c + 1);
       ST.layers.world.minis.addChild(sp);
-      S.recs.push({ sp, r, c, art: sl.art, lvl: Math.max(1, sl.lvl || 1), url: art.url, building: sl.building, ready: false, box: null, drill: !!sl.drill || i === 0 });
+      S.recs.push({ id: sl.id, sp, r, c, art: sl.art, lvl: Math.max(1, sl.lvl || 1), url: art.url, building: sl.building, ready: false, geom: null, box: null, drill: !!sl.drill || i === 0 });
       if (art.url) ST.assets.load(art.url);
     });
+    S.recs.sort((p, q) => (p.r + p.c) - (q.r + q.c));   // painter's order, for recAt
     // the sign over the landing
     const font = { fontFamily: '"Barlow Condensed", "Cinzel", Georgia, sans-serif', fontSize: 14, fontWeight: '700', letterSpacing: 0.5 };
     const name = new PIXI.Text({ text: w.name, style: Object.assign({ fill: color(L.label, 0xEDE3CF) }, font), resolution: 3 });
@@ -177,7 +181,7 @@ const EngineSpecialty = (() => {
     const geom = typeof EngineWorld !== 'undefined' && EngineWorld.standGeom ? EngineWorld.standGeom(tex, rec.art, rec.lvl) : null; if (!geom) return;
     const p = ST.ISO.centre(rec.r, rec.c);
     rec.sp.texture = tex; rec.sp.anchor.set(geom.ax, geom.ay); rec.sp.scale.set(geom.k); rec.sp.position.set(p.x, p.y);
-    rec.sp.visible = true; rec.ready = true;
+    rec.sp.visible = true; rec.ready = true; rec.geom = geom;
     const ox = p.x - geom.ax * geom.w, oy = p.y - geom.ay * geom.h, b = geom.b;
     rec.box = { x0: ox + b.x0 * geom.k, y0: oy + b.y0 * geom.k, x1: ox + b.x1 * geom.k, y1: oy + b.y1 * geom.k };
   }
@@ -232,6 +236,16 @@ const EngineSpecialty = (() => {
     const g = ST.ISO.toGrid(x, y), r = Math.floor(g.gy), c = Math.floor(g.gx);
     return S.cells.has(`${r},${c}`) || (!!S.bridge && r === S.bridge.r && c === S.bridge.c);
   }
+  // the building under a world point, front to back: its picture first (by the alpha mask, as the town's own buildings),
+  // then the pad it stands on. Nothing for the landing, the walk and the empty pads: those are hit()'s.
+  function recAt(x, y) {
+    if (!S.anchor) return null;
+    for (let i = S.recs.length - 1; i >= 0; i--) { const rec = S.recs[i]; if (rec.geom && EngineWorld.onPicture(rec.geom, rec.r, rec.c, x, y)) return rec; }
+    const g = ST.ISO.toGrid(x, y), r = Math.floor(g.gy), c = Math.floor(g.gx);
+    return S.recs.find(rec => rec.r === r && rec.c === c) || null;
+  }
+  function pick(x, y) { const rec = recAt(x, y); return rec ? rec.id : null; }
+  function padAt(x, y) { const rec = recAt(x, y); return rec ? { r: rec.r, c: rec.c, g: S.ring } : null; }   // for EngineWorld.padHover
   function frame(st, s) {
     const w = st && s ? worksOf() : null, a = w ? anchorOf(s) : null; if (!a) return st;
     const I = ST.ISO; let { x0, y0, x1, y1 } = st;
@@ -240,5 +254,5 @@ const EngineSpecialty = (() => {
   }
   function centre() { return S.anchor ? ST.ISO.centre(S.anchor.r, S.anchor.c - 0.5) : null; }
 
-  return { init, update, hit, frame, centre, get shown() { return !!S.anchor; }, get sector() { return S.sector; } };
+  return { init, update, hit, pick, padAt, frame, centre, get shown() { return !!S.anchor; }, get sector() { return S.sector; } };
 })();

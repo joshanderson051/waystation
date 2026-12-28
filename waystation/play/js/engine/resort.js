@@ -9,7 +9,8 @@
 // five attractions around it, each standing as the picture of the building it is made from (TOURISM.attractions[].art,
 // the level 2 or 3 picture when the pack has one), sized like a building of that level. An attraction being built
 // stands faint and breathes; one not yet built is an empty pad. A liner's arrival lights the landing for a moment.
-// A tap anywhere on the wing opens the panel (engine/input.js emits 'resort-click'; ui/tourism.js opens it).
+// A tap anywhere on the wing opens the panel (engine/input.js emits 'resort-click'; ui/tourism.js opens it); a tap on one
+// of its buildings names it ({ id }, from pick()), and the panel opens at that building's card.
 // Reads Tourism.wing() and Sim.state; never writes them. Nothing shows before the resort opens.
 // Specialties (1223): two more pads for heritage attractions (a resort built before the venues were named keeps them).
 // Where the data asks for it (TOURISM.look.tourStar, Port Solace's Aurelia Gate) and a tour venue stands (attraction
@@ -33,6 +34,8 @@ const EngineResort = (() => {
     S.on = true;
     S.deck = new PIXI.Graphics(); S.deck.eventMode = 'none'; S.deck.visible = false;
     ST.layers.world.groundTop.addChild(S.deck);
+    S.ring = new PIXI.Graphics(); S.ring.eventMode = 'none';   // the hover ring, over the deck (engine/world.js draws it)
+    ST.layers.world.groundTop.addChild(S.ring);
     S.side = new PIXI.Graphics(); S.side.eventMode = 'none'; S.side.visible = false;
     ST.layers.world.truss.addChild(S.side);
     S.glow = ST.sprite(ST.glowTexture('#FFD9A0', 32), { blend: 'add', alpha: 0 });
@@ -127,9 +130,10 @@ const EngineResort = (() => {
       const art = artUrl(sl.art, Math.max(1, sl.lvl || 1));
       const sp = new PIXI.Sprite(); sp.eventMode = 'none'; sp.visible = false; sp.zIndex = depthZ(r + c + 1);
       ST.layers.world.minis.addChild(sp);
-      S.recs.push({ sp, r, c, art: sl.art, lvl: Math.max(1, sl.lvl || 1), url: art.url, building: sl.building, ready: false, box: null });
+      S.recs.push({ id: sl.id, sp, r, c, art: sl.art, lvl: Math.max(1, sl.lvl || 1), url: art.url, building: sl.building, ready: false, geom: null, box: null });
       if (art.url) ST.assets.load(art.url);
     });
+    S.recs.sort((p, q) => (p.r + p.c) - (q.r + q.c));   // painter's order, for recAt
     // the sign over the landing: the place's name and its stars
     const stars = Math.max(0, Math.min(5, w.stars | 0));
     // plain Texts, not the engine's bitmap font, which has no star glyphs: the name in the label colour, the stars warm,
@@ -156,7 +160,7 @@ const EngineResort = (() => {
     const geom = typeof EngineWorld !== 'undefined' && EngineWorld.standGeom ? EngineWorld.standGeom(tex, rec.art, rec.lvl) : null; if (!geom) return;
     const p = ST.ISO.centre(rec.r, rec.c);
     rec.sp.texture = tex; rec.sp.anchor.set(geom.ax, geom.ay); rec.sp.scale.set(geom.k); rec.sp.position.set(p.x, p.y);
-    rec.sp.visible = true; rec.ready = true;
+    rec.sp.visible = true; rec.ready = true; rec.geom = geom;
     const ox = p.x - geom.ax * geom.w, oy = p.y - geom.ay * geom.h, b = geom.b;
     rec.box = { x0: ox + b.x0 * geom.k, y0: oy + b.y0 * geom.k, x1: ox + b.x1 * geom.k, y1: oy + b.y1 * geom.k };
   }
@@ -243,6 +247,16 @@ const EngineResort = (() => {
     const g = ST.ISO.toGrid(x, y), r = Math.floor(g.gy), c = Math.floor(g.gx);
     return S.cells.has(`${r},${c}`) || (!!S.bridge && r === S.bridge.r && c === S.bridge.c);
   }
+  // the building under a world point, front to back: its picture first (by the alpha mask, as the town's own buildings),
+  // then the pad it stands on. Nothing for the landing, the walk and the empty pads: those are hit()'s.
+  function recAt(x, y) {
+    if (!S.anchor) return null;
+    for (let i = S.recs.length - 1; i >= 0; i--) { const rec = S.recs[i]; if (rec.geom && EngineWorld.onPicture(rec.geom, rec.r, rec.c, x, y)) return rec; }
+    const g = ST.ISO.toGrid(x, y), r = Math.floor(g.gy), c = Math.floor(g.gx);
+    return S.recs.find(rec => rec.r === r && rec.c === c) || null;
+  }
+  function pick(x, y) { const rec = recAt(x, y); return rec ? rec.id : null; }
+  function padAt(x, y) { const rec = recAt(x, y); return rec ? { r: rec.r, c: rec.c, g: S.ring } : null; }   // for EngineWorld.padHover
   // the camera's box: the station's and, once the resort is open, the wing's (engine/world.js passes it to the camera)
   function frame(st, s) {
     const w = st && s ? wingOf() : null, a = w ? anchorOf(s) : null; if (!a) return st;
@@ -253,5 +267,5 @@ const EngineResort = (() => {
   // where the landing is on the map (world px), for a camera that should show it
   function centre() { return S.anchor ? ST.ISO.centre(S.anchor.r, S.anchor.c + 0.5) : null; }
 
-  return { init, update, hit, frame, centre, get shown() { return !!S.anchor; } };
+  return { init, update, hit, pick, padAt, frame, centre, get shown() { return !!S.anchor; } };
 })();

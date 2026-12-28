@@ -15,7 +15,7 @@
 //                            opened. Anyone without a model, and everyone where WebGL is missing, is the jointed puppet.
 // Everything here is read from the data file: a module gets its button the day the tool is run with its pictures.
 //
-// Exports (global): Interiors { has(moduleId), open(moduleId, level), close(), view }
+// Exports (global): Interiors { has(moduleId), open(moduleId, level, name), roomOf(a), button(a, level), clicked(event), close(), view }
 // ============================================================
 'use strict';
 
@@ -53,11 +53,23 @@ const Interiors = {
     return false;
   },
 
+  // A resort venue or a specialty part { id, art, like, name }: its own room (spec_<id>) once the set has one, until then
+  // the room of the module it is modelled on. '' when there is neither.
+  roomOf(a) { return ['spec_' + a.id, a.like || a.art].find(id => this.has(id)) || ''; },
+  // The Look inside button on such a building's card, once it stands (ui/tourism.js, ui/specialty.js); open() by clicked()
+  button(a, lvl) {
+    if (lvl < 1 || (typeof Ladder !== 'undefined' && Ladder.on && !Ladder.ok('interiors'))) return '';
+    const id = this.roomOf(a);
+    return id ? `<button type="button" class="btn" data-look="${esc(id)}" data-lvl="${lvl}" data-name="${esc(a.name)}">${icon('eye', 14)}<span>Look inside</span></button>` : '';
+  },
+  clicked(e) { const b = e.target.closest('button[data-look]'); if (!b) return false; this.open(b.dataset.look, +b.dataset.lvl, b.dataset.name); return true; },
+
   // "Deck 2 · Surgery" -> "Surgery"
   _what(deck) { return String((deck && deck.name) || '').replace(/^\s*(?:level|deck)\s*\d+\s*[·:.–—-]\s*/i, ''); },
 
   // Opens the sheet for a module at its level (1 to 3): level 1 shows deck 1, level 2 decks 1 and 2, level 3 all three.
-  open(id, level) {
+  // `name` is the title when the room is borrowed or belongs to a venue (button above); otherwise the module's own name.
+  open(id, level, name) {
     if (!this.has(id) || typeof Overlays === 'undefined') return false;
     const D = this.data(), b = D.buildings[id], max = b.decks.length;
     const full = Math.max(1, level | 0 || 1); level = Math.min(3, full);   // above level 3 (GRADES) the rooms are level 3's
@@ -66,7 +78,7 @@ const Interiors = {
     // the game's Effects tier (Settings, or the engine's own measure of this device): on Low the view is lighter too
     const low = typeof Engine !== 'undefined' && !!Engine && !!Engine.perf && Engine.perf.tier === 0;
     const small = phone || low || Math.min(window.innerWidth, window.innerHeight) < 600;
-    const name = (typeof MODULES !== 'undefined' && MODULES[id] && MODULES[id].name) || b.name || id;
+    name = name || (typeof MODULES !== 'undefined' && MODULES[id] && MODULES[id].name) || b.name || id;
     const W = D.width || 1536, H = decks[0].crop[1] - decks[0].crop[0];   // the stage: one deck high at every level (see frame below)
 
     const legend = decks.map(d => `<span class="iv-deck" data-tone="${esc(d.tone || 'silver')}">${esc(d.name)}</span>`).join('');

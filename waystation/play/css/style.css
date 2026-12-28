@@ -4155,3 +4155,40 @@ body[data-tour] #goal { display: none !important; }
   .collect-fab { left: calc(50% + 30px); gap: 7px; padding: 0 10px; }   /* room for eight digits */
   .sheet-title { font-size: 21px; }   /* "Entertainment" in the Norse letters ends before the close button */
 }
+/* 28 Dec: a resort or specialty building tapped on the map: its card in the panel wears a calm ring (CardPick, ui/panels.js).
+   An outline drawn inside the card, so nothing moves */
+.rs-card.is-picked, .sp-card.is-picked { outline: 2px solid var(--amber); outline-offset: -2px; background-image: linear-gradient(rgba(242, 196, 109, .1), rgba(242, 196, 109, .1)); }
+/* 28 Dec: troops in action (ui/battle-panel.js, BattleView's demo mode): the little stage on a troop's sheet, the play mark on
+   its card, and the strip of levels. The portrait is the stage's still picture until the scene is ready, and whenever it cannot play */
+.bt-stage { position: relative; display: grid; place-items: center; width: 100%; aspect-ratio: 16 / 9; max-height: 300px; margin: 12px 0 10px; border-radius: 10px; overflow: hidden; background: radial-gradient(circle at 50% 60%, rgba(255, 255, 255, .1), rgba(0, 0, 0, .42)); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .14); }
+.bt-stage > .bt-portrait { transition: opacity .25s; }
+.bt-stage.playing > .bt-portrait { opacity: 0; }
+.bv-demo { position: absolute; inset: 0; opacity: 0; transition: opacity .24s; pointer-events: none; }
+.bt-stage.playing > .bv-demo { opacity: 1; }
+.bt-stage.playing > .bv-demo.bv-demo-cut { opacity: .15; }
+.bv-demo-stage { position: absolute; inset: 0; overflow: hidden; }
+.bv-demo-canvas { display: block; width: 100%; height: 100%; pointer-events: none; }
+.bt-use { margin: 0 0 6px; font-size: 14px; line-height: 1.4; color: var(--ink); }
+.bt-use b { font-weight: 700; color: var(--amber-hi); }
+.bt-use.good b { color: var(--good); }
+.bt-use.bad b { color: var(--warn); }
+.bt-info .bt-stats { margin-top: 10px; }
+.bt-levels { width: 100%; margin: 12px 0 4px; table-layout: fixed; border-collapse: collapse; font-size: 13px; line-height: 1.2; text-align: center; color: var(--ink); }
+.bt-levels :is(th, td) { padding: 4px 0; font-weight: 500; }
+.bt-levels thead :is(th, td) { font-weight: 700; border-bottom: 1px solid rgba(255, 255, 255, .16); }
+.bt-levels th[scope="row"] { width: 54px; text-align: left; font-weight: 500; color: var(--ink-2); }
+.bt-levels .shut { opacity: .5; }
+.bt-levels .now { background: color-mix(in srgb, var(--amber) 28%, transparent); color: var(--amber-hi); font-weight: 700; }
+.bt-levels-note { margin: 0 0 10px; font-size: 13px; line-height: 1.4; color: var(--ink-2); }
+.bt-play { position: absolute; left: 4px; top: 4px; z-index: 1; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: rgba(10, 12, 18, .82); color: #fff; box-shadow: 0 0 0 1.5px var(--amber); pointer-events: none; }
+.bt-play svg { display: block; }
+@media (max-width: 760px), (max-height: 500px) {
+  .bt-stage { max-height: min(200px, 44vh); margin-top: 8px; }
+  .bt-levels { font-size: 12px; }
+}
+/* end of troops in action */
+
+/* release 1230: the level pill in a sheet title had no letters (the title paints its text with a clipped gradient), and the
+   next-level figures in a troop sheet were under 12 px */
+.sheet-title .bt-lvl { -webkit-text-fill-color: currentColor; vertical-align: middle; margin-left: 6px; }
+.bt-stats small { font-size: 12px; }

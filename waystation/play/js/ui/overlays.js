@@ -206,6 +206,7 @@ const Overlays = {
     const o = this._sheet; this._sheet = null;
     s.classList.remove('open');
     document.body.removeAttribute('data-sheet');
+    setTimeout(() => this.flushCelebrations(), 250);   // release 1230: a held rank-up plays once the sheet has gone
     this._giveBack();   /*qa:L8sheetClose*/
     if (o && typeof o.onClose === 'function') o.onClose();
   },
@@ -402,7 +403,10 @@ const Overlays = {
   // deferred celebrations (A2.2: the tour holds them) resume through flushCelebrations()
   flushCelebrations() { if (!this._celeBusy && this._celeQueue.length) this._nextCele(); },
   _nextCele() {
-    const item = this._celeQueue.shift();
+    // release 1230: a rank, a level or an unlock waits while a sheet is open (it lay on a troop's sheet); the ones behind it still play,
+    // and closeSheet lets the held ones through
+    const held = i => !!this._sheet && (i.kind === 'rank' || i.kind === 'level' || i.kind === 'unlock');
+    const at = this._celeQueue.findIndex(i => !held(i)), item = at < 0 ? null : this._celeQueue.splice(at, 1)[0];
     if (!item) { this._celeBusy = false; return; }
     if (typeof Tutorial !== 'undefined' && Tutorial && Tutorial.active) { this._celeQueue.unshift(item); this._celeBusy = false; return; }
     this._celeBusy = true;

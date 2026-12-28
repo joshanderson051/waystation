@@ -63,6 +63,11 @@ const EngineInput = (() => {
     return best;
   }
 
+  // the resort or specialty building under a world point: its pad, for the hover ring
+  function padAt(w) {
+    return (typeof EngineResort !== 'undefined' && EngineResort.padAt(w.x, w.y)) || (typeof EngineSpecialty !== 'undefined' && EngineSpecialty.padAt(w.x, w.y)) || null;
+  }
+
   // Classify a click at host px (sx, sy) and emit the matching Engine event. `touch` widens the targets.
   function click(sx, sy, shift, touch) {
     const w = CAM.screenToWorld(sx, sy);
@@ -75,11 +80,12 @@ const EngineInput = (() => {
       const ship = EngineTraffic.shipAt(w.x, w.y);
       if (ship) { S.emit('ship-click', { ship, x: sx, y: sy }); return; }
     }
-    // the resort wing first: it may lie over the planet disc, and a tap on it opens the resort, not the star map   /*rs:tap*/
+    // the resort wing first: it may lie over the planet disc, and a tap on it opens the resort, not the star map; late in a game
+    // it stands past the grid's edge, where there is no cell   /*rs:tap*/
     // (never while a module is being placed: placement is modal, the cell under the finger wins; 1221 review)
-    if (cell && !EngineWorld.placing && typeof EngineResort !== 'undefined' && EngineResort.hit(w.x, w.y)) { S.emit('resort-click', {}); return; }
+    if (!EngineWorld.placing && typeof EngineResort !== 'undefined' && EngineResort.hit(w.x, w.y)) { S.emit('resort-click', { id: EngineResort.pick(w.x, w.y) || undefined }); return; }
     // a sector's specialty works (engine/specialty.js), west of the station; they may stand past the grid's edge   /*sp:tap*/
-    if (!EngineWorld.placing && typeof EngineSpecialty !== 'undefined' && EngineSpecialty.hit(w.x, w.y)) { S.emit('specialty-click', { sector: EngineSpecialty.sector }); return; }
+    if (!EngineWorld.placing && typeof EngineSpecialty !== 'undefined' && EngineSpecialty.hit(w.x, w.y)) { S.emit('specialty-click', { sector: EngineSpecialty.sector, id: EngineSpecialty.pick(w.x, w.y) || undefined }); return; }
     // Colonies v3: once colonies are open, the big planet behind the station opens the star map (ui/colonies.js says when).
     // Only a tap on no cell at all, with nothing selected, nothing being placed and no panel open (planetTap asks the
     // panel): unclaimed space keeps its plot-click and a tap that closes a selection keeps its empty-click (1221 review)
@@ -202,19 +208,26 @@ const EngineInput = (() => {
       if (dx || dy) CAM.panBy(dx * PAN_SPEED * dt, dy * PAN_SPEED * dt);
     }
     // hover: resolved every frame from the last pointer position
-    let cell = null, ship = null, pointerWorld = null;
+    let cell = null, ship = null, bank = null, pad = null, pointerWorld = null;
     if (S.lastPos && !S.pinch) {
       const w = CAM.screenToWorld(S.lastPos.x, S.lastPos.y);
       pointerWorld = w;
       cell = EngineWorld.cellAt(w.x, w.y);
-      if (!S.dragging) ship = EngineTraffic.shipAt(w.x, w.y);
+      if (!S.dragging) {
+        ship = EngineTraffic.shipAt(w.x, w.y);
+        if (!EngineWorld.placing) bank = EngineWorld.bankAt(w.x, w.y);
+        // a resort or specialty building takes the pointer as it takes the tap (click): after chips and ships, before cells
+        if (!ship && !bank && !EngineWorld.placing) pad = padAt(w);
+        if (pad) cell = null;
+      }
     }
     EngineWorld.setPointer(pointerWorld);
     EngineTraffic.hover = ship;
     EngineWorld.hover = cell;
+    EngineWorld.padHover = pad;
     const key = cellKey(cell);
     if (key !== S.hoverKey) { S.hoverKey = key; S.emit('cell-hover', cell ? { r: cell.r, c: cell.c } : null); }
-    const overChip = !EngineWorld.placing && pointerWorld && (ship || EngineWorld.bankAt(pointerWorld.x, pointerWorld.y));
+    const overChip = !EngineWorld.placing && (ship || bank || pad);
     const overUnclaimed = cell && !EngineWorld.inPlot(cell.r, cell.c);
     S.canvas.style.cursor = S.dragging ? 'grabbing' : (overChip || overUnclaimed) ? 'pointer' : EngineWorld.placing ? 'crosshair' : 'default';
   }

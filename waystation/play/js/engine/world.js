@@ -72,7 +72,7 @@ const EngineWorld = (() => {
     pops: new Map(), dockState: new Map(),
     shipsByDock: new Map(), T: null,
     pointer: null,
-    placing: null, selected: null, hover: null,
+    placing: null, selected: null, hover: null, padHover: null, padG: null,
     floaters: new WeakMap(),
     dotsG: null, stationKey: '',
     // A5 livery: the active definition (strip / seam / rim / hubCore) and the id pinned by the `livery` bus event when no profile exists (harness)
@@ -151,12 +151,17 @@ const EngineWorld = (() => {
     for (let i = S.cells.length - 1; i >= 0; i--) {                 // S.cells is in painter's order
       const rec = S.cells[i]; if (!rec.mini.visible || !rec.geom) continue;
       const bx = renderBox(rec); if (x < bx.x0 || x > bx.x1 || y < bx.y0 || y > bx.y1) continue;
-      const g = rec.geom, b = g.b; if (!b.mask) return { r: rec.r, c: rec.c };
-      const p = cellCentre(rec.r, rec.c), tx = (x - (p.x - g.ax * g.w)) / g.k, ty = (y - (p.y - g.ay * g.h)) / g.k;
-      const mx = Math.floor(tx / b.W * b.N), my = Math.floor(ty / b.H * b.N);
-      if (mx >= 0 && my >= 0 && mx < b.N && my < b.N && b.mask[my * b.N + mx]) return { r: rec.r, c: rec.c };
+      if (!rec.geom.b.mask || onPicture(rec.geom, rec.r, rec.c, x, y)) return { r: rec.r, c: rec.c };
     }
     return null;
+  }
+  // Is a world point on the picture standing on cell (r, c) with this geometry (standGeom), by its alpha mask? The resort
+  // and the specialty works, which stand off the grid, pick their buildings with it too (engine/resort.js, specialty.js).
+  function onPicture(g, r, c, x, y) {
+    const b = g.b, p = cellCentre(r, c), tx = (x - (p.x - g.ax * g.w)) / g.k, ty = (y - (p.y - g.ay * g.h)) / g.k;
+    if (!b.mask) return tx >= b.x0 && tx <= b.x1 && ty >= b.y0 && ty <= b.y1;
+    const mx = Math.floor(tx / b.W * b.N), my = Math.floor(ty / b.H * b.N);
+    return mx >= 0 && my >= 0 && mx < b.N && my < b.N && !!b.mask[my * b.N + mx];
   }
   function cellCentre(r, c) { return ISO.centre(r, c); }
   // World rect of what a cell shows: the render's opaque box when the pack is active, else the diamond (HUD tooltips)
@@ -826,8 +831,11 @@ const EngineWorld = (() => {
     rec.pin.sprite.position.set(pinX(rec, y, r), y);
     // UX-1219: a pin whose upgrade can be bought now breathes (1.0 to 1.12), so the Build badge's "upgrade ready" can be found
     const k = upOk && !ST.reduced ? 1.06 + 0.06 * Math.sin(ST.time * TAU * 0.7 + rec.c * 0.7) : 1;
-    rec.pin.sprite.scale.set(r / pinSheet.r * k);
-    rec.pin.sprite.alpha = rec.lvl === 1 && !upOk ? 0.9 : 1;
+    // release 1230: seen from afar a full town's pins hid its buildings. A pin with nothing to buy steps back as the view draws out
+    // (smaller and half clear below zoom 0.6, whole again by 0.95); one whose upgrade is ready, or whose building is selected or under the pointer, stays whole.
+    const near = (S.selected && S.selected.r === rec.r && S.selected.c === rec.c) || S.hoverKey === keyOf(rec.r, rec.c), far = upOk || near ? 1 : U.clamp((CAM.zoom - 0.6) / 0.35, 0, 1);
+    rec.pin.sprite.scale.set(r / pinSheet.r * k * (0.84 + 0.16 * far));
+    rec.pin.sprite.alpha = (rec.lvl === 1 && !upOk ? 0.9 : 1) * (0.5 + 0.5 * far);
   }
   function hidePin(rec) { if (rec.pin) { rec.pin.sprite.destroy(); rec.pin = null; } }
   // A building reached a new level: it stands larger at once, and its level picture is fetched if the pack has one.
@@ -1008,13 +1016,16 @@ const EngineWorld = (() => {
     S.dotsG.alpha += (dotsTarget - S.dotsG.alpha) * Math.min(1, dt / 0.16);
 
     // hover: ivory outline 1.5 px on the pad + soft halo (not while placing, never outside the plot)
+    // a resort or specialty building (padHover) gets the same ring, drawn on its own deck's layer (pad.g)
     O.hover.clear();
-    const hv = S.hover;
-    if (!S.placing && hv && s.grid[hv.r] && s.grid[hv.r][hv.c] && inPlot(hv.r, hv.c)) {
+    const pad = S.placing ? null : S.padHover, hv = pad || S.hover, hg = pad ? pad.g : O.hover;
+    if (S.padG) S.padG.clear();
+    S.padG = pad ? pad.g : null;
+    if (!S.placing && hv && (pad || (s.grid[hv.r] && s.grid[hv.r][hv.c] && inPlot(hv.r, hv.c)))) {
       const key = keyOf(hv.r, hv.c);
       if (key !== S.hoverKey) { S.hoverKey = key; S.hoverT0 = nowM; }
       const k = Math.min(1, (nowM - S.hoverT0) / 140);
-      O.hover.roundRect(wx(hv.c) - 2, wy(hv.r) - 2, CELL + 4, CELL + 4, 6).stroke({ width: 2, color: ivory, alpha: 0.7 * k });
+      hg.roundRect(wx(hv.c) - 2, wy(hv.r) - 2, CELL + 4, CELL + 4, 6).stroke({ width: 2, color: ivory, alpha: 0.7 * k });
       const hp = cellCentre(hv.r, hv.c); O.hoverHalo.position.set(hp.x, hp.y - ISO.HH * 0.6); O.hoverHalo.scale.set(CELL * 1.7 / 128); O.hoverHalo.alpha = 0.14 * k;
     } else { S.hoverKey = null; O.hoverHalo.alpha = 0; }
 
@@ -1503,6 +1514,8 @@ const EngineWorld = (() => {
     const g = cv.getContext('2d');
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.fillStyle = U.pal('space-0'); g.fillRect(0, 0, w, h);
+    // release 1230: the card's ground was one flat colour. Light falls on the middle and the corners fall away, as on the map itself
+    { const lit = g.createRadialGradient(w * 0.46, h * 0.4, 0, w * 0.5, h * 0.5, Math.max(w, h) * 0.72); lit.addColorStop(0, 'rgba(120,170,255,.16)'); lit.addColorStop(0.55, 'rgba(0,0,0,0)'); lit.addColorStop(1, 'rgba(0,0,0,.5)'); g.fillStyle = lit; g.fillRect(0, 0, w, h); }
     const grid = state && state.grid;
     if (!grid || !grid.length) return cv;
     /*bt:thumb*/ if (typeof state.ground === 'function') { try { g.save(); state.ground(g, w, h); } catch (e) { /* the flat colour stays */ } g.restore(); }   // battles: a rival's station stands on its painted backdrop
@@ -1573,6 +1586,8 @@ const EngineWorld = (() => {
     get placing() { return S.placing; }, set placing(v) { S.placing = v || null; },
     get selected() { return S.selected; }, set selected(v) { S.selected = v || null; },
     get hover() { return S.hover; }, set hover(v) { S.hover = v || null; },
+    get padHover() { return S.padHover; }, set padHover(v) { S.padHover = v || null; },   // { r, c, g }: engine/input.js
+    onPicture,
     get station() { return S.station; },
     get band() { return S.band; },
     /*lv:read*/ get cells() { return S.cells; }, renderAt: pickRender,      // read-only views for the checks (tools/level-look-check.mjs), as in Build the Ages
