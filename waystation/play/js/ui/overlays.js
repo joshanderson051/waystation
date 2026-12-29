@@ -87,7 +87,8 @@ const Overlays = {
     // a tap on one says the reason; a reward chip looks like a button and says when it is paid. A drag is not a tap.
     let at = null;
     document.addEventListener('pointerdown', e => { at = { x: e.clientX, y: e.clientY }; }, true);
-    const lifted = e => { const p = e.changedTouches ? e.changedTouches[0] : e; if (at && p && Math.hypot(p.clientX - at.x, p.clientY - at.y) < 10) this.sayWhy(p.clientX, p.clientY); };
+    document.addEventListener('touchstart', e => { const p = e.changedTouches[0]; if (p) at = { x: p.clientX, y: p.clientY }; }, { capture: true, passive: true });   // iOS Safari sends no pointerdown for a greyed button
+    const lifted = e => { if (e.button > 0) return; const p = e.changedTouches ? e.changedTouches[0] : e; if (at && p && Math.hypot(p.clientX - at.x, p.clientY - at.y) < 10) this.sayWhy(p.clientX, p.clientY); };
     document.addEventListener('pointerup', lifted, true); document.addEventListener('touchend', lifted, true);   // touchend: where a greyed button hears no pointer
     document.addEventListener('pointercancel', () => { at = null; }, true);
     toasts.addEventListener('mouseenter', e => { const t = e.target.closest && e.target.closest('.toast'); if (t) this._holdToast(t, true); }, true);

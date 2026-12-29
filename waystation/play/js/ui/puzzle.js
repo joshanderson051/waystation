@@ -85,10 +85,10 @@ const PuzzlePanel = (() => {
     const src = e.target.closest('[data-pz-go]');
     if (src) { const k = src.dataset.pzGo; if (ctx.sound && typeof ctx.sound.click === 'function') ctx.sound.click();
       if (k === 'battle') ctx.ui.openPanel('battle'); else if (k === 'voyage') ctx.ui.openPanel('expeditions'); else if (k === 'mission') { if (ctx.ui._inst && ctx.ui._inst.setTab) ctx.ui._inst.setTab('missions'); else ctx.ui.openPanel('missions'); }
-      else { ctx.ui.closePanel(); ctx.ui.toast('Collect income from your buildings to win this piece', 'info', { icon: 'collect', ms: 3600 }); }
+      else { ctx.ui.closePanel(); ctx.ui.toast('Collect income from your buildings to win this piece', 'info', { icon: 'collect', chip: 'Events', ms: 3600 }); }
       return true; }
-    if (e.target.closest('.pz-cell, .pz-box')) { const v = Puzzle.view(); if (v && v.got < v.total) ctx.ui.toast(v.today.n >= v.today.cap ? 'Today\u2019s pieces are all won. More tomorrow.' : 'Pieces are won by playing: pick one of the ways below', 'info', { icon: 'award', ms: 3600 }); return true; }
-    if (!e.target.closest('button') && e.target.closest('[data-pz-prize]') && e.target.closest('[data-pz-prize]').querySelector('.lo-lock')) { const v = Puzzle.view(); if (v) ctx.ui.toast(`The prize is paid when all ${v.total} pieces are found: ${v.got} so far`, 'info', { icon: 'award', ms: 3600 }); return true; }
+    if (e.target.closest('.pz-cell, .pz-box')) { const v = Puzzle.view(); if (v && v.got < v.total) ctx.ui.toast(v.today.n >= v.today.cap ? 'Today\u2019s pieces are all won. More tomorrow.' : 'Pieces are won by playing: pick one of the ways below', 'info', { icon: 'award', chip: 'Events', ms: 3600 }); return true; }
+    if (!e.target.closest('button') && e.target.closest('[data-pz-prize]') && e.target.closest('[data-pz-prize]').querySelector('.lo-lock')) { const v = Puzzle.view(); if (v) ctx.ui.toast(`The prize is paid when all ${v.total} pieces are found: ${v.got} so far`, 'info', { icon: 'award', chip: 'Events', ms: 3600 }); return true; }
     const b = e.target.closest('button'); if (!b || !b.hasAttribute('data-pz-claim')) return false;
     const got = Puzzle.claim();
     if (!got) { ctx.ui.toast('Nothing to claim there yet', 'warn'); return true; }
