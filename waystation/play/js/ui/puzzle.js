@@ -40,7 +40,8 @@ const PuzzlePanel = (() => {
       '@keyframes pz-pop{0%{opacity:1;transform:scale(1)}40%{opacity:1;transform:scale(1.06);box-shadow:inset 0 0 0 2px var(--amber)}100%{opacity:0;transform:scale(.92)}}',
       '.pz-box.done .pz-grid{display:none}',
       '.pz-cap{position:absolute;left:0;right:0;bottom:0;padding:16px 10px 6px;font:600 13px/1.25 var(--font-cond,inherit);color:#fff;background:linear-gradient(transparent,rgba(0,0,0,.72));text-shadow:0 1px 2px #000}',
-      '.pz-src{display:flex;align-items:center;gap:8px;min-height:32px;font-size:13px;line-height:1.3}',
+      '.pz-src{display:flex;align-items:center;gap:8px;min-height:44px;width:100%;padding:4px 8px;margin:2px 0;font:inherit;font-size:13px;line-height:1.3;text-align:left;color:inherit;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.1);border-radius:8px;cursor:pointer}',
+      '.pz-src:active{background:rgba(255,255,255,.1)}','.pz-cell{cursor:pointer}',
       '.pz-src .ic{flex:0 0 auto}',
       '.pz-src.given{opacity:.62}',
       '.pz-src .pz-st{margin-left:auto;font-size:12px;opacity:.85;white-space:nowrap}',
@@ -68,10 +69,10 @@ const PuzzlePanel = (() => {
       (done ? `<div class="pz-cap">${title}</div>` : '') + `</div>`;
     if (!done) {
       h += `<p class="lo-fine">Today: ${v.today.n} of ${v.today.cap} pieces${v.waiting ? ` ${MIDDOT} the next piece comes after a few more minutes of play` : ''}.</p>`;
-      for (const s of v.sources) h += `<div class="pz-src${s.given ? ' given' : ''}">${icon(s.given ? 'check' : s.id === 'battle' ? 'award' : s.id === 'voyage' ? 'expeditions' : s.id === 'mission' ? 'missions' : 'collect', 14)}<span>${esc(label(s.id))}</span><span class="pz-st">${s.given ? 'piece won today' : v.today.n >= v.today.cap ? 'tomorrow' : ''}</span></div>`;
+      for (const s of v.sources) h += `<button type="button" class="pz-src${s.given ? ' given' : ''}" data-pz-go="${s.id}">${icon(s.given ? 'check' : s.id === 'battle' ? 'award' : s.id === 'voyage' ? 'expeditions' : s.id === 'mission' ? 'missions' : 'collect', 14)}<span>${esc(label(s.id))}</span><span class="pz-st">${s.given ? 'piece won today' : v.today.n >= v.today.cap ? 'tomorrow' : 'Go'}</span></button>`;
     }
     const pr = v.prize;
-    h += `<div class="lo-row${pr.ready ? ' ready' : pr.claimed ? ' done' : ''}"><span class="lo-n">Whole picture</span><span class="lo-r">${Overlays.rewardChips({ credits: pr.credits, am: pr.am }, 'sm')}</span>` +
+    h += `<div class="lo-row${pr.ready ? ' ready' : pr.claimed ? ' done' : ''}" data-pz-prize><span class="lo-n">Whole picture</span><span class="lo-r">${Overlays.rewardChips({ credits: pr.credits, am: pr.am }, 'sm')}</span>` +
       (pr.claimed ? icon('check', 16) : pr.ready ? `<button type="button" class="btn big primary" data-pz-claim>${icon('collect', 16)}<span>Claim</span></button>` : `<span class="lo-lock num">${v.got} / ${v.total}</span>`) + `</div>`;
     h += `<p class="lo-fine">A new picture every Monday (UTC). An unfinished picture goes with its week; a finished one whose prize was not claimed is paid when the week ends.</p>`;
     seen = v.got;
@@ -79,6 +80,15 @@ const PuzzlePanel = (() => {
   }
 
   function click(e, ctx, again) {
+    // release 1231: everything on this screen that looks like a button answers a tap (a tester took the pieces, the prize and the
+    // four ways to win a piece for buttons that did nothing)
+    const src = e.target.closest('[data-pz-go]');
+    if (src) { const k = src.dataset.pzGo; if (ctx.sound && typeof ctx.sound.click === 'function') ctx.sound.click();
+      if (k === 'battle') ctx.ui.openPanel('battle'); else if (k === 'voyage') ctx.ui.openPanel('expeditions'); else if (k === 'mission') { if (ctx.ui._inst && ctx.ui._inst.setTab) ctx.ui._inst.setTab('missions'); else ctx.ui.openPanel('missions'); }
+      else { ctx.ui.closePanel(); ctx.ui.toast('Collect income from your buildings to win this piece', 'info', { icon: 'collect', ms: 3600 }); }
+      return true; }
+    if (e.target.closest('.pz-cell, .pz-box')) { const v = Puzzle.view(); if (v && v.got < v.total) ctx.ui.toast(v.today.n >= v.today.cap ? 'Today\u2019s pieces are all won. More tomorrow.' : 'Pieces are won by playing: pick one of the ways below', 'info', { icon: 'award', ms: 3600 }); return true; }
+    if (!e.target.closest('button') && e.target.closest('[data-pz-prize]') && e.target.closest('[data-pz-prize]').querySelector('.lo-lock')) { const v = Puzzle.view(); if (v) ctx.ui.toast(`The prize is paid when all ${v.total} pieces are found: ${v.got} so far`, 'info', { icon: 'award', ms: 3600 }); return true; }
     const b = e.target.closest('button'); if (!b || !b.hasAttribute('data-pz-claim')) return false;
     const got = Puzzle.claim();
     if (!got) { ctx.ui.toast('Nothing to claim there yet', 'warn'); return true; }

@@ -724,6 +724,9 @@ function buildDetail(id, ctx) {
     (why ? `<p class="fine bd-why">${icon(lock || !tierOpen ? 'lock' : 'credits', 12)} ${esc(why)}</p>` : '');
   const actions = [];
   if (tierOpen && !lock) actions.push({ id: 'build', label: 'Build', icon: 'build', primary: !poor, fn: () => { ctx.ui.place(id); } });
+  // one that stands can be looked into from its card too, at the highest level built
+  const top = T.counts[id] ? Math.max(...Sim.cells().filter(x => x.m.id === id).map(x => { const c = s.cells && s.cells[x.r + ',' + x.c]; return (c && c.lvl) || 1; })) : 0;
+  if (top && typeof Interiors !== 'undefined' && (typeof Ladder === 'undefined' || !Ladder.on || Ladder.ok('interiors')) && Interiors.has(id)) actions.push({ id: 'look', label: 'Look inside', icon: 'eye', fn: () => Interiors.open(id, top) });
   actions.push({ id: 'close', label: 'Close', ghost: true });
   Overlays.sheet({ id: 'build-detail', hue: 'amber', html, actions });
 }
@@ -795,9 +798,9 @@ const Panels = {
       const rate = Sim.cells().reduce((a, { r, c, m }) => { const hp = ctx.meta.hopper(r, c); return a + (hp ? hp.rate : modRate(m.id)); }, 0);
       F.setSub(`Level ${s.level} ${MID} ${T.modules} module${T.modules === 1 ? '' : 's'} ${MID} ${Fmt.n(s.credits)} cr`);
       const over = T.used > T.produced;
-      let h = `<div class="tiles"><div class="tile"><span class="tile-lbl">Station rate</span><span class="tile-val num c-amber-hi">+${Fmt.n(rate)}<small>/min</small></span></div>` +
-        `<div class="tile"><span class="tile-lbl">Power</span><span class="tile-val num ${over ? 'c-bad' : T.flare ? 'c-warn' : 'c-ice'}">${over ? GLYPH.down + ' ' : T.flare ? GLYPH.sq + ' ' : ''}${T.used}<small> / ${T.produced}</small></span></div>` +   /*qa:L6*/ // the second figure small, as in the station panel: at full size "▼ 213 / 145" was cut short
-        `<div class="tile"><span class="tile-lbl">Berths</span><span class="tile-val num c-ice">${T.docks}</span></div></div>`;
+      let h = `<div class="tiles"><div class="tile" data-why="What everything you have built earns together each minute"><span class="tile-lbl">Station rate</span><span class="tile-val num c-amber-hi">+${Fmt.n(rate)}<small>/min</small></span></div>` +
+        `<div class="tile" data-why="What is needed, and what you make. When the first is higher, everything runs slower: build more of what makes it"><span class="tile-lbl">Power</span><span class="tile-val num ${over ? 'c-bad' : T.flare ? 'c-warn' : 'c-ice'}">${over ? GLYPH.down + ' ' : T.flare ? GLYPH.sq + ' ' : ''}${T.used}<small> / ${T.produced}</small></span></div>` +   /*qa:L6*/ // the second figure small, as in the station panel: at full size "▼ 213 / 145" was cut short
+        `<div class="tile" data-why="How many can call here at once. Room for more brings more trade"><span class="tile-lbl">Berths</span><span class="tile-val num c-ice">${T.docks}</span></div></div>`;
       if (typeof Battle !== 'undefined' && Battle.on && typeof BattlePanel !== 'undefined' && BattlePanel.buildJump) h += BattlePanel.buildJump();   /*bt:build*/ // a way down to the Defences shelf
       const sIdx = sectorIndex(s.sector || 'home');
       // A1.2: is there any empty cell inside the plot that touches the station? If not, every tier needs more plot.
@@ -896,13 +899,13 @@ const Panels = {
       const tierImg = Art.img('badges', Art.tierId(s.level), 56, { alt: `Level ${s.level} badge` });
       if (tierImg) {
         const th = (typeof LEVEL_THRESHOLDS !== 'undefined' && Array.isArray(LEVEL_THRESHOLDS) ? LEVEL_THRESHOLDS : []).find(t => t.level === s.level + 1);
-        h += `<div class="level-strip"><i class="spine"></i>${tierImg}<div class="level-main"><span class="tile-lbl">Station level ${s.level}</span><span class="level-name">${esc(TIER_NAMES[s.level] || 'Galactic Hub')}</span><span class="bank-note">${th ? `Level ${th.level} at ${th.modules} modules and ${Number(th.rep).toFixed(1)} reputation` : 'Top level reached'}</span></div></div>`;
+        h += `<div class="level-strip" data-why="${th ? `Build more and keep people happy. Level ${th.level} then comes by itself` : 'This is the top level'}"><i class="spine"></i>${tierImg}<div class="level-main"><span class="tile-lbl">Station level ${s.level}</span><span class="level-name">${esc(TIER_NAMES[s.level] || 'Galactic Hub')}</span><span class="bank-note">${th ? `Level ${th.level} at ${th.modules} modules and ${Number(th.rep).toFixed(1)} reputation` : 'Top level reached'}</span></div></div>`;
       }
       h += `<div class="hero-row">` +
-        `<div class="qol-card"><div class="qol-ring-wrap">${ring(q, 64, `var(--${qc})`, `<span class="num qol-pct">${Fmt.pct(q)}</span>`)}</div><div class="qol-meta"><span class="tile-lbl">Quality of life</span><span class="chip ${qc}" data-shape="${TIER_SHAPE[qc]}">${TIER_WORD[qc]}</span></div></div>` +
-        `<div class="tiles col"><div class="tile"><span class="tile-lbl">Residents</span><span class="tile-val num c-sage">${s.residents} <small>/ ${T.homes} homes</small></span></div>` +
-        `<div class="tile"><span class="tile-lbl">Power</span><span class="tile-val num ${T.used > T.produced ? 'c-bad' : 'c-ice'}">${T.used} <small>/ ${T.produced}</small></span></div>` +
-        `<div class="tile"><span class="tile-lbl">Berths</span><span class="tile-val num c-ice">${T.docks} <small>${T.visitors} aboard</small></span></div></div></div>`;
+        `<div class="qol-card" data-why="How well people live here. Tap a line below to see what raises it"><div class="qol-ring-wrap">${ring(q, 64, `var(--${qc})`, `<span class="num qol-pct">${Fmt.pct(q)}</span>`)}</div><div class="qol-meta"><span class="tile-lbl">Quality of life</span><span class="chip ${qc}" data-shape="${TIER_SHAPE[qc]}">${TIER_WORD[qc]}</span></div></div>` +
+        `<div class="tiles col"><div class="tile" data-why="People living here, and room in the homes. Build homes and they move in by themselves"><span class="tile-lbl">Residents</span><span class="tile-val num c-sage">${s.residents} <small>/ ${T.homes} homes</small></span></div>` +
+        `<div class="tile" data-why="What is needed, and what you make. When the first is higher, everything runs slower: build more of what makes it"><span class="tile-lbl">Power</span><span class="tile-val num ${T.used > T.produced ? 'c-bad' : 'c-ice'}">${T.used} <small>/ ${T.produced}</small></span></div>` +
+        `<div class="tile" data-why="How many can call here at once, and how many visitors are here now. Room for more brings more trade"><span class="tile-lbl">Berths</span><span class="tile-val num c-ice">${T.docks} <small>${T.visitors} aboard</small></span></div></div></div>`;
       h += causesHtml(townCauses(s));   // UX 1219: a short or full reading says why, with a Fix
       // each reading is a button: it opens the advice sheet for that reading (qolSheet)
       for (const [key, label] of QOL_ROWS) {
@@ -911,7 +914,7 @@ const Panels = {
       }
       // banked total + Collect all (rank 3+)
       h += `<div class="bank-card${ready.length ? ' ready' : ''}"><i class="spine"></i><div class="bank-main"><span class="tile-lbl">Banked across the station</span><span class="bank-val num c-amber-hi"><span data-live="banked"></span><small> cr</small></span><span class="bank-note">${ready.length ? `${ready.length} hopper${ready.length === 1 ? '' : 's'} ready to tap` : 'Hoppers fill while you are away'}</span></div>` +
-        `<button type="button" class="btn big primary" data-act="collect-all"${(!canAll || !banked) ? ' disabled' : ''} title="${canAll ? 'Collect every hopper' : 'Rank 3 Harbourmaster unlocks Collect all'}">${icon('collect', 16)}<span>Collect all</span></button></div>` +
+        `<button type="button" class="btn big primary" data-act="collect-all"${(!canAll || !banked) ? ' disabled' : ''} title="${!canAll ? 'Rank 3 Harbourmaster unlocks Collect all. Until then, tap the hoppers one by one' : banked ? 'Collect every hopper' : 'There is nothing to collect yet. The hoppers fill by themselves'}">${icon('collect', 16)}<span>Collect all</span></button></div>` +
         (canAll ? '' : `<p class="fine">${icon('lock', 12)} Collect all unlocks at rank 3. Tap hoppers on the station to collect them one by one.</p>`);
       h += territoryBlock(s, ctx);
       h += shelf('Income', esc(Fmt.signed(s.income.yesterday) + ' yesterday'), { tagCls: s.income.yesterday >= 0 ? 'c-good' : 'c-bad' });
@@ -963,7 +966,7 @@ const Panels = {
         h += shelf('Hopper', esc(`${rateTxt(hp.rate)} cr / min ${MID} cap ${Fmt.n(hp.cap)}`));
         h += `<div class="block amber ${rc}"><i class="spine"></i><div class="block-main"><span class="tile-lbl">Banked</span><span class="bank-val num c-amber-hi"><span data-live="bank:${sel.r},${sel.c}"></span><small> cr</small></span>` +
           `<span class="meter amber" data-live="bankpct:${sel.r},${sel.c}"></span><span class="bank-note">${hp.full ? `${GLYPH.sq} Full. Nothing more accrues until you collect.` : hp.ready ? `${GLYPH.up} Ready to collect` : `Fills in ${Fmt.dur(minsLeft * 60000)}`}</span></div>` +
-          `<button type="button" class="btn big primary" data-act="collect"${hp.bank < 1 ? ' disabled' : ''}>${icon('collect', 16)}<span>Collect</span></button></div>`;
+          `<button type="button" class="btn big primary" data-act="collect"${hp.bank < 1 ? ' disabled title="This hopper is still empty. It fills by itself"' : ''}>${icon('collect', 16)}<span>Collect</span></button></div>`;
       }
       // upgrade
       if (!(bd && bd.building)) {   /*core:panel*/ // the core too
@@ -1077,12 +1080,12 @@ const Panels = {
         const mult = boom && boom.good === g ? `<span class="mult">${GLYPH.times}3</span>` : glut && glut.good === g ? `<span class="mult">${GLYPH.times}${GLYPH.half}</span>` : '';
         const from = Object.values(PLANETS).filter(pl => pl.exports.includes(g)).map(pl => pl.name).join(', ');
         const to = Object.values(PLANETS).filter(pl => pl.imports.includes(g)).map(pl => pl.name).join(', ');
-        const dis = T.hasMarket ? '' : ' disabled';
+        const dis = T.hasMarket ? '' : ` disabled data-why="${esc(`Build ${MODULES.market ? MODULES.market.name : 'a market'} first: it opens buying and selling`)}"`;
         h += `<tr${rowCls} data-row="${g}" aria-expanded="${openRow === g}" title="From: ${esc(from)}&#10;Wanted by: ${esc(to || 'nobody nearby')}" style="--hue:${kindHue(G.kind)}"><td class="kind"><i></i></td><td class="icon">${Art.img('goods', g, 28, { alt: G.name, fallback: icon(g, 16) })}</td><td class="gname">${esc(G.name)}</td>` +
           `<td class="stock num">${stock}</td><td class="price num"><i class="tri ${tr}"></i><span class="prc">${p.toFixed(1)}</span>${mult}</td>` +
           `<td class="pol"><div class="seg small"><button type="button" data-g="${g}" data-k="buy" class="${pol.buy ? 'on' : ''}"${dis} title="Buy ${esc(G.name)} from ships">Buy</button><button type="button" data-g="${g}" data-k="sell" class="${pol.sell ? 'on' : ''}"${dis} title="Sell ${esc(G.name)} to ships">Sell</button></div></td>` +
-          `<td class="act"><button type="button" class="btn icon small danger dump" data-dump="${g}" title="Sell all to a passing broker at half price" aria-label="Sell all ${esc(G.name)} to a broker"${stock ? '' : ' disabled'}>${icon('dump', 14)}</button></td></tr>`;
-        if (openRow === g) h += `<tr class="mdetail" style="--hue:${kindHue(G.kind)}"><td class="kind"><i></i></td><td colspan="6"><span class="mdl">Price</span> ${p.toFixed(1)} now ${MID} ${usual(g).toFixed(1)} usual (${vsUsual(g) >= 0 ? '+' : ''}${vsUsual(g)}%)<br><span class="mdl">From</span> ${esc(from || 'nowhere nearby')}<br><span class="mdl">Wanted by</span> ${esc(to || 'nobody nearby')}<br><button type="button" class="btn danger mbroker" data-dump="${g}"${stock ? '' : ' disabled'}>${icon('dump', 14)}<span>Broker: sell all at half price</span></button></td></tr>`;
+          `<td class="act"><button type="button" class="btn icon small danger dump" data-dump="${g}" title="Sell all to a passing broker at half price" aria-label="Sell all ${esc(G.name)} to a broker"${stock ? '' : ` disabled data-why="You have no ${esc(G.name)} to sell"`}>${icon('dump', 14)}</button></td></tr>`;
+        if (openRow === g) h += `<tr class="mdetail" style="--hue:${kindHue(G.kind)}"><td class="kind"><i></i></td><td colspan="6"><span class="mdl">Price</span> ${p.toFixed(1)} now ${MID} ${usual(g).toFixed(1)} usual (${vsUsual(g) >= 0 ? '+' : ''}${vsUsual(g)}%)<br><span class="mdl">From</span> ${esc(from || 'nowhere nearby')}<br><span class="mdl">Wanted by</span> ${esc(to || 'nobody nearby')}<br><button type="button" class="btn danger mbroker" data-dump="${g}"${stock ? '' : ` disabled data-why="You have no ${esc(G.name)} to sell"`}>${icon('dump', 14)}<span>Broker: sell all at half price</span></button></td></tr>`;
       }
       h += `</tbody></table>`;
       paint(F.body, h, sig, 'm');
@@ -1279,7 +1282,7 @@ const Panels = {
       if (r.status === 'active') card += `<span class="why">You are here.</span>`;
       else if (r.status === 'owned') card += `<button type="button" class="btn big primary" data-act="travel" data-sector="${esc(def.id)}">${icon('travel', 16)}<span>Travel</span></button>`;
       else {
-        card += `<button type="button" class="btn big primary" data-act="unlock" data-sector="${esc(def.id)}"${r.status === 'unlockable' ? '' : ' disabled'}>${icon('lock', 16)}<span>Unlock</span></button>`;
+        card += `<button type="button" class="btn big primary" data-act="unlock" data-sector="${esc(def.id)}"${r.status === 'unlockable' ? '' : ` disabled data-why="${esc(r.why || unlockText(def))}"`}>${icon('lock', 16)}<span>Unlock</span></button>`;
         if (amCost) card += `<button type="button" class="btn big am" data-act="unlock-am" data-sector="${esc(def.id)}"${ctx.meta.am() >= amCost ? '' : ` disabled title="Need ${Fmt.n(amCost - ctx.meta.am())} more AM"`}>${icon('am', 16)}<span>Unlock ${MID} ${amCost} AM</span></button>`;
         if (def.unlock && def.unlock.pass) card += `<button type="button" class="btn big am" data-act="store">${icon('store', 16)}<span>Sector Pass</span></button>`;
       }
@@ -1585,7 +1588,7 @@ const Panels = {
     // that is than in the smallest tile (worked out from the amounts and prices, not read from a written percentage)
     const tile = (i, best) => {
       const am = amOf(i), r = OfferValue.ratio({ gold: am }, i.priceCents), more = OfferValue.label(r), per = Math.round(OfferValue.perDollar(am, i.priceCents));
-      return `<button type="button" class="am-tile${best ? ' lifted' : ''}${i.owned ? ' owned' : ''}" data-sku="${esc(i.sku)}"${i.owned ? ' disabled' : ''} aria-label="${Fmt.n(am)} Antimatter for ${esc(i.priceLabel)}${more ? `, ${esc(OfferValue.sentence(r))}` : ''}"><i class="spine"></i>${best ? `<span class="am-badge">Best value</span>` : more ? `<span class="am-badge more">${esc(more)} more</span>` : ''}` +
+      return `<button type="button" class="am-tile${best ? ' lifted' : ''}${i.owned ? ' owned' : ''}" data-sku="${esc(i.sku)}"${i.owned ? ' disabled data-why="This is already yours"' : ''} aria-label="${Fmt.n(am)} Antimatter for ${esc(i.priceLabel)}${more ? `, ${esc(OfferValue.sentence(r))}` : ''}"><i class="spine"></i>${best ? `<span class="am-badge">Best value</span>` : more ? `<span class="am-badge more">${esc(more)} more</span>` : ''}` +
         `${OfferArt.html({ gold: am }, { cls: 'am-pic' })}<span class="am-amount num">${Fmt.n(am)}</span><span class="am-lbl">${per && ctx.store.mode() !== 'native' ? `${Fmt.n(per)} per $1` : 'AM'}${more ? ` <span class="c-good">${esc(more)}</span>` : ''}</span><span class="am-price num">${esc(i.priceLabel || '')}</span></button>`;
     };
     // A5: cosmetics are live (the engine renders liveries); an owned cosmetic row links to the Livery shelf in Settings
@@ -1643,7 +1646,7 @@ const Panels = {
     /*qa:H3fpsFn*/ const fps = () => { const f = F.body.querySelector('[data-fps]'); if (!f) return; const p = ctx.engine.perf(), t = p ? ` ${MID} ${Math.round(p.fps)} fps` : ''; if (f.textContent !== t) f.textContent = t; };
     const render = () => {
       const st = ctx.meta.settings(), snd = ctx.sound.settings;
-      const sw = (id, on, label, sub, o = {}) => `<div class="setting"><div class="setting-main"><span class="setting-lbl">${esc(label)}</span>${sub ? `<span class="setting-sub">${esc(sub)}</span>` : ''}</div>${o.chip ? `<span class="chip ${o.chip[0]}">${esc(o.chip[1])}</span>` : ''}<button type="button" class="switch${on ? ' on' : ''}" role="switch" aria-checked="${on}" data-switch="${id}" aria-label="${esc(label)}"${o.disabled ? ' disabled' : ''}><i></i></button></div>`;
+      const sw = (id, on, label, sub, o = {}) => `<div class="setting"><div class="setting-main"><span class="setting-lbl">${esc(label)}</span>${sub ? `<span class="setting-sub">${esc(sub)}</span>` : ''}</div>${o.chip ? `<span class="chip ${o.chip[0]}">${esc(o.chip[1])}</span>` : ''}<button type="button" class="switch${on ? ' on' : ''}" role="switch" aria-checked="${on}" data-switch="${id}" aria-label="${esc(label)}"${o.disabled ? ` disabled data-why="${esc(sub || 'This cannot be switched here')}"` : ''}><i></i></button></div>`;
       const notifyRows = () => {
         const N = notifyApi() ? notifyApi().state() : { status: 'unsupported', wanted: false, daily: false, detail: '' };
         const s2 = NOTIFY_CHIP[N.status] ? N.status : 'off';

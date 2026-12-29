@@ -278,11 +278,11 @@ const ColonyPanel = (() => {
   // the one thing to do next, then the rest
   function steps(c, W, R) {
     const out = [];
-    const b = (act, cls, ic, label, dis) => `<button type="button" class="btn${cls ? ' ' + cls : ''}" data-col-act="${act}" data-col="${esc(c.id)}"${dis ? ' disabled' : ''}>${icon(ic, 14)}<span>${label}</span></button>`;
+    const b = (act, cls, ic, label, dis) => `<button type="button" class="btn${cls ? ' ' + cls : ''}" data-col-act="${act}" data-col="${esc(c.id)}"${dis ? ` disabled data-why="${esc(dis)}"` : ''}>${icon(ic, 14)}<span>${label}</span></button>`;
     if (c.status === 'voyage' || c.lvl < 1) { out.push({ k: 'skip', html: cls => b('skip', `am ${cls}`, 'skip', `Skip ${M()} ${c.skipAM} AM`) }); return out; }
     if (c.event) out.push({ k: 'decide', html: cls => b('decide', `primary ${cls}`, 'warn', esc(String(c.event.title || 'Decide').replace(/\{colony\}/g, c.site.name))) });
     const supply = c.canSupply ? { k: 'supply', html: cls => b('supply', cls, 'expeditions', `${esc(W.supply)} ${M()} ${Fmt.n(c.supplyBill.money)}<small> cr</small>`) } : null;
-    const collect = { k: 'collect', html: cls => b('collect', cls, 'collect', 'Collect', !(c.bank >= 1 || c.goods >= 1)) };
+    const collect = { k: 'collect', html: cls => b('collect', cls, 'collect', 'Collect', c.bank >= 1 || c.goods >= 1 ? '' : 'Nothing to collect here yet. It fills by itself') };
     const grow = c.up ? { k: 'skip', html: cls => b('skip', `am ${cls}`, 'skip', `Skip ${M()} ${c.skipAM} AM`) } : c.next ? { k: 'grow', html: cls => b('grow', cls, 'upgrade', `Level ${c.next.lvl} ${M()} ${Fmt.n(c.next.cost)}<small> cr</small>`) } : null;
     const canGrow = c.next && !c.up && typeof Sim !== 'undefined' && Sim.state && Sim.state.credits >= c.next.cost;
     if (supply && !c.thriving) out.push(supply);
@@ -291,6 +291,9 @@ const ColonyPanel = (() => {
     for (const x of [supply, collect, grow]) if (x && !out.includes(x)) out.push(x);
     return out;
   }
+  // Look inside (ui/interiors.js): a colony's rooms go by its trade (farm, mine, ...); the building its people came to work in where a set has none
+  const ROOM = { farm: 'hydro', mine: 'refinery', research: 'school', haven: 'habitat', trade: 'market' };
+  const lookBtn = c => (typeof Interiors === 'undefined' ? '' : Interiors.button({ id: 'col_' + c.spec, like: ROOM[c.spec] || 'hub', name: c.site.name }, c.lvl));
   function colonyHtml(c, v) {
     const W = v.words, R = v.rules, name = esc(c.site.name);
     let cls = c.status === 'voyage' ? 'voyage' : c.thriving ? 'thriving' : 'quiet';
@@ -312,9 +315,10 @@ const ColonyPanel = (() => {
         `<div class="col-line">${icon('trend-up', 12)}<span>${money(Math.round(c.rate * 60))} an hour ${M()} +${Math.round((c.bonusPer || R.bonusPerLevel) * 100 * c.lvl)}% income at home</span></div>` +
         (c.store ? `<div class="col-line">${icon('cargo', 12)}<span>${esc(W.storehouse)} +${Math.round(c.store * 100)}% storage</span></div>` : '') + `</div>`;
     }
+    const look = lookBtn(c);
     const list = steps(c, W, R), first = list[0] && list[0].k !== 'skip' ? list[0] : null, rest = first ? list.slice(1) : list;   // a paid skip is never the big button
     h += `<div class="col-card detail ${cls}" data-col-card="${esc(c.id)}"><div class="col-scene-wrap">${sceneSvg(c, W)}<div class="col-scene-cap"><span class="col-name">${name}${c.lvl >= 1 && typeof lvlTicks === 'function' ? lvlTicks(c.lvl) : ''}</span><span class="col-kind">${esc(c.site.kind || W.one)} ${M()} ${esc(c.landName)}</span></div></div>` +
-      `<div class="col-main">${state}</div>` + (c.site.history ? `<p class="col-hist">${esc(c.site.history)}</p>` : '') +
+      (look ? `<div class="col-acts">${look}</div>` : '') + `<div class="col-main">${state}</div>` + (c.site.history ? `<p class="col-hist">${esc(c.site.history)}</p>` : '') +
       (first ? `<div class="col-next">${first.html(first.k === 'decide' ? '' : 'primary')}</div>` : '') +
       (rest.length ? `<div class="col-acts">${rest.map(x => x.html('')).join('')}</div>` : '') + `</div>`;
     return h;
@@ -370,6 +374,7 @@ const ColonyPanel = (() => {
   // ---------------------------------------------------------------- actions
   const said = (res, fallback) => { if (!res || res.ok === false) { UI.toast((res && res.why) || fallback, 'warn', { chip: Colonies.words.title }); if (typeof Sound !== 'undefined' && Sound.error) Sound.error(); return false; } return true; };
   function click(e, ctx, rerender) {
+    if (typeof Interiors !== 'undefined' && Interiors.clicked(e)) return;
     const b = e.target.closest('button[data-col-act]'); if (!b || b.disabled) return;
     const act = b.dataset.colAct, id = b.dataset.col, W = Colonies.words;
     if (act === 'land' || act === 'colony' || act === 'back') {

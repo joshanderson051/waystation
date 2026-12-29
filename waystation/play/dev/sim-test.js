@@ -1582,7 +1582,7 @@ async function testGifts() {
   let r = await W.Gifts.checkNow();
   const p0 = W.calls[0];
   check('presence: one POST to {apiBase}/presence', r.ok && W.calls.length === 1 && p0.url === GIFTS_BASE + '/presence' && p0.method === 'POST' && /application\/json/.test(p0.headers['content-type']), W.calls.map(c => c.url));
-  check('presence body: exactly playerId, summary, platform, version and accepts', p0.body && Object.keys(p0.body).sort().join() === 'accepts,platform,playerId,summary,version', p0.body);
+  check('presence body: exactly playerId, summary, platform, version and accepts', p0.body && Object.keys(p0.body).sort().join() === 'accepts,platform,playerId,source,summary,version', p0.body);
   check('presence says it applies livery tokens, titles, hours and items (reward and Treasury gifts)', JSON.stringify(p0.body.accepts) === JSON.stringify(['tokens', 'title', 'hours', 'items']), p0.body.accepts);
   check('summary: name, day, level, rank, credits, am, sectors from the profile', JSON.stringify(Object.keys(p0.body.summary).sort()) === JSON.stringify(['am', 'credits', 'day', 'level', 'name', 'rank', 'sectors']) &&
     p0.body.playerId === 'p_test_player_1' && p0.body.summary.name === 'Kestrel Deep' && p0.body.summary.day === 12 && p0.body.summary.level === 4 && p0.body.summary.rank === 3 &&

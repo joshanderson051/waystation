@@ -515,7 +515,7 @@
     }
     signs(x, d, zoom) {
       const lo = this.text, m = METAL[d.tone] || METAL.silver, size = clamp(Math.max(11, lo) / zoom, 13, 30);
-      if (size * zoom >= (lo ? lo - 0.01 : 7.5)) for (const r of d.rooms) this.plate(x, r[1].toUpperCase(), r[0], d.y + d.signY, size, '#e9eef5', 'rgba(14,19,29,0.82)', 'rgba(255,255,255,0.14)');
+      if (size * zoom >= (lo ? lo - 0.01 : 7.5)) for (const r of d.rooms) if (r[1]) this.plate(x, r[1].toUpperCase(), r[0], d.y + d.signY, size, '#e9eef5', 'rgba(14,19,29,0.82)', 'rgba(255,255,255,0.14)');
       const ts = clamp(Math.max(12, lo) / zoom, 15, 34); if (ts * zoom < lo - 0.01) return; x.save(); x.textAlign = 'left';
       x.font = `700 ${ts}px ${this.font}`; const text = d.name.toUpperCase(), w = x.measureText(text).width + ts * 1.5, h = ts * 1.8, px = clamp(this.cam.x + 10 / zoom, 14, Math.max(14, this.W - w - 14)), py = d.top + d.h - h - 10;   // the floor's name stays in sight while the view is moved sideways
       x.beginPath(); x.roundRect(px, py, w, h, h * 0.25); x.fillStyle = m[1]; x.fill(); x.lineWidth = Math.max(1.2, ts * 0.09); x.strokeStyle = m[0]; x.stroke();

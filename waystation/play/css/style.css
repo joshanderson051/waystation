@@ -1314,6 +1314,9 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
 .tt-foot { margin-top: 6px; font: 500 12px/15px var(--font-mono); letter-spacing: .06em; text-transform: uppercase; color: var(--ink-2); white-space: nowrap; }
 .tt-foot .bad { color: var(--bad); }
 #flights { position: fixed; inset: 0; z-index: 65; pointer-events: none; overflow: hidden; }
+/* an answer to a tap made in a sheet or a dialog: the notices themselves lie under it (overlays.js _overNote) */
+#over-note { position: fixed; left: 50%; top: calc(14px + env(safe-area-inset-top, 0px)); z-index: 75; width: max-content; max-width: min(420px, calc(100vw - 24px)); padding: 12px 18px; transform: translate(-50%, -12px); opacity: 0; visibility: hidden; pointer-events: none; text-align: center; font: 600 16px/1.35 var(--font-body); color: var(--ink); background-color: var(--glass-3); border: 1px solid var(--edge-2); border-radius: 8px; box-shadow: 0 10px 30px rgba(0, 0, 0, .55); transition: opacity .16s, transform .16s, visibility .16s; }
+#over-note.show { opacity: 1; visibility: visible; transform: translate(-50%, 0); }
 .flight { position: absolute; left: 0; top: 0; width: 22px; height: 22px; margin: -11px 0 0 -11px; display: grid; place-items: center; border-radius: 50%; background: var(--amber); color: var(--on-accent); box-shadow: 0 0 14px rgba(233,162,59,.9), 0 0 3px rgba(255,196,106,1); will-change: transform, opacity; }
 .flight .ic { width: 14px; height: 14px; vertical-align: 0; }
 .flight.am { background: var(--am); color: #FFFFFF; box-shadow: 0 0 14px rgba(192,132,255,.9), 0 0 3px rgba(221,184,255,1); }
@@ -1556,6 +1559,7 @@ img.art { display: block; object-fit: contain; flex: none; user-select: none; -w
 .iv-deck { display: inline-flex; align-items: center; gap: 8px; font: 600 15px/20px var(--font-cond); letter-spacing: .06em; text-transform: uppercase; color: var(--lv, var(--silver)); }
 .iv-deck::before { content: ''; flex: none; width: 8px; height: 8px; transform: rotate(45deg); background: var(--lv, var(--silver)); }
 .iv-deck[data-tone="bronze"] { --lv: var(--bronze); } .iv-deck[data-tone="silver"] { --lv: var(--silver); } .iv-deck[data-tone="gold"] { --lv: var(--tier-gold); }
+.iv-floor { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; } .iv-line { font: 400 14px/1.4 var(--font-body); color: var(--ink-2); } @media (max-width: 520px) { .iv-line { flex: 1 1 100%; padding-left: 16px; } }
 .iv-next, .iv-hint { margin-top: 6px; font: 400 13px/1.45 var(--font-body); color: var(--ink-2); }
 .iv-hint { display: flex; flex-wrap: wrap; gap: 2px 16px; }
 .iv-hint b { font-weight: 500; color: var(--ink); }

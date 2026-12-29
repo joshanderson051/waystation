@@ -2,8 +2,9 @@
 // PORT SOLACE — Gifts: presence check-ins and Port Authority gifts (DESIGN2.md Addendum A9, spec section 4)
 // Classic script; exposes the `Gifts` global (also window.Gifts). Loads after account.js, before ui/admin.js.
 //
-// Presence: POST {apiBase}/presence {playerId, summary:{name, day, level, rank, credits, am, sectors}, platform, version}
-//   on boot, every 10 minutes while the page is visible, and when the page becomes visible again after 10+ minutes
+// Presence: POST {apiBase}/presence {playerId, summary:{name, day, level, rank, credits, am, sectors}, platform, version, source}
+//   on boot, once after about 1 minute and once after 4 (so a short visit has a play time; skipped while the page is
+//   hidden), every 10 minutes while the page is visible, and when the page becomes visible again after 10+ minutes
 //   hidden (or after a scheduled check-in was skipped because the page was hidden). The account apiBase is the one
 //   Account parsed from <meta name="portsolace-account"> (with its localStorage override). The Bearer token goes
 //   along only while Account is signed in. Every failure is silent: presence never disturbs play.
@@ -33,6 +34,7 @@
 
 const Gifts = (() => {
   const INTERVAL_MS = 10 * 60e3;           // check-in cadence while visible; also the "hidden long enough" threshold
+  const EARLY_MS = [65e3, 4 * 60e3];       // two extra check-ins after opening, for short visits; 65 s, so that a slow first request still leaves a full minute between them
   const TIMEOUT_MS = 15000;                // per request
   const SHOW_RETRY_MS = 1500;              // the modal waits for the title, other modals and the tutorial
   const PLAYER_RE = /^[A-Za-z0-9_-]{8,64}$/;     // the store worker's PLAYER_RE
@@ -51,6 +53,7 @@ const Gifts = (() => {
   const KEYS = {
     session: 'portsolace.account',          // Account's stored sign-in {token, email}
     config: 'portsolace.account.config',    // Account's optional JSON override of the <meta> config
+    source: 'portsolace.source',            // sessionStorage: how this visit's page was opened, once known (sourceOf)
   };
   const PHONE_MQ = '(max-width: 760px), ((pointer: coarse) and (max-width: 1023px))';   // hud.js PHONE_MQ
 
@@ -145,6 +148,49 @@ const Gifts = (() => {
     try { if (typeof UI !== 'undefined' && UI && 'phone' in UI) return UI.phone ? 'phone' : 'desktop'; } catch (e) { /* fall through */ }
     try { if (typeof matchMedia === 'function') return matchMedia(PHONE_MQ).matches ? 'phone' : 'desktop'; } catch (e) { /* fall through */ }
     return 'desktop';
+  }
+  // Where the player plays: 'android-app' | 'ios-app' | 'windows-app' | 'installed' | 'web' (the account Worker's SOURCES).
+  // Pure: s = {ua, app, referrer, standalone, remembered, shell}. What each app gives away (the apps repository):
+  //   App Store    its user agent carries BuildTheAgesApp/<version>, on every page
+  //   Google Play  it opens the hub at /?app=android, and the hub's links into a game carry that on; a page the app opens
+  //                itself has the referrer android-app://<the app's id>. Any other android-app:// is a link tapped in some
+  //                other app (mail, a social app) and opened in the browser
+  //   Microsoft    it opens the hub at /?app=windows. The hub says the same for a copy of the hub installed from Edge or
+  //                Chrome on Windows, so the two cannot be told apart
+  //   installed    a page in its own window with none of these: a home-screen or browser install
+  // shell is Store.shell, for a visit whose ?app= was taken off the address before this file ran. Its 'windows' also means
+  // any installed window on Windows, so it adds nothing to standalone here.
+  const SOURCE_OF_APP = { android: 'android-app', ios: 'ios-app', windows: 'windows-app' };
+  const APP_SOURCES = ['android-app', 'ios-app', 'windows-app', 'installed'];
+  const PLAY_APP_RE = /^android-app:\/\/com\.primesignalmarketing\.buildtheages(\/|$)/;
+  function sourceOf(s) {
+    const ref = String(s.referrer || ''), app = String(s.app || '').toLowerCase();
+    if (/BuildTheAgesApp\//.test(String(s.ua || ''))) return 'ios-app';
+    if (/^(android|ios|windows)$/.test(app)) return SOURCE_OF_APP[app];
+    if (PLAY_APP_RE.test(ref)) return 'android-app';
+    if (ref.startsWith('app-info://')) return 'windows-app';
+    if (APP_SOURCES.includes(s.remembered)) return s.remembered;
+    if (s.shell === 'ios' || (s.shell === 'android' && !ref.startsWith('android-app://'))) return SOURCE_OF_APP[s.shell];
+    return s.standalone ? 'installed' : 'web';
+  }
+  // store.js takes ?app= off the address before this file runs; the browser's own record of the page load still has it
+  function appParam() {
+    const of = u => { try { return new URL(u).searchParams.get('app') || ''; } catch (e) { return ''; } };
+    let opened = '';
+    try { const n = performance.getEntriesByType('navigation')[0]; opened = n && n.name ? of(n.name) : ''; } catch (e) { /* older browser */ }
+    try { return of(location.href) || opened; } catch (e) { return opened; }
+  }
+  let sourceMemo = '';
+  function source() {
+    if (sourceMemo) return sourceMemo;
+    const get = f => { try { return f() || ''; } catch (e) { return ''; } };   // each signal on its own: one missing never hides the rest
+    const got = sourceOf({
+      ua: get(() => navigator.userAgent), app: appParam(), referrer: get(() => document.referrer),
+      standalone: !!get(() => navigator.standalone === true || matchMedia('(display-mode: standalone), (display-mode: minimal-ui), (display-mode: window-controls-overlay)').matches),
+      remembered: get(() => sessionStorage.getItem(KEYS.source)), shell: get(() => Store.shell),
+    });
+    if (got !== 'web') get(() => sessionStorage.setItem(KEYS.source, got));
+    return (sourceMemo = got);
   }
   function version() {
     try { if (typeof GAME_VERSION === 'string') return GAME_VERSION.slice(0, 40); } catch (e) { /* no build string */ }   // no build string ships today: ''
@@ -363,7 +409,7 @@ const Gifts = (() => {
     const pid = playerId();
     if (!pid) return { ok: false, why: 'no-player' };
     state.lastAt = Date.now(); state.sends++;
-    const body = { playerId: pid, summary: summary(), platform: platform(), version: version(), accepts: ['tokens', 'title', 'hours', 'items'].concat(battle() ? ['medals'] : []) };   /*bt:gifts*/
+    const body = { playerId: pid, summary: summary(), platform: platform(), version: version(), source: source(), accepts: ['tokens', 'title', 'hours', 'items'].concat(battle() ? ['medals'] : []) };   /*bt:gifts*/
     // an App Store app that sells nothing itself takes nothing bought on the web (Apple 3.1.3(b)): the Worker then holds back
     // Treasury gifts and keepsakes. One that sells every item through Apple (store.js mode 'native') may use them.
     try { if (typeof Store !== 'undefined' && Store && Store.shell === 'ios' && Store.mode !== 'native') body.shell = 'ios'; } catch (e) { /* no store.js: a harness */ }
@@ -430,6 +476,7 @@ const Gifts = (() => {
     if (hasDoc() && typeof document.addEventListener === 'function') document.addEventListener('visibilitychange', onVisibility);
     if (hidden()) hiddenAt = Date.now();
     restartTimer();
+    for (const ms of EARLY_MS) unref(setTimeout(() => { if (!hidden()) checkNow(); }, ms));
     checkNow();
     // Release 1220: the first sync of each account here (its first push, or a conflict settled: the city this device now
     // plays may have changed) checks in again at once, signed in, instead of in up to ten minutes.
@@ -451,6 +498,7 @@ const Gifts = (() => {
     ui: { arrived: null },                                   // the HUD sets Gifts.ui.arrived(info) -> true when it showed the gift
     init,
     checkNow,
+    sourceOf,                                                // pure; tested by workers/account/test/source.test.js (buildtheages)
     expect(id) { if (typeof id === 'string' && GIFT_ID_RE.test(id)) expected.add(id); return api; },   // Store.withdraw: this gift is the player's Bring here
     get state() { return { ...state, applied: state.applied.slice(), acked: state.acked.slice(), unacked: state.unacked.slice(), inflight: !!inflight }; },
   };

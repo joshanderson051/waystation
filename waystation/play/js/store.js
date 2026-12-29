@@ -128,7 +128,8 @@ const Store = (() => {
   const enc = v => encodeURIComponent(String(v));
 
   // The store apps open play/?app=android (Google Play) or ?app=windows (Microsoft Store); a Trusted Web Activity also
-  // arrives with an android-app:// referrer. The answer is kept for this visit in sessionStorage (a store app's
+  // arrives with the referrer android-app://<our app's id> (any other android-app:// is a link tapped in some other app,
+  // such as Facebook, and opened in the browser: a web visit). The answer is kept for this visit in sessionStorage (a store app's
   // reloads keep it; a browser tab on the same device never picks it up) and the parameter leaves the address bar.
   // Two signals need no parameter: the App Store app's user agent carries BuildTheAgesApp/<version> (so a page iOS
   // reloads after ending it for memory still knows), and the Microsoft Store app is an installed web app on Windows
@@ -146,7 +147,7 @@ const Store = (() => {
       const ss = typeof sessionStorage !== 'undefined' ? sessionStorage : null;
       if (p && SHELLS.has(p.toLowerCase())) shell = p.toLowerCase();
       else if (/BuildTheAgesApp\//.test(ua)) shell = 'ios';
-      else if (ref.startsWith('android-app://')) shell = 'android';
+      else if (/^android-app:\/\/com\.primesignalmarketing\.buildtheages(\/|$)/.test(ref)) shell = 'android';
       else if (ref.startsWith('app-info://') || (standalone && /Windows/.test(ua))) shell = 'windows';
       else if (ss) { const v = ss.getItem('portsolace.app'); if (v && SHELLS.has(v)) shell = v; }
       if (shell && ss) ss.setItem('portsolace.app', shell);

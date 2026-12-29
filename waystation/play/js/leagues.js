@@ -361,12 +361,12 @@ const Leagues = (() => {
     const wait = int(me.rejoinAt) > nowMs() ? int(me.rejoinAt) - nowMs() : 0;
     let h = viewGrace(me) + `<p class="lg-lead">A league is a team of up to 20 players who share a weekly board of tasks and open chests together.</p>`;
     if (wait) h += `<p class="lg-msg">You can join another league in ${esc(left(wait))}.</p>`;
-    h += btn('find', 'Find a league', 'primary lg-big', wait || L.busy ? ' disabled' : '');
+    h += btn('find', 'Find a league', 'primary lg-big', wait || L.busy ? ` disabled data-why="${wait ? `You can join another league in ${esc(left(wait))}` : 'One moment'}"` : '');
     h += `<div class="lg-h">Or choose one</div>`;
     if (L.list === null) h += `<p class="lg-fine">Looking for leagues with room…</p>`;
     else if (L.list === 'error') h += `<p class="lg-fine">The list of leagues could not be loaded.</p>${btn('list', 'Try again', '')}`;
     else if (!L.list.length) h += `<p class="lg-fine">No league has room right now. Find a league starts a new one for you.</p>`;
-    else h += L.list.map(l => `<div class="lg-row">${emblem(l.emblem, 32)}<div class="lg-x">${esc(l.name)}<small>${int(l.size)} of ${int(l.max) || 20} players ${GLYPH_MID} ${int(l.completed)} of 12 tasks done</small></div>${btn('join:' + l.id, 'Join', '', wait || L.busy ? ' disabled' : '')}</div>`).join('');
+    else h += L.list.map(l => `<div class="lg-row">${emblem(l.emblem, 32)}<div class="lg-x">${esc(l.name)}<small>${int(l.size)} of ${int(l.max) || 20} players ${GLYPH_MID} ${int(l.completed)} of 12 tasks done</small></div>${btn('join:' + l.id, 'Join', '', wait || L.busy ? ` disabled data-why="${wait ? `You can join another league in ${esc(left(wait))}` : 'One moment'}"` : '')}</div>`).join('');
     return h;
   }
   const GLYPH_MID = '·';

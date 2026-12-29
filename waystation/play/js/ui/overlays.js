@@ -83,11 +83,55 @@ const Overlays = {
       if (act && t._action) { t._action(); this._removeToast(t); return; }
       if (e.target.closest('.toast-close')) this._removeToast(t);
     });
+    /*why*/ // release 1231: every tap is answered. A greyed-out button gets no click, and its reason (title) never shows on a phone, so
+    // a tap on one says the reason; a reward chip looks like a button and says when it is paid. A drag is not a tap.
+    let at = null;
+    document.addEventListener('pointerdown', e => { at = { x: e.clientX, y: e.clientY }; }, true);
+    const lifted = e => { const p = e.changedTouches ? e.changedTouches[0] : e; if (at && p && Math.hypot(p.clientX - at.x, p.clientY - at.y) < 10) this.sayWhy(p.clientX, p.clientY); };
+    document.addEventListener('pointerup', lifted, true); document.addEventListener('touchend', lifted, true);   // touchend: where a greyed button hears no pointer
+    document.addEventListener('pointercancel', () => { at = null; }, true);
     toasts.addEventListener('mouseenter', e => { const t = e.target.closest && e.target.closest('.toast'); if (t) this._holdToast(t, true); }, true);
     toasts.addEventListener('mouseleave', e => { const t = e.target.closest && e.target.closest('.toast'); if (t) this._holdToast(t, false); }, true);
   },
 
   anyOpen() { return !!(this._modal || this._sheet); },
+
+  /*why*/ // what a tap on a greyed-out control (data-why, title, or the reason written beside it) or on a reward chip says
+  sayWhy(x, y) {
+    const now = performance.now(); if (now - (this._whyAt || -1e4) < 500) return;
+    const el = document.elementFromPoint(x, y), b = el && el.closest('button:disabled');
+    let say = '';
+    if (b) {
+      const near = b.closest('[class*="card"], .sku, .block, .setting, .col-site, .actions') || b.parentElement, price = b.textContent.trim();
+      const w = near && [...near.querySelectorAll('.why, .col-why, span, p, div')].find(n => !n.childElementCount && !b.contains(n) && (n.matches('.why, .col-why') || /^(Opens|Needs?|Reach|Unlocks|Comes|Locked) /.test(n.textContent.trim())));
+      say = b.classList.contains('busy') ? 'One moment' : b.dataset.why || b.title || (w && w.textContent) || (/^\d[\d,. ]*$/.test(price) ? `It costs ${price}, and you do not have that many yet` : 'Not available yet');
+    } else {
+      // a day of the daily reward, a mission or an achievement, or a reward chip anywhere else
+      const c = el && el.closest('.day-cell, .mission, .ach, .rchip, .kit-fx li, [data-why]'); if (!c || getComputedStyle(el).cursor === 'pointer' || el.closest('button, a, [role="button"], [data-pz-prize], #celebrate')) return;
+      const row = c.closest('.lo-row, .mission, .ach') || c, num = row.querySelector('.num'), day = c.closest('.day-cell');
+      if (c.dataset.why) say = c.dataset.why;   // a figure that looks like a button says what it is
+      else if (c.matches('li')) say = `What this brings: ${c.textContent.trim()}`;
+      else if (day) {
+        const n = (day.querySelector('.day-n') || {}).textContent || '';
+        say = day.matches('.today') ? 'This is today\u2019s reward. Tap Claim reward below' : day.matches('.done, .claimed') ? `${n}: already yours` : `${n} comes when you play one day after another`;
+      } else if (row.querySelector('button:not(:disabled)')) say = 'This is done. Tap Claim to take the reward';
+      else if (row.matches('.done')) say = 'This is done and the reward is yours';
+      else say = row.matches('.mission, .ach') ? `${num ? num.textContent.trim() + ' so far. ' : ''}It counts by itself as you play, and the reward waits here` : `Reward: ${c.textContent.trim()}. You get it when this is done`;
+    }
+    this._whyAt = now;
+    this.toast(String(say).trim(), 'info', { icon: b || el.closest('li, [data-why]') ? 'info' : 'award', ms: 3600, chip: b || el.closest('li, [data-why]') ? 'Notice' : 'Reward' });
+  },
+  // the notices lie under an open sheet or dialog: an answer to a tap made there is shown on top of it as well
+  _overNote(msg) {
+    if (typeof Hands === 'undefined' || Date.now() - Hands.at > 2500) return;
+    setTimeout(() => {
+      if (!this.anyOpen()) return;   // it closed with the tap: the notice itself is in sight
+      let n = document.getElementById('over-note');
+      if (!n) { n = document.createElement('div'); n.id = 'over-note'; n.className = 'glass'; n.setAttribute('aria-hidden', 'true'); document.body.appendChild(n); }   // #toasts has already told a screen reader
+      n.textContent = msg; n.classList.remove('show'); void n.offsetWidth; n.classList.add('show');
+      clearTimeout(this._overT); this._overT = setTimeout(() => n.classList.remove('show'), 3400);
+    }, 80);
+  },
 
   // ---------------------------------------------------------- 1. modal (6.8, 5.3)
   // o = { kind: 'event'|'alert'|'confirm'|'lend'|'store', tag, title, html, extra,
@@ -121,7 +165,7 @@ const Overlays = {
     $('#modal-extra').innerHTML = o.extra || '';
     $('#modal-actions').innerHTML = (o.actions || []).map((a, i) => {
       const cls = ['btn', 'big', a.primary ? 'primary' : '', a.danger ? 'danger' : '', a.am ? 'am' : '', a.ghost ? 'ghost' : ''].filter(Boolean).join(' ');
-      return `<button type="button" class="${cls}" data-i="${i}"${a.disabled ? ' disabled' : ''}>${a.icon ? icon(a.icon, 16) : ''}<span>${esc(a.label)}</span></button>`;
+      return `<button type="button" class="${cls}" data-i="${i}"${a.disabled ? ` disabled data-why="${esc(a.why || '')}"` : ''}>${a.icon ? icon(a.icon, 16) : ''}<span>${esc(a.label)}</span></button>`;
     }).join('');
     this._modal = o; this._top = 'modal';   /*qa:M6modal*/
     m.classList.remove('open'); void m.offsetWidth; m.classList.add('open');
@@ -180,7 +224,7 @@ const Overlays = {
     box.classList.toggle('locked', o.dismissible === false);
     const acts = (o.actions || []).map(a => {
       const cls = ['btn', 'big', a.primary ? 'primary' : '', a.am ? 'am' : '', a.ghost ? 'ghost' : '', a.danger ? 'danger' : ''].filter(Boolean).join(' ');
-      return `<button type="button" class="${cls}" data-sheet-act="${esc(a.id)}"${a.disabled ? ' disabled' : ''}>${a.icon ? icon(a.icon, 16) : ''}<span>${esc(a.label)}</span></button>`;
+      return `<button type="button" class="${cls}" data-sheet-act="${esc(a.id)}"${a.disabled ? ` disabled data-why="${esc(a.why || '')}"` : ''}>${a.icon ? icon(a.icon, 16) : ''}<span>${esc(a.label)}</span></button>`;
     }).join('');
     box.querySelector('.sheet-content').innerHTML =
       `<button type="button" class="btn icon ghost sheet-close" data-sheet-act="__close" title="Close" aria-label="Close">${icon('close', 16)}</button>` +
@@ -322,6 +366,7 @@ const Overlays = {
   // instead of stacking: a burst of unlocks or arrivals reads as one line, not a column down the screen.
   toast(msg, kind = '', o = {}) {
     const box = $('#toasts'); if (!box) return null;
+    this._overNote(msg);
     const chip = o.chip || TOAST_CHIP.find(([, re]) => re.test(msg))?.[0] || (kind === 'bad' ? 'Alert' : kind === 'gold' ? 'Event' : 'Notice');
     const same = [...box.children].find(t => t._chip === chip && !t.classList.contains('out'));
     if (same) {

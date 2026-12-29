@@ -496,11 +496,11 @@ const BattlePanel = (() => {
       const st = Battle.state, lg = Battle.league(), D = Battle.daily(), rw = Battle.rewards(), signed = Battle.signedIn();
       let h = crest();
       h += `<div class="tiles bt-tiles"><div class="tile"><span class="tile-lbl">${esc(W('season', 'Season'))} ends in</span><span class="tile-val num">${countdown(Battle.seasonEnd())}</span></div>` +
-        `<div class="tile"><span class="tile-lbl">Attacks won</span><span class="tile-val num c-good">${Fmt.n(st.wins)} <small>/ ${Fmt.n(st.wins + st.losses)}</small></span></div>` +
-        `<div class="tile"><span class="tile-lbl">Best</span><span class="tile-val num c-amber">${Fmt.n(st.best)}</span></div>` +
-        `<div class="tile"><span class="tile-lbl">Raids held off</span><span class="tile-val num">${Fmt.n(st.defWins)} <small>/ ${Fmt.n(st.defWins + st.defLosses)}</small></span></div>` +
-        `<div class="tile"><span class="tile-lbl">Wins in a row</span><span class="tile-val num">${Fmt.n(Battle.streak().n)}</span></div>` +
-        `<div class="tile"><span class="tile-lbl">Longest run</span><span class="tile-val num c-amber">${Fmt.n(Battle.streak().best)}</span></div></div>`;
+        `<div class="tile" data-why="Battles won, out of all you started"><span class="tile-lbl">Attacks won</span><span class="tile-val num c-good">${Fmt.n(st.wins)} <small>/ ${Fmt.n(st.wins + st.losses)}</small></span></div>` +
+        `<div class="tile" data-why="The most ${esc(String(W('trophies', 'Trophies')).toLowerCase())} you ever held"><span class="tile-lbl">Best</span><span class="tile-val num c-amber">${Fmt.n(st.best)}</span></div>` +
+        `<div class="tile" data-why="Raids that won nothing from you, out of all raids"><span class="tile-lbl">Raids held off</span><span class="tile-val num">${Fmt.n(st.defWins)} <small>/ ${Fmt.n(st.defWins + st.defLosses)}</small></span></div>` +
+        `<div class="tile" data-why="Battles won one after another, up to now"><span class="tile-lbl">Wins in a row</span><span class="tile-val num">${Fmt.n(Battle.streak().n)}</span></div>` +
+        `<div class="tile" data-why="Your best run of wins"><span class="tile-lbl">Longest run</span><span class="tile-val num c-amber">${Fmt.n(Battle.streak().best)}</span></div></div>`;
       h += `<div class="bt-daily"><div class="bt-daily-main"><span class="tile-lbl">Today's ${esc(W('stars', 'Stars').toLowerCase())}</span><div class="bt-daily-stars">${[1, 2, 3, 4, 5].map(i => `<svg viewBox="0 0 24 24" width="18" height="18" class="${i <= D.stars ? 'on' : ''}" aria-hidden="true"><path d="${STAR}"/></svg>`).join('')}</div></div>` +
         `<span class="bt-daily-pay${D.bonus ? ' done' : ''}">${D.bonus ? icon('check', 14) : ''}${gem(D.am)}</span><span class="bt-daily-pay${D.chest ? ' done' : ''}" title="The first three-star win of the day">${D.chest ? icon('check', 14) : stars(3, 10)}${medal(D.chestMedals)}</span></div>`;
       if (rw.length) {
@@ -511,7 +511,7 @@ const BattlePanel = (() => {
             `<button type="button" class="btn big primary" data-claim="${esc(r.id)}">${icon('collect', 16)}<span>Claim</span></button></div>`;
         }
       }
-      h += shelf('Leagues', null) + `<div class="bt-ladder">${R.leagues.map(L => `<div class="bt-rung${L.id === lg.id ? ' here' : Battle.state.best >= L.floor ? ' seen' : ''}">${badge({ id: L.id, name: L.name, tier: 0 }, 30)}<span class="bt-rung-name">${esc(L.name)}</span><span class="num micro">${Fmt.n(L.floor)}</span></div>`).join('')}</div>`;
+      h += shelf('Leagues', null) + `<div class="bt-ladder">${R.leagues.map(L => `<div class="bt-rung${L.id === lg.id ? ' here' : Battle.state.best >= L.floor ? ' seen' : ''}" data-why="${esc(L.name)}: from ${Fmt.n(L.floor)} ${esc(String(W('trophies', 'Trophies')).toLowerCase())}. Win ranked battles to climb">${badge({ id: L.id, name: L.name, tier: 0 }, 30)}<span class="bt-rung-name">${esc(L.name)}</span><span class="num micro">${Fmt.n(L.floor)}</span></div>`).join('')}</div>`;
       // Where no account can be had (the App Store app has no sign-in yet, account.js) the rivals are the game's own:
       // no leaderboard and no word of signing in.
       const canSign = typeof Account !== 'undefined' && Account && Account.available && !(typeof Gate !== 'undefined' && Gate && typeof Gate.required === 'function' && Gate.required());   // sign-in already required: no card asking for it (QA 1209)
@@ -711,7 +711,7 @@ const BattlePanel = (() => {
     }
     h += `<div class="btf-acts"><button type="button" class="btn big primary bt-wide" data-act="fort-open">${glyph('shield', 16)}<span>Open your ${fw.toLowerCase()}</span></button>` +
       `<button type="button" class="btn big bt-wide" data-act="fort-test"${s.none ? ' aria-disabled="true"' : ''}><span>Test attack</span></button></div>`;
-    h += shelf('What stands', '') + `<div class="btd-kinds btf-kinds">` + ['keep', 'barracks', 'wall', 'tower', 'artillery', 'guard', 'trap', 'watch', 'store', 'gate'].map(id => { const lim = Fort.limit(id); return `<span class="btd-kind${!lim ? ' locked' : c[id] >= lim ? ' full' : !c[id] ? ' none' : ''}"><b class="num">${c[id]}/${lim}</b><small>${esc(Fort.nameOf(id))}</small></span>`; }).join('') + `</div>`;
+    h += shelf('What stands', '') + `<div class="btd-kinds btf-kinds">` + ['keep', 'barracks', 'wall', 'tower', 'artillery', 'guard', 'trap', 'watch', 'store', 'gate'].map(id => { const lim = Fort.limit(id); return `<span class="btd-kind${!lim ? ' locked' : c[id] >= lim ? ' full' : !c[id] ? ' none' : ''}" data-why="${esc(lim ? `${Fort.nameOf(id)}: ${c[id]} of ${lim} placed. Tap Open your ${Fort.word().toLowerCase()} to place them` : `${Fort.nameOf(id)}: comes at a higher level`)}"><b class="num">${c[id]}/${lim}</b><small>${esc(Fort.nameOf(id))}</small></span>`; }).join('') + `</div>`;
     if (Fort.spare.length) h += `<p class="bt-note">${icon('info', 14)}<span>${Fort.spare.length} piece${Fort.spare.length === 1 ? '' : 's'} from your ${N.town} wait to be placed in your ${fw.toLowerCase()}, for nothing.</span></p>`;
     if (T && T.runs) h += `<p class="btd-fine micro">Last test attack: ${T.runs.map(r => `${r.stars} star${r.stars === 1 ? '' : 's'} ${r.pct}%`).join(', ')}.</p>`;
     return h;

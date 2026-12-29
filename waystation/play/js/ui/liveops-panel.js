@@ -340,8 +340,8 @@ const LiveOpsPanel = (() => {
     return { credits: (a.credits || 0) + (b.credits || 0), am: (a.am || 0) + (b.am || 0), goods: a.goods || 0, medals: a.medals || 0, packs: [a.pack, b.pack].filter(Boolean), liveries: [b.livery].filter(Boolean), drives: b.drives || 0, capped: !!a.capped };
   }
   function click(e, ctx, again) {
+    if (typeof PuzzlePanel !== 'undefined' && PuzzlePanel.click(e, ctx, again)) return true;   /*pz:click*/ // first: its pieces and prize answer a tap too (1231)
     const b = e.target.closest('button'); if (!b) return false;
-    if (typeof PuzzlePanel !== 'undefined' && PuzzlePanel.click(e, ctx, again)) return true;   /*pz:click*/
     let got = null, what = '';
     // the summary's cards and the pages' own links (UX 1219)
     if (b.dataset.loOpen) {
