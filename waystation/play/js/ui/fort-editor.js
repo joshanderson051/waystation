@@ -56,7 +56,7 @@ const FortEditor = (() => {
     if (typeof BattleView === 'undefined' || typeof Fort === 'undefined' || !Fort.on) return false;
     E.placing = null; E.sel = null; E.moving = false; E.prop = null; E.results = null; E.more = false; E.busy = '';
     const ok = BattleView.open({ mode: 'edit', base: Fort.display(), world: typeof BATTLE !== 'undefined' ? BATTLE : {}, title: Fort.word(), kicker: 'Your battle base', subtitle: subLine(),
-      onReady(v) { E.view = v; build(); if (o && o.pick) startPlacing(o.pick); if (o && o.test) runTest(); refresh(); barHome(); },
+      onReady(v) { E.view = v; build(); if (o && o.sel && Fort.at(o.sel.r, o.sel.c)) E.sel = o.sel; if (o && o.pick) startPlacing(o.pick); if (o && o.test) runTest(); refresh(); barHome(); },
       onTap: cellTap,
       onEscape() { if (E.prop || E.results || E.sel || E.placing || E.more) { reset(); refresh(); return true; } return false; },
       onClose() { E.view = null; clearTimeout(E.toastT); if (typeof o.onClose === 'function') o.onClose(); } });
@@ -143,14 +143,22 @@ const FortEditor = (() => {
     return `<div class="fe-mode">${pic(id, 1, 40)}<div class="fe-mode-m"><b>${esc(Fort.nameOf(id))} <small class="num">${n} / ${lim}</small></b><span>${hint} ${'·'} ${free ? `${free} free to place` : price ? `${nf(price)} each` : 'free'}</span></div>` +
       `<button type="button" class="bv-btn" data-fe="done">Done</button></div>`;
   }
+  // Look inside (ui/interiors.js): a fort building shows the rooms of the town building it wears, a tower and a guard post
+  // the guards' own. Walls, gates, traps and engines have no rooms, and their card says so.
+  function lookOf(d) {
+    if (typeof Interiors === 'undefined') return null;
+    const a = { id: 'fort_' + d.id, like: Fort.CORE[d.id] ? Fort.pictureOf(d.id) : d.id === 'tower' || d.id === 'guard' ? 'security' : '', name: Fort.nameOf(d.id) };
+    return a.like && Interiors.button(a, d.lvl || 1) ? { room: Interiors.roomOf(a), lvl: d.lvl || 1, name: a.name } : null;
+  }
+  const SOLID = { wall: 1, gate: 1, trap: 1, artillery: 1 };
   function selHtml(sel) {
     const d = Fort.at(sel.r, sel.c), u = Fort.upgradeInfo(sel.r, sel.c), money = Sim.state ? Sim.state.credits : 0, permanent = d.id === 'keep' || d.id === 'barracks';
-    const extra = d.id === 'barracks' ? ` +${Fort.armySpace()} army room.` : '';
+    const extra = d.id === 'barracks' ? ` +${Fort.armySpace()} army room.` : SOLID[d.id] ? ' It has no rooms inside.' : '';
     const upBit = d.id === 'gate' ? '' : u.max ? `<span class="fe-cant">Top level</span>` : u.locked ? `<span class="fe-cant">Level ${u.next} at ${u.by === 'town' ? 'town' : esc(Fort.word().toLowerCase())} level ${u.need}</span>`
       : `<button type="button" class="bv-btn${money >= u.money ? ' bv-primary' : ''}" data-fe="up"${money >= u.money ? '' : ' aria-disabled="true"'}><span>Upgrade</span>${coin(u.money)}</button>`;
     return `<div class="fe-sel"><div class="fe-sel-top">${pic(d.id, d.lvl, 48)}<div class="fe-mode-m"><b>${esc(Fort.nameOf(d.id))}${d.id === 'gate' ? '' : ` <small>Lv ${d.lvl}</small>`}</b><span>${E.moving ? `${tap()} a lit square to move it there. Moving is free.` : esc(Fort.textOf(d.id) || pieceText(d.id)) + extra}</span></div>` +
       `<button type="button" class="bv-btn bv-x fe-x" data-fe="done" aria-label="Done">×</button></div>` +
-      `<div class="fe-sel-acts">${upBit}<button type="button" class="bv-btn${E.moving ? ' bv-primary' : ''}" data-fe="move">${E.moving ? 'Moving' : 'Move'}</button>` +
+      `<div class="fe-sel-acts">${upBit}${lookOf(d) ? '<button type="button" class="bv-btn" data-fe="look"><span>Look inside</span></button>' : ''}<button type="button" class="bv-btn${E.moving ? ' bv-primary' : ''}" data-fe="move">${E.moving ? 'Moving' : 'Move'}</button>` +
       (permanent ? '' : `<button type="button" class="bv-btn bv-danger" data-fe="remove"><span>${d.id === 'gate' ? 'Close it' : 'Remove'}</span>${d.id === 'gate' ? '' : coin(Fort.refundOf(d))}</button>`) + `</div></div>`;
   }
   const PIECE_TEXT = { wall: 'Blocks the way in. Wall breakers bring it down fast.', tower: 'Shoots one raider at a time, and hits hard.', artillery: 'Throws shot that hurts a whole group. It cannot hit anyone close to it.', trap: 'Hidden until a raider steps near; hurts all round it, once.', guard: 'Sends out defenders when raiders come near.' };
@@ -260,6 +268,11 @@ const FortEditor = (() => {
     if (a === 'guide-skip') { Fort.guideSkip(); refresh(); return; }
     if (a === 'guide-go') { const g = Fort.guide(); if (!g) return; startPlacing(g.step === 1 ? 'keep' : g.step === 2 ? 'wall' : 'tower'); refresh(); return; }
     if (a === 'up' && E.sel) { const r = Fort.upgrade(E.sel.r, E.sel.c); if (r.ok) { sound('click'); say(`${Fort.nameOf(Fort.at(E.sel.r, E.sel.c).id)} is now level ${r.lvl}`, 'good', 2500); } else say(why(r), 'warn'); redraw(); return; }
+    if (a === 'look' && E.sel) {                               // the rooms take the sheet this page stands on: the fort comes back, the same piece in hand, when they close
+      const sel = E.sel, L = lookOf(Fort.at(sel.r, sel.c)); if (!L) return;
+      E.view.close(); setTimeout(() => { if (!Interiors.open(L.room, L.lvl, L.name, () => setTimeout(() => Fort.open({ sel }), 80))) Fort.open({ sel }); }, 80);   // the rooms could not open (a notice holds the sheet): the fort comes back
+      return;
+    }
     if (a === 'move' && E.sel) { E.moving = !E.moving; refresh(); return; }
     if (a === 'remove' && E.sel) { const r = Fort.remove(E.sel.r, E.sel.c); if (r.ok) { sound('click'); E.sel = null; E.moving = false; } else say(why(r), 'warn'); redraw(); return; }
     if (a === 'more') { reset(); E.more = true; refresh(); return; }

@@ -151,9 +151,11 @@ if (PRUNE) for (const p of stray) drop(p);
 // the data file: one building and one person to a line, so a new module reads as one added line
 const line = (k, v) => `    ${JSON.stringify(k)}: ${JSON.stringify(v)}`;
 const sorted = o => Object.keys(o).sort().map(k => line(k, o[k])).join(',\n');
+// the insides made of borrowed floors ("rooms") are written by Build the Ages' tools/interior-borrow.mjs: kept as they are
+const lent = fs.existsSync(OUT) ? /,\n  "rooms": \{\n[\s\S]*?\n  \}(?=\n\};)/.exec(fs.readFileSync(OUT, 'utf8').replace(/\r\n/g, '\n')) : null;
 const js = '// Written by tools/interior-art.js from interiors.json (Build the Ages, masters/portsolace-interiors/web). Not edited by\n' +
   '// hand: run the tool again. Loaded by ui/interiors.js the first time a module is selected, not with the page.\n' +
-  `window.INTERIORS = {\n  "width": ${width},\n  "small": ${SMALL},\n  "buildings": {\n${sorted(buildings)}\n  },\n  "crew": {\n${sorted(crew)}\n  }\n};\n`;
+  `window.INTERIORS = {\n  "width": ${width},\n  "small": ${SMALL},\n  "buildings": {\n${sorted(buildings)}\n  },\n  "crew": {\n${sorted(crew)}\n  }${lent ? lent[0] : ''}\n};\n`;
 const wrote = !fs.existsSync(OUT) || fs.readFileSync(OUT, 'utf8') !== js;
 if (wrote) fs.writeFileSync(OUT, js);
 

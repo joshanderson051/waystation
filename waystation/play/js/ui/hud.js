@@ -1108,7 +1108,7 @@ const UI = {
       h += `<span class="ctx-name">${esc(MODULES[m.id].name)}${up && !(bd && bd.building && !bd.upgrade) ? lvlTicks(up.lvl) : ''} <span class="micro">${Fmt.grid(sel.r, sel.c)}</span></span>`;   /*lv:bar*/
       if (hp && hp.bank >= 1) h += `<button type="button" class="btn primary" data-act="collect" title="Collect ${Fmt.n(hp.bank)} credits">${icon('collect', 14)}<span>Collect ${Fmt.n(Math.floor(hp.bank))}</span></button>`;
       if (bd && bd.building) h += `<button type="button" class="btn am" data-act="skip" title="Skip the build">${icon('skip', 14)}<span>Skip ${MID2} ${bd.skipAM} AM</span></button>`;
-      else if (up && up.next) h += `<button type="button" class="btn" data-act="upgrade"${!up.next.coreFirst && (s.credits < up.next.cost || up.next.locked) ? ' disabled' : ''} title="${up.next.locked ? esc(up.next.locked) : `Upgrade for ${Fmt.n(up.next.cost)}`}">`/*core:bar*/ + `${icon('upgrade', 14)}<span>Upgrade</span></button>`;
+      else if (up && up.next) h += `<button type="button" class="btn" data-act="upgrade"${!up.next.coreFirst && (s.credits < up.next.cost || up.next.locked) ? ' disabled' : ''} title="${up.next.locked ? esc(up.next.locked) : !up.next.coreFirst && s.credits < up.next.cost ? `Need ${Fmt.n(up.next.cost - s.credits)} more credits to upgrade` : `Upgrade for ${Fmt.n(up.next.cost)}`}">`/*core:bar*/ + `${icon('upgrade', 14)}<span>Upgrade</span></button>`;
       h += `<button type="button" class="btn ghost" data-act="focus" title="Focus the camera">${icon('focus', 14)}<span>Focus</span></button>`;
       if (m.id !== 'hub') h += `<button type="button" class="btn ghost danger" data-act="scrap" title="Scrap">${icon('scrap', 14)}<span>Scrap</span></button>`;
       else if (has(Sim, 'recruitInfo')) { const r = Sim.recruitInfo(); if (r && r.why !== 'nobody') h += `<button type="button" class="btn${r.ok ? ' primary' : ''}" data-act="recruit" title="${esc(this.recruitLabels().verb)}">${icon('people', 14)}<span>${esc(this.recruitLabels().short)}</span></button>`; }
@@ -1380,10 +1380,10 @@ const UI = {
     let h = `<div class="menu-wrap"><div class="sheet-kicker">${esc(sectorName)} ${MID2} ${Fmt.day(s.day)}</div><h2 class="sheet-title">${esc(s.name)}</h2>` +
       `<p class="sheet-lead">${esc(regOf(s.name))} ${MID2} L${s.level} ${esc(TIER_NAMES[s.level] || 'Galactic Hub')} ${MID2} Rank ${rk.level} ${esc(rk.title || '')}</p>`;
     h += `<div class="menu-ro">` +
-      `<div class="tile"><span class="tile-lbl">Power</span><span class="tile-val num" data-m="power"></span></div>` +
-      `<div class="tile"><span class="tile-lbl">Residents</span><span class="tile-val num c-sage" data-m="people"></span></div>` +
-      `<div class="tile"><span class="tile-lbl">Reputation</span><span class="tile-val num c-amber" data-m="rep"></span></div>` +
-      `<div class="tile"><span class="tile-lbl">Income</span><span class="tile-val num" data-m="income"></span></div></div>`;
+      `<div class="tile" data-why="What is needed, and what you make. When the first is higher, everything runs slower: build more of what makes it"><span class="tile-lbl">Power</span><span class="tile-val num" data-m="power"></span></div>` +
+      `<div class="tile" data-why="People living here, and room in the homes. Build homes and they move in by themselves"><span class="tile-lbl">Residents</span><span class="tile-val num c-sage" data-m="people"></span></div>` +
+      `<div class="tile" data-why="What visitors think of the place, out of 5. The line further down this list shows what moves it"><span class="tile-lbl">Reputation</span><span class="tile-val num c-amber" data-m="rep"></span></div>` +
+      `<div class="tile" data-why="Rent and visitors less upkeep, for one day. What you collect by hand comes on top"><span class="tile-lbl">Income</span><span class="tile-val num" data-m="income"></span></div></div>`;
     // UX-1219: a reading that is wrong says why in one line, and Fix mends it; the same rows (and wording) as the town panel
     if (typeof Panels !== 'undefined' && Panels._townCauses && Panels._causesHtml) h += Panels._causesHtml(Panels._townCauses(s));
     h += `<div class="menu-rows">`;
@@ -1643,7 +1643,7 @@ const UI = {
         (ring && ring !== nx.ring ? `<p class="fine">Rings are cleared one at a time: ring ${nx.ring} comes first.</p>` : '') +
         (cannot ? `<p class="test-note">${GLYPH.sq} ${short ? `Need ${Fmt.n(short)} more credits.` : 'Not affordable yet.'}</p>` : ''),
       actions: [
-        { label: 'Clear', primary: true, icon: 'territory', disabled: cannot, fn: () => this.expandPlot(false) },
+        { label: 'Clear', primary: true, icon: 'territory', disabled: cannot, why: short ? `Need ${Fmt.n(short)} more credits` : 'Not affordable yet', fn: () => this.expandPlot(false) },
         { label: `Clear now ${MID2} ${am} AM`, am: true, icon: 'skip', fn: () => this.expandPlot(true) },
         { label: 'Cancel', ghost: true },
       ] });
@@ -1986,7 +1986,7 @@ const UI = {
         `<p class="sheet-lead">These ten words are the only way back into your account without the password. They are shown once: write them down or keep them in a password manager.</p>` +
         `<div class="phrase-box"><pre class="phrase" id="recovery-phrase">${esc(words)}</pre><button type="button" class="btn" data-account="copy">${icon('copy', 14)}<span>Copy</span></button></div>` +
         `<label class="gate"><input type="checkbox" id="recovery-gate"><span>I have saved my recovery phrase</span></label>`,
-      actions: [{ id: 'done', label: 'Done', primary: true, disabled: true, fn: () => { this.toast(renewed ? 'Recovery phrase saved. The old one no longer works.' : 'Welcome aboard. Your profile now syncs to the cloud save.', 'good', { icon: 'cloud', chip: 'Account' }); } }],
+      actions: [{ id: 'done', label: 'Done', primary: true, disabled: true, why: 'Save the phrase, then tick the box above', fn: () => { this.toast(renewed ? 'Recovery phrase saved. The old one no longer works.' : 'Welcome aboard. Your profile now syncs to the cloud save.', 'good', { icon: 'cloud', chip: 'Account' }); } }],
     });
     const box = $('#sheet .sheet-box'), gate = box.querySelector('#recovery-gate'), done = box.querySelector('[data-sheet-act="done"]');
     gate.addEventListener('change', () => { done.disabled = !gate.checked; });
@@ -2118,7 +2118,7 @@ const UI = {
   },
   rename(name) {
     const s = S(); if (!s) return;
-    const n = /*qa:L5*/ typeof Meta !== 'undefined' && Meta && Meta.cleanName ? Meta.cleanName(name) : String(name || '').trim().slice(0, 28); if (!n || n === s.name) return;
+    const n = /*qa:L5*/ typeof Meta !== 'undefined' && Meta && Meta.cleanName ? Meta.cleanName(name) : String(name || '').trim().slice(0, 28); if (!n) { this.toast('Type a name first', 'warn', { chip: 'Station' }); return; } if (n === s.name) { this.toast('That is already the name. Type a new one, then tap Rename', 'info', { chip: 'Station' }); const i = $('#station-name-input'); if (i) { i.focus(); i.select(); } return; }   /*why*/
     s.name = n; if (has(Sim, 'emit')) Sim.emit('change'); call(Sim, 'save', [], undefined);
     this.toast(`Registry updated: ${n} ${MID2} ${regOf(n)}`, 'good', { chip: 'Station' });
   },

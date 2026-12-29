@@ -80,12 +80,15 @@ const EngineInput = (() => {
       const ship = EngineTraffic.shipAt(w.x, w.y);
       if (ship) { S.emit('ship-click', { ship, x: sx, y: sy }); return; }
     }
+    // a wing is hit by the boxes round its pictures: where none of its buildings is under the finger and one of the town's is,
+    // the tap is that building's (its panel, and Look inside)
+    const town = !!cell && EngineWorld.occupied(cell.r, cell.c), onWing = E => E.hit(w.x, w.y) && (!town || !!E.pick(w.x, w.y));
     // the resort wing first: it may lie over the planet disc, and a tap on it opens the resort, not the star map; late in a game
     // it stands past the grid's edge, where there is no cell   /*rs:tap*/
     // (never while a module is being placed: placement is modal, the cell under the finger wins; 1221 review)
-    if (!EngineWorld.placing && typeof EngineResort !== 'undefined' && EngineResort.hit(w.x, w.y)) { S.emit('resort-click', { id: EngineResort.pick(w.x, w.y) || undefined }); return; }
+    if (!EngineWorld.placing && typeof EngineResort !== 'undefined' && onWing(EngineResort)) { S.emit('resort-click', { id: EngineResort.pick(w.x, w.y) || undefined }); return; }
     // a sector's specialty works (engine/specialty.js), west of the station; they may stand past the grid's edge   /*sp:tap*/
-    if (!EngineWorld.placing && typeof EngineSpecialty !== 'undefined' && EngineSpecialty.hit(w.x, w.y)) { S.emit('specialty-click', { sector: EngineSpecialty.sector, id: EngineSpecialty.pick(w.x, w.y) || undefined }); return; }
+    if (!EngineWorld.placing && typeof EngineSpecialty !== 'undefined' && onWing(EngineSpecialty)) { S.emit('specialty-click', { sector: EngineSpecialty.sector, id: EngineSpecialty.pick(w.x, w.y) || undefined }); return; }
     // Colonies v3: once colonies are open, the big planet behind the station opens the star map (ui/colonies.js says when).
     // Only a tap on no cell at all, with nothing selected, nothing being placed and no panel open (planetTap asks the
     // panel): unclaimed space keeps its plot-click and a tap that closes a selection keeps its empty-click (1221 review)

@@ -15,7 +15,7 @@
 //                            opened. Anyone without a model, and everyone where WebGL is missing, is the jointed puppet.
 // Everything here is read from the data file: a module gets its button the day the tool is run with its pictures.
 //
-// Exports (global): Interiors { has(moduleId), open(moduleId, level, name), roomOf(a), button(a, level), clicked(event), close(), view }
+// Exports (global): Interiors { has(moduleId), open(moduleId, level, name, then), roomOf(a), button(a, level), clicked(event), close(), view }
 // ============================================================
 'use strict';
 
@@ -46,9 +46,9 @@ const Interiors = {
   // is redrawn when the file is in, and the answer is then a lookup. A fetch that failed is tried again after half a minute.
   has(id) {
     const d = this.data();
-    if (d) { const b = d.buildings[id]; return !!(b && Array.isArray(b.decks) && b.decks.length); }
+    if (d) { const b = d.buildings[id] || (d.rooms && d.rooms[id]); return !!b && !!b.d || !!(b && Array.isArray(b.decks) && b.decks.length); }
     if (!this._scripts[this.DATA_SRC] && Date.now() - this._failedAt > 30000) {
-      this._script(this.DATA_SRC).then(() => { if (typeof UI !== 'undefined' && UI && UI.started) UI.refresh(); }, () => { this._failedAt = Date.now(); });
+      this._script(this.DATA_SRC).then(() => { if (typeof UI !== 'undefined' && UI && UI.started) UI.refresh(); if (typeof FortEditor !== 'undefined' && FortEditor.state.view) FortEditor.refresh(); }, () => { this._failedAt = Date.now(); });
     }
     return false;
   },
@@ -56,6 +56,28 @@ const Interiors = {
   // A resort venue or a specialty part { id, art, like, name }: its own room (spec_<id>) once the set has one, until then
   // the room of the module it is modelled on. '' when there is neither.
   roomOf(a) { return ['spec_' + a.id, a.like || a.art].find(id => this.has(id)) || ''; },
+  // A room spec_<id> is made of floors of the world's other buildings (and any photographed for it), chosen for it and shown
+  // under its own floor names, lines, signs and people (the data's "rooms": tools/interior-borrow.mjs in Build the Ages).
+  _borrowed(D, id) {
+    const R = D.rooms[id], turn = { s: 0, g: 0 };
+    // the next in the list who is not on this floor yet; null when all of them are
+    const next = (k, taken) => { const l = R[k], n = l.length; for (let i = 0; i < n; i++) { const p = l[(turn[k] + i) % n]; if (!taken.has(p[0])) { turn[k] += i + 1; taken.add(p[0]); return p; } } return null; };
+    return { folk: R.g.concat(R.s).map(([who, role]) => ({ who, role })), decks: R.d.map((at, i) => {
+      const [b, k] = at.split('/'), d = D.buildings[b].decks[k], signs = (R.r && R.r[i]) || [], taken = new Set();
+      return Object.assign({}, d, { tone: ['bronze', 'silver', 'gold'][i], name: `Level ${i + 1} · ${R.n[i]}`, text: R.t[i], rooms: d.rooms.map(([x, n], j) => [x, signs[j] === '-' ? '' : signs[j] || n]),
+        // who works at a post is staff, who walks about is a guest; with more posts than staff a guest walks about instead
+        cast: d.cast.map(c => { const at = c.post && next('s', taken), p = at || next('g', taken); return p && Object.assign({ who: p[0], role: p[1] }, at ? { post: c.post } : null); }).filter(Boolean) });
+    }) };
+  },
+  // Somebody always walks about: a floor whose people all keep to a post gets one more, out of the building's own. Above
+  // level 3 the rooms stay and the place gets busier: one more for every two levels, two on a light view.
+  _busier(b, shown, full, light) {
+    const out = b.decks.slice(0, shown).map(d => Object.assign({}, d, { cast: (d.cast || []).slice() })), folk = b.folk || b.decks.flatMap(d => (d.cast || []).filter(Boolean));
+    const add = d => { const free = folk.filter(a => !d.cast.some(b => b && b.who === a.who)), c = free.find(a => !a.post) || free[0]; if (c) d.cast.push({ who: c.who, role: c.role }); };
+    for (const d of out) if (d.cast.length && d.cast.every(c => c && c.post)) add(d);
+    for (let i = 0, n = Math.min(light ? 2 : 4, Math.ceil((full - 3) / 2)); i < n; i++) add(out[i % out.length]);
+    return out;
+  },
   // The Look inside button on such a building's card, once it stands (ui/tourism.js, ui/specialty.js); open() by clicked()
   button(a, lvl) {
     if (lvl < 1 || (typeof Ladder !== 'undefined' && Ladder.on && !Ladder.ok('interiors'))) return '';
@@ -69,19 +91,21 @@ const Interiors = {
 
   // Opens the sheet for a module at its level (1 to 3): level 1 shows deck 1, level 2 decks 1 and 2, level 3 all three.
   // `name` is the title when the room is borrowed or belongs to a venue (button above); otherwise the module's own name.
-  open(id, level, name) {
+  // `then` is called once the sheet has closed (the fort editor, whose place the sheet takes, comes back then).
+  open(id, level, name, then) {
     if (!this.has(id) || typeof Overlays === 'undefined') return false;
-    const D = this.data(), b = D.buildings[id], max = b.decks.length;
+    const D = this.data(), b = D.rooms && D.rooms[id] ? this._borrowed(D, id) : D.buildings[id], max = b.decks.length;
     const full = Math.max(1, level | 0 || 1); level = Math.min(3, full);   // above level 3 (GRADES) the rooms are level 3's
-    const shown = Math.min(level, max), decks = b.decks.slice(0, shown);
+    const shown = Math.min(level, max);
     const phone = typeof UI !== 'undefined' && !!UI && !!UI.phone;
     // the game's Effects tier (Settings, or the engine's own measure of this device): on Low the view is lighter too
     const low = typeof Engine !== 'undefined' && !!Engine && !!Engine.perf && Engine.perf.tier === 0;
     const small = phone || low || Math.min(window.innerWidth, window.innerHeight) < 600;
+    const decks = this._busier(b, shown, full, small);
     name = name || (typeof MODULES !== 'undefined' && MODULES[id] && MODULES[id].name) || b.name || id;
     const W = D.width || 1536, H = decks[0].crop[1] - decks[0].crop[0];   // the stage: one deck high at every level (see frame below)
 
-    const legend = decks.map(d => `<span class="iv-deck" data-tone="${esc(d.tone || 'silver')}">${esc(d.name)}</span>`).join('');
+    const legend = decks.map(d => { const n = `<span class="iv-deck" data-tone="${esc(d.tone || 'silver')}">${esc(d.name)}</span>`; return d.text ? `<div class="iv-floor">${n}<span class="iv-line">${esc(d.text)}</span></div>` : n; }).join('');
     const next = b.decks[shown] && level < 3 ? `<p class="iv-next">Level ${level + 1} adds: ${esc(this._what(b.decks[shown]))}</p>` : '';
     const hint = phone
       ? (shown > 1 ? '<span><b>Drag</b> for every level</span>' : '<span><b>Drag</b> to move</span>') + '<span><b>Pinch</b> to zoom</span><span><b>Tap</b> a person</span>'
@@ -95,7 +119,7 @@ const Interiors = {
 
     this.close();   // one view at a time; a sheet that replaces this one is caught in the frame callback below
     const run = { id, level, canvas: null, view: null };
-    Overlays.sheet({ id: 'interior', hue: 'ice', wide: true, html, actions: [{ id: 'close', label: 'Close', ghost: true }], onClose: () => this._end(run) });
+    Overlays.sheet({ id: 'interior', hue: 'ice', wide: true, html, actions: [{ id: 'close', label: 'Close', ghost: true }], onClose: () => { this._end(run); if (typeof then === 'function') then(); } });
     const box = document.querySelector('#sheet .sheet-box[data-sheet="interior"]'), canvas = box && box.querySelector('.iv-canvas');
     if (!canvas) return false;   // a notice that must be answered held the sheet back
     box.scrollTop = 0;

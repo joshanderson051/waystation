@@ -86,19 +86,19 @@
       const sel = selected();
       let h = `<div class="pk-bar r-${esc(p.rarity)}"><div class="pk-bar-head"><span class="pk-bar-name">${esc(p.name)}</span><span class="chip ${p.rarity === 'common' ? 'ink' : p.rarity === 'rare' ? 'ice' : p.rarity === 'epic' ? 'rose' : 'am'}">${RARITY[p.rarity]}</span></div><p class="body">${esc(p.blurb)}</p>`;
       if (p.owned) {
-        h += `<div class="actions pk-acts"><button type="button" class="btn primary" data-pk="all"${p.worn ? ' disabled' : ''}>${p.worn ? 'On your whole station' : 'Apply to all'}</button>` +
-          `<button type="button" class="btn" data-pk="one"${sel ? '' : ' disabled'}>${sel ? `Apply to this ${esc(selName(sel))}` : 'Apply to this module'}</button></div>`;
+        h += `<div class="actions pk-acts"><button type="button" class="btn primary" data-pk="all"${p.worn ? ' disabled data-why="Everything here wears this already"' : ''}>${p.worn ? 'On your whole station' : 'Apply to all'}</button>` +
+          `<button type="button" class="btn" data-pk="one"${sel ? '' : ' disabled data-why="Close this panel, tap what you want to change on the map, then open the Collection again"'}>${sel ? `Apply to this ${esc(selName(sel))}` : 'Apply to this module'}</button></div>`;
         if (!sel) h += `<p class="fine">To dress one module, close this panel, select the module and open the Collection again.</p>`;
       } else if (p.source === 'store') {
         const have = ctx.meta.am(), short = have < p.gold;
         // Inside a store app the shop is shut (hud.js sets body[data-store="off"]), so there is no way to it from here;
         // and where no account can be had (the App Store app, account.js) nothing is said of one.
         const shop = document.body.getAttribute('data-store') !== 'off', canSign = typeof Account !== 'undefined' && Account && Account.available && !(typeof Store !== 'undefined' && Store && Store.shell === 'ios' && Store.mode !== 'native');   // an App Store app that sells nothing holds back keepsakes (gifts.js)
-        h += `<div class="actions pk-acts"><button type="button" class="btn am${Packs.asking(p.id) ? ' asking' : ''}" data-pk="buy" aria-label="${buyLabel(p)}"${short || busy ? ' disabled' : ''}>${buyWords(p, false)}</button>` +
+        h += `<div class="actions pk-acts"><button type="button" class="btn am${Packs.asking(p.id) ? ' asking' : ''}" data-pk="buy" aria-label="${buyLabel(p)}"${short || busy ? ` disabled data-why="${busy ? 'One moment' : `You need ${Fmt.n(p.gold - have)} more AM for this pack`}"` : ''}>${buyWords(p, false)}</button>` +
           (short && shop ? `<button type="button" class="btn" data-pk="store">Get Antimatter</button>` : '') + `</div>`;
         h += `<p class="fine">${short ? `You hold ${Fmt.n(have)} AM. ` : ''}Yours for good.${canSign ? ' Signed in, it reaches every game on your account.' : ''}</p>`;
       } else if (p.source === 'event' && Packs.eventOpen(p.id)) {
-        h += `<div class="actions pk-acts"><button type="button" class="btn primary" data-pk="claim"${busy ? ' disabled' : ''}>Claim it free</button></div><p class="fine">${esc(p.how)}. Yours for good once claimed.</p>`;
+        h += `<div class="actions pk-acts"><button type="button" class="btn primary" data-pk="claim"${busy ? ' disabled data-why="One moment"' : ''}>Claim it free</button></div><p class="fine">${esc(p.how)}. Yours for good once claimed.</p>`;
       } else {
         h += `<p class="status">${icon('lock', 12)} ${esc(p.how || 'Not sold')}</p><p class="fine">${p.source === 'event' ? 'Given during the event. It cannot be bought.' : 'Earned by play. It cannot be bought.'}</p>`;
       }

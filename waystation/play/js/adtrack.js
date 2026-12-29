@@ -34,8 +34,10 @@
       if (app === 'ios' || app === 'android' || app === 'windows') return true;
       if (/BuildTheAgesApp\//.test(navigator.userAgent || '')) return true;
       var ref = d.referrer || '';
-      if (ref.indexOf('android-app://') === 0 || ref.indexOf('app-info://') === 0) return true;
-      var ss = w.sessionStorage && w.sessionStorage.getItem('portsolace.app');
+      // only our own Play app: Chrome gives android-app://com.facebook.katana for a link tapped in the Facebook app
+      if (/^android-app:\/\/com\.primesignalmarketing\.buildtheages(\/|$)/.test(ref) || ref.indexOf('app-info://') === 0) return true;
+      // the store app's marker for this visit: store.js keeps it in a game, hub.js on the hub
+      var ss = w.sessionStorage && (w.sessionStorage.getItem('portsolace.app') || w.sessionStorage.getItem('bta.app'));
       if (ss === 'ios' || ss === 'android' || ss === 'windows') return true;
       var standalone = w.matchMedia && w.matchMedia('(display-mode: standalone)').matches;
       if (standalone && /Windows/.test(navigator.userAgent || '')) return true;
