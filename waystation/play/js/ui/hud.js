@@ -2179,7 +2179,7 @@ const UI = {
     this.refresh();
   },
   instantReturn(id) {
-    const x = MetaAdapter.expeditions().find(e => e.id === id); if (!x) return;
+    const x = MetaAdapter.expeditions().find(e => String(e.id) === String(id)); if (!x) { this.toast('That expedition is already home', 'info'); this.refresh(); return; }   // 1231: a save numbers its expeditions, the button carries text: the two never matched and the tap did nothing
     const am = Math.max(1, Math.ceil(Math.max(0, x.endsAt - Date.now()) / 60000 / 8));
     this.confirm('Bring them home now?', `Instant return from <b>${esc(MetaAdapter.sectorDef(x.sector).name || x.sector)}</b> for <b class="c-am">${am} AM</b>. The loot is the same.`, () => {
       /*qa:M3return*/ const res = MetaAdapter.skipExpedition(id); if (!res || res.ok === false) { this.toast((res && res.why) || 'Not enough Antimatter', 'bad'); Sound.error(); }
