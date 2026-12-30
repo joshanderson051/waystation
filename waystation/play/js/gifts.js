@@ -21,8 +21,10 @@
 //   max(hours * 60 * Meta.totalRate(), hours * 5000 * Sim.priceMul()); its items (keepsakes: sector_pass, founder, liveries)
 //   get what their skus grant today, through Store.grantItems, each recorded under its own sku. Applied once and acked like
 //   every gift. A gift from the Treasury (one this page asked for with Bring here, Gifts.expect(id), or noted "From your
-//   Treasury") and a keepsake-only gift go to Gifts.ui.arrived(info) when the HUD set it (a reward card or a notice); the
+//   Treasury") and one noted "A keepsake from your Treasury" go to Gifts.ui.arrived(info) when the HUD set it (a reward card or a notice); the
 //   rest, and everything without the hook, keep the modal.
+// Big gifts (release 1233): accepts says 'big' too, so the worker may hand over what the owner sends from the admin portal
+//   beyond the old sizes: up to 1e12 credits, 1e9 Antimatter, 1e6 medals, hours, packs. A page without it never receives those.
 // The player sees one Overlays modal for all new gifts; notes are untrusted and only ever set through textContent.
 //
 // Battles (BATTLES.md section 6): the check-in also accepts 'medals'. A battle's spoils are a gift of hours and medals
@@ -39,12 +41,15 @@ const Gifts = (() => {
   const SHOW_RETRY_MS = 1500;              // the modal waits for the title, other modals and the tutorial
   const PLAYER_RE = /^[A-Za-z0-9_-]{8,64}$/;     // the store worker's PLAYER_RE
   const GIFT_ID_RE = /^[A-Za-z0-9_-]{4,100}$/;   // 'gft_' + base64url on the worker; anything else is ignored, never acked
-  const MAX_CREDITS = 10000000, MAX_AM = 100000; // the worker's caps for one gift
+  const MAX_CREDITS = 1e12, MAX_AM = 1e9;        // the worker's caps for one gift from the portal (release 1233: GIFT_CREDITS_MAX, GIFT_AM_MAX)
+  const HOURS_MONEY_MAX = 1e12;                  // the most money one gift's hours of income may become
+  const BALANCE_MAX = 9e15;                      // the wallet as reported: a player may hold many big gifts (the worker's BALANCE_MAX)
   const MAX_TOKENS = 10, TITLE_MAX = 40;         // a reward's livery tokens and title
   const MAX_HOURS = 10000, MAX_ITEMS = 10;       // a Treasury gift's hours of income and keepsakes (store.js MAX_HOURS, MAX_ITEMS)
   const ITEM_RE = /^[a-z][a-z0-9_]{0,39}$/;
   const TREASURY_NOTE = 'From your Treasury';    // the account worker's note on a withdrawal
-  const MAX_MEDALS = 10000;                      // a battle's medals
+  const KEEPSAKE_NOTE = 'A keepsake from your Treasury';   // its note on a keepsake passed on to this world (workers/account/src/treasury.js)
+  const MAX_MEDALS = 1e6;                        // a battle's medals, or a gift's from the portal (GIFT_MEDALS_MAX)
   const SPOILS_NOTE = 'Battle spoils';           // the account worker's note on a battle's loot (buildtheages workers/account/src/battle.js)
   const battle = () => (typeof Battle !== 'undefined' && Battle && Battle.on && typeof Battle.addMedals === 'function' ? Battle : null);   /*bt:gifts*/
   // keepsakes without store.js (a harness): what each sku grants besides its Antimatter
@@ -141,7 +146,7 @@ const Gifts = (() => {
     return {
       name: String(s.name == null ? '' : s.name).slice(0, 40),
       day: int(s.day, 1e12), level: int(s.level, 1e12), rank: int(s.rank, 1e12),
-      credits: int(credits, 1e12), am: int(s.am, 1e12), sectors: int(s.sectors, 1e12),
+      credits: int(credits, BALANCE_MAX), am: int(s.am, BALANCE_MAX), sectors: int(s.sectors, 1e12),
     };
   }
   function platform() {
@@ -279,7 +284,7 @@ const Gifts = (() => {
       if (historyHas(g.id)) { if (!already.includes(g.id) && !applied.some(a => a.id === g.id)) already.push(g.id); continue; }
       if (g.credits > 0) m.addCredits(g.credits, 'gift');
       let money = g.credits;
-      if (g.hours > 0) { const n = Math.min(MAX_CREDITS * 100, hoursToMoney(m, g.hours)); if (n > 0) { m.addCredits(n, 'gift'); money += n; } }   // hours of this city's income
+      if (g.hours > 0) { const n = Math.min(HOURS_MONEY_MAX, hoursToMoney(m, g.hours)); if (n > 0) { m.addCredits(n, 'gift'); money += n; } }   // hours of this city's income
       if (g.am > 0) m.addAM(g.am, 'gift');
       if (g.medals > 0 && battle()) battle().addMedals(g.medals, 'gift');   /*bt:gifts*/ // only ever offered to a page that said it accepts them
       if (g.tokens > 0) {                                    // livery tokens, spent in the Liveries panel (Meta.redeemLiveryToken)
@@ -337,7 +342,7 @@ const Gifts = (() => {
     if (typeof Packs !== 'undefined' && Packs.itemName && Packs.itemName(id)) return Packs.itemName(id);   // a theme pack
     return ITEM_NAMES[id] || id;
   }
-  const moneyOf = g => int(g.money != null ? g.money : g.credits, MAX_CREDITS * 100);
+  const moneyOf = g => int(g.money != null ? g.money : g.credits, MAX_CREDITS + HOURS_MONEY_MAX);
   function chipsNode(g) {
     const box = el('div', 'chips');
     // rewardChips builds its markup from the two integers alone (the game's credit and Antimatter icons)
@@ -357,15 +362,18 @@ const Gifts = (() => {
     return box;
   }
   // A Treasury withdrawal or a keepsake goes to the HUD's hook (a reward card when the player asked for it, a notice when it
-  // came on its own). A keepsake this world already had says nothing. Returns the gifts still for the modal.
+  // came on its own). A keepsake is known by the account worker's own note: packs the owner sends from the portal, with his
+  // note or none, keep the gift box. A gift that brought nothing new (items this world already had) says nothing.
+  // Returns the gifts still for the modal.
   function arrivals(gifts) {
     const hook = api.ui && typeof api.ui.arrived === 'function' ? api.ui.arrived : null, rest = [];
     for (const g of gifts) {
       // a battle's spoils: the result screen has already said what was won; the battle says they are in
       if (g.note === SPOILS_NOTE && battle() && typeof battle().giftArrived === 'function') { let told = false; try { told = battle().giftArrived({ id: g.id, credits: moneyOf(g), medals: g.medals }) !== false; } catch (e) { told = false; } if (told) continue; }   /*bt:gifts*/
       const own = expected.has(g.id) || g.note === TREASURY_NOTE;
-      const keepsake = !own && g.items.length > 0 && !moneyOf(g) && !g.am && !g.tokens && !g.title;
-      if (keepsake && !(g.newItems || []).length) continue;
+      const fresh = (g.newItems || []).length > 0, other = moneyOf(g) > 0 || g.am > 0 || g.tokens > 0 || !!g.title || g.medals > 0;
+      if (!fresh && !other) { expected.delete(g.id); continue; }
+      const keepsake = !own && g.note === KEEPSAKE_NOTE && fresh && !other;
       if ((own || keepsake) && hook) {
         let done = false;
         try {
@@ -409,7 +417,7 @@ const Gifts = (() => {
     const pid = playerId();
     if (!pid) return { ok: false, why: 'no-player' };
     state.lastAt = Date.now(); state.sends++;
-    const body = { playerId: pid, summary: summary(), platform: platform(), version: version(), source: source(), accepts: ['tokens', 'title', 'hours', 'items'].concat(battle() ? ['medals'] : []) };   /*bt:gifts*/
+    const body = { playerId: pid, summary: summary(), platform: platform(), version: version(), source: source(), accepts: ['tokens', 'title', 'hours', 'items', 'big'].concat(battle() ? ['medals'] : []) };   /*bt:gifts*/
     // an App Store app that sells nothing itself takes nothing bought on the web (Apple 3.1.3(b)): the Worker then holds back
     // Treasury gifts and keepsakes. One that sells every item through Apple (store.js mode 'native') may use them.
     try { if (typeof Store !== 'undefined' && Store && Store.shell === 'ios' && Store.mode !== 'native') body.shell = 'ios'; } catch (e) { /* no store.js: a harness */ }
