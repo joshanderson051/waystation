@@ -1,14 +1,14 @@
 // Ad measurement for Meta (Facebook and Instagram) ads: privacy page, "Meta". The same file runs on the hub
 // (hub/adtrack.js), in the seven worlds and in Port Solace; keep the copies byte for byte.
 //
-// It does nothing at all unless the visitor arrived from one of our Meta ads: the ad link carries Meta's click marker
+// Nothing goes to Meta unless the visitor arrived from one of our Meta ads: the ad link carries Meta's click marker
 // (?fbclid=...), which is kept in a first-party cookie _fbc on this site's own domain for 90 days. Only then is Meta's
 // pixel loaded. It never runs inside the store apps (App Store, Google Play, Microsoft Store), and a browser that sends
 // Global Privacy Control is left alone. Each event also goes to our account server (POST /meta/event), which passes it to
 // Meta's Conversions API under the same event id; Purchase and CompleteRegistration are sent by the servers themselves
 // (workers/shared/meta.js), so the page fires only its browser copy of those.
 //
-// It also keeps which of our links brought the visitor (campaign(): "facebook/bta_leads_us/BTA_01", from the link's utm words, or
+// For every visitor whose link carries utm words, ad or not, it also keeps which of our links brought them (campaign(): "facebook/bta_leads_us/BTA_01", from the link's utm words, or
 // "facebook" for a click marker alone) in a first-party cookie bta_from for the same 90 days; account.js tells our own account
 // server once, for the owner's count of players per ad. Nothing with Global Privacy Control. Inside a store app only a campaign
 // the app itself put on the address counts (kept apart, bta_from_app), never the browser's.

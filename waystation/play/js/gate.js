@@ -194,7 +194,10 @@ const Gate = (() => {
 
   // ---------------------------------------------------------- the question
   // ask({title, body, onAllow}) -> Promise<'allow' | 'later'>. onAllow runs inside the click (the system prompt needs the gesture).
+  // Only its two buttons (and Escape) answer it. A tap beside the card is one meant for the map, and so is any tap in the card's
+  // first moment (ASK_DEAF): the question is asked once, so neither may count as a "Not now".
   let askEl = null, askDone = null;
+  const ASK_DEAF = 800;
   function ask(o = {}) {
     if (!hasDoc()) return Promise.resolve('later');
     if (askEl) return Promise.resolve('later');
@@ -208,10 +211,11 @@ const Gate = (() => {
         <button type="button" class="bta-btn quiet" data-ask="later">Not now</button>
       </div></div>`);
     if (o.zIndex) askEl.style.zIndex = String(o.zIndex);
+    const shownAt = Date.now();
     askEl.addEventListener('click', e => {
-      const b = e.target.closest && e.target.closest('[data-ask]');
+      const b = e.target.closest && e.target.closest('[data-ask]'), since = Date.now() - shownAt;
+      if (since >= 0 && since < ASK_DEAF) return;
       if (b) { if (b.dataset.ask === 'allow' && typeof o.onAllow === 'function') { try { o.onAllow(); } catch (err) { /* the answer still counts */ } } answer(b.dataset.ask); }
-      else if (e.target === askEl) answer('later');
     });
     document.body.appendChild(askEl);
     try { askEl.focus({ preventScroll: true }); } catch (e) { /* a nicety */ }
@@ -313,7 +317,7 @@ const Gate = (() => {
 
   // Visits, counted per account in this browser: a new session (this tab's sessionStorage has no mark) at least VISIT_GAP
   // after the last one counted. The first visit is for playing; the card may come from the second.
-  const VISIT_GAP = 30 * 60e3, SETTLE_MS = 45e3, RANK_MS = 4000, TIMER_MS = 2500, LONG_MS = 10 * 60e3;
+  const VISIT_GAP = 30 * 60e3, SETTLE_MS = 45e3, RANK_MS = 4000, TIMER_MS = 2500, LONG_MS = 10 * 60e3, LEFT_MS = 5 * 60e3;
   function visitCount(uid) {
     const all = readJson(KEYS.visits, {}) || {}, v = all[uid] && typeof all[uid] === 'object' ? all[uid] : { n: 0, at: 0 };
     let mark = null;
@@ -330,7 +334,7 @@ const Gate = (() => {
   // The town is on screen and nothing else holds the player: the title is gone (UI.started), no tour, no pop-up, no gate.
   function playing() {
     const u = ui();
-    if (!u || !u.started || above() || gateEl || askEl) return false;
+    if (!u || !u.started || above() || gateEl || askEl || document.querySelector('.offer-pop.moment')) return false;   // nor over a one-time offer
     try { if (typeof Tutorial !== 'undefined' && Tutorial && Tutorial.active) return false; } catch (e) { /* no tour here */ }
     try { if (typeof document !== 'undefined' && document.hidden) return false; } catch (e) { /* no document */ }
     return true;
@@ -340,11 +344,18 @@ const Gate = (() => {
     return ok();
   }
   // release 1232: for the card after a timer starts, the map must be free as well: no panel, no building in hand, no
-  // celebration and no fight, so the tap meant for them never lands on the card
+  // celebration, no fight, no offer and no tip, so the tap meant for them never lands on the card
   function idle() {
     if (!playing()) return false;
     const b = document.body;
-    return !b.hasAttribute('data-panel') && !b.hasAttribute('data-placing') && !document.querySelector('.bv, .cele-band');
+    return !b.hasAttribute('data-panel') && !b.hasAttribute('data-placing') && !document.querySelector('.bv, .cele-band, .offer-pop, #tour-tip');
+  }
+  // and the timer must still be running with some minutes to go: after "Clear now" there is nothing to be told about
+  function timerLeft() {
+    try {
+      const pl = MetaAdapter.plot(), cl = pl && pl.clearing;
+      return !!(cl && cl.endsAt - Date.now() >= LEFT_MS) || MetaAdapter.buildingCells().some(b => b.remainingMs >= LEFT_MS);
+    } catch (e) { return false; }
   }
 
   // The unlock ladder (ladder.js, LADDER.md): the card never comes in a player's first session (the first rank-up there waits),
@@ -374,6 +385,7 @@ const Gate = (() => {
       await wait(timer ? TIMER_MS : reason === 'rank' ? RANK_MS : SETTLE_MS);
       if (!(await untilPlaying(5 * 60e3, ready)) || !a.state.signedIn) return;
       if ((readJson(KEYS.asked, {}) || {})[uid] || offersOn() || !quiet()) return;
+      if (timer && !timerLeft()) return;                                 // not asked, so the next long timer may
       const got = await ask({ onAllow: () => { allowOffers().then(r => { const u = ui(); if (u && typeof u.toast === 'function') u.toast(r && r.ok ? 'Notifications are on. Settings switches them off.' : r && r.blocked ? 'Notifications are blocked for this site. Settings has the switch when you change your mind.' : 'Notifications could not be switched on just now. Settings has the switch.', r && r.ok ? 'good' : 'warn'); }); } });
       writeJson(KEYS.asked, { ...(readJson(KEYS.asked, {}) || {}), [uid]: Date.now() });
       // a no is kept on the account too, so the other games do not ask again; Settings has the switch

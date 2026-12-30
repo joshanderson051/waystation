@@ -519,18 +519,31 @@ const UI = {
   // next, and Go opens the place to do it: the building to place, the bank to tap, the panel that holds it. A goal whose
   // reward is waiting says so and Claim takes it. After ten goals it goes on as "Next step" (release 1232): the next mission,
   // then what the next station level asks, then the first row of Next up. A goal that is a running timer shows the time left;
-  // with a long timer running and nothing else to do, one quiet line says when to come back and for what (awayLine).
+  // with a long timer running and nothing else to do, one quiet line says when to come back and for what (awayLine). While
+  // an achievement or an upgrade still waits, the strip names that instead, with Go (meanwhile).
   GOALS: 10,
   goal() {
     const g = this.goalStep(); if (!g) return null;
-    const w = g.act ? null : this.awayLine();
-    if (w && g.timer) { g.line = w; g.wait = ''; } else g.wait = w || '';
+    const w = g.act ? '' : this.awayLine(), m = g.timer && !w ? this.meanwhile() : null;
+    if (w && g.timer) { g.line = w; g.wait = ''; } else if (m) { g.wait = m.line; g.go = m.go; } else g.wait = w;
     return g;
+  },
+  // what the player can do while the goal is a running timer: claim an achievement, else the first upgrade the treasury can pay for
+  meanwhile() {
+    if (MetaAdapter.achievementBadge()) return { line: 'Meanwhile: an achievement is ready to claim', go: 'achievements' };
+    const at = this.upgradable() ? this._upCell : null, m = at && S().grid[at.r] && S().grid[at.r][at.c], d = m && MODULES[m.id];
+    return d ? { line: `Meanwhile: ${d.name} can be upgraded`, go: `nu:cell:${at.r},${at.c}` } : null;
   },
   goalStep() {
     const all = MetaAdapter.missions(); if (!all.length) return null;
     const claimed = all.filter(m => m.claimed).length;
-    const m = all.find(x => x.claimable) || all.find(x => x.active && !x.done); if (!m) return this.levelStep();
+    const ready = all.find(x => x.claimable), open = ready ? [ready] : all.filter(x => x.active && !x.done); if (!open.length) return this.levelStep();
+    if (claimed < this.GOALS || open.length === 1) return this.goalFor(open[0], claimed);
+    // past the first ten several are open at once: one the player can act on now, else a running timer, else one that only counts
+    const list = open.map(m => this.goalFor(m, claimed));
+    return list.find(g => g.act) || list.find(g => g.timer) || list[0];
+  },
+  goalFor(m, claimed) {
     // the first sentence (no lookbehind: Safari before 16.4 refuses a regex lookbehind when it reads the file, and the HUD never loads)
     const text = String(m.desc || m.title || ''), first = text.match(/^.*?\.(?=\s)/), line = first ? first[0] : text;
     let go = null, mod = null;
@@ -552,8 +565,10 @@ const UI = {
     if (pl && pl.clearing) run = `Ring ${pl.clearing.ring} ready in ${this.inTime(this.clearingLeft(pl.clearing))}`;
     else if (out.length && out.every(x => x.status === 'out')) run = `Expedition back in ${this.inTime(Math.min(...out.map(x => x.endsAt)) - Date.now())}`;
     if (run) return { id: m.id, n, line: run, progress: '', go: null, timer: true };
-    // act: there is something to do for it now (a building the player can pay for, a bank to tap); otherwise it is a wait
-    const act = m.claimable || (mod ? !!S() && S().credits >= Sim.costOf(mod) : go === 'bank' ? MetaAdapter.readyCells().length > 0 : !(go == null || go === 'panel:fleet' || go === 'panel:market' || go === 'panel:missions'));
+    // act: there is something to do for it now (a building, ring or region the player can pay for, a bank to tap, an expedition
+    // to send); otherwise it is a wait
+    const act = m.claimable || (mod ? !!S() && S().credits >= Sim.costOf(mod) : go === 'bank' ? MetaAdapter.readyCells().length > 0 : go === 'plot' ? !!(pl && pl.next && pl.next.affordable)
+      : go === 'panel:map' ? MetaAdapter.sectors().some(x => x.status === 'unlockable') : go === 'panel:expeditions' || go === 'event');
     return { id: m.id, n, line: m.claimable ? `${m.title}: reward ready` : line, progress: !m.claimable && m.goal > 1 ? `${Fmt.n(m.progress)} / ${Fmt.n(m.goal)}` : '', go, claim: !!m.claimable, act };
   },
   // no mission to follow: what the next level asks, else the first row of Next up (its daily row has a notice of its own)
@@ -608,6 +623,7 @@ const UI = {
     if (g.go === 'bank') { const best = MetaAdapter.readyCells().sort((a, b) => b.bank - a.bank)[0] || (S() && S().hub); if (best) this.focusCell(best.r, best.c); return; }
     if (g.go === 'plot') return this.plotConfirm();
     if (g.go === 'event') return this.showEvent();
+    if (g.go === 'achievements') { this.openPanel('missions'); if (this._inst && this._inst.setTab) this._inst.setTab('achievements'); return; }
     if (g.go.startsWith('nu:')) return this.nextUpGo(g.go.slice(3));
     if (g.go.startsWith('panel:')) return this.openPanel(g.go.slice(6));
   },
@@ -1041,7 +1057,7 @@ const UI = {
   upgradable() {
     const now = performance.now(); if (this._upAt && now - this._upAt < 1000) return this._upN;
     this._upAt = now; let n = 0; const s = S();
-    if (s && has(Sim, 'cells') && !this.touring()) for (const { r, c } of Sim.cells()) { const u = MetaAdapter.upgrade(r, c); if (u && u.next && u.next.lvl <= 3 && !u.next.locked && !u.upgrading && !u.building && s.credits >= u.next.cost) n++; }
+    if (s && has(Sim, 'cells') && !this.touring()) for (const { r, c } of Sim.cells()) { const u = MetaAdapter.upgrade(r, c); if (u && u.next && u.next.lvl <= 3 && !u.next.locked && !u.upgrading && !u.building && s.credits >= u.next.cost && !n++) this._upCell = { r, c }; }
     return (this._upN = n);
   },
   // ---------------------------------------------------------- rail badges (2.4)

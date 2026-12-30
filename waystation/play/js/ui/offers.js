@@ -191,7 +191,7 @@ const OfferPop = (() => {
       if (typeof Overlays !== 'undefined' && Overlays.anyOpen()) return 'something-open';
       if (UI.panel) return 'panel-open';
       if (document.body.getAttribute('data-screen') !== 'game' && document.body.getAttribute('data-screen')) return 'not-in-town';
-      if (document.querySelector('.bv')) return 'something-open';   // FEEL-1215: a fight or a replay on screen, whatever holds it
+      if (document.querySelector('.bv, #bta-ask')) return 'something-open';   // FEEL-1215: a fight or a replay on screen, whatever holds it
     } catch (e) { return 'unknown'; }
     return null;
   };
