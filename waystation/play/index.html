@@ -49,6 +49,64 @@
 <link rel="preload" as="fetch" crossorigin href="assets/art/nebula/1536/home.webp" fetchpriority="low">
 <link rel="preload" as="fetch" crossorigin href="assets/art/planet/1024/home.webp" fetchpriority="low">
 <link rel="preload" as="fetch" crossorigin href="assets/art/modules/512/hub.webp" fetchpriority="low">
+<!-- the scripts, asked for with the page: Chrome stops looking ahead for scripts after the policy tag above, so without these lines
+     each one waits for the one before (13 s to the first screen on a phone). One line per script tag below, in the same order -->
+<link rel="preload" as="script" href="js/migrate.js">
+<link rel="preload" as="script" href="js/boot.js">
+<link rel="preload" as="script" href="js/adtrack.js">
+<link rel="preload" as="script" href="https://cdnjs.cloudflare.com/ajax/libs/pixi.js/8.6.6/pixi.min.js">
+<link rel="preload" as="script" href="https://cdn.jsdelivr.net/npm/pixi-filters@6.1.5/dist/pixi-filters.min.js">
+<link rel="preload" as="script" href="js/data.js">
+<link rel="preload" as="script" href="js/data2.js">
+<link rel="preload" as="script" href="js/artpack.js">
+<link rel="preload" as="script" href="js/artpack-space.js">
+<link rel="preload" as="script" href="js/sim.js">
+<link rel="preload" as="script" href="js/meta.js">
+<link rel="preload" as="script" href="js/ladder.js">
+<link rel="preload" as="script" href="js/colonies.js">
+<link rel="preload" as="script" href="js/battle-core.js">
+<link rel="preload" as="script" href="js/battle-data.js">
+<link rel="preload" as="script" href="js/battle.js">
+<link rel="preload" as="script" href="js/battle-pieces.js">
+<link rel="preload" as="script" href="js/fort.js">
+<link rel="preload" as="script" href="js/liveops.js">
+<link rel="preload" as="script" href="js/puzzle.js">
+<link rel="preload" as="script" href="js/art.js">
+<link rel="preload" as="script" href="js/art-mod-a.js">
+<link rel="preload" as="script" href="js/art-mod-b.js">
+<link rel="preload" as="script" href="js/ships.js">
+<link rel="preload" as="script" href="js/engine/stage.js">
+<link rel="preload" as="script" href="js/engine/camera.js">
+<link rel="preload" as="script" href="js/engine/space.js">
+<link rel="preload" as="script" href="js/engine/world.js">
+<link rel="preload" as="script" href="js/town3d-data.js">
+<link rel="preload" as="script" href="js/engine/folk.js">
+<link rel="preload" as="script" href="js/engine/traffic.js">
+<link rel="preload" as="script" href="js/engine/fx.js">
+<link rel="preload" as="script" href="js/engine/post.js">
+<link rel="preload" as="script" href="js/engine/input.js">
+<link rel="preload" as="script" href="js/engine/index.js">
+<link rel="preload" as="script" href="js/engine/battle-town.js">
+<link rel="preload" as="script" href="js/ui/sound.js">
+<link rel="preload" as="script" href="js/ui/format.js">
+<link rel="preload" as="script" href="js/ui/overlays.js">
+<link rel="preload" as="script" href="js/ui/interiors.js">
+<link rel="preload" as="script" href="js/ui/panels.js">
+<link rel="preload" as="script" href="js/ui/colonies.js">
+<link rel="preload" as="script" href="js/ui/battle-panel.js">
+<link rel="preload" as="script" href="js/ui/tutorial.js">
+<link rel="preload" as="script" href="js/ui/hud.js">
+<link rel="preload" as="script" href="js/ui/liveops-panel.js">
+<link rel="preload" as="script" href="js/ui/puzzle.js">
+<link rel="preload" as="script" href="js/ui/offers.js">
+<link rel="preload" as="script" href="js/store.js">
+<link rel="preload" as="script" href="js/notify.js">
+<link rel="preload" as="script" href="js/emblem.js">
+<link rel="preload" as="script" href="js/account.js">
+<link rel="preload" as="script" href="js/gate.js">
+<link rel="preload" as="script" href="js/gifts.js">
+<link rel="preload" as="script" href="js/ui/admin.js">
+<link rel="preload" as="script" href="js/main.js">
 <script type="application/ld+json">
 {"@context":"https://schema.org","@graph":[{"@type":"Organization","@id":"https://portsolace.com/#publisher","name":"Prime Signal Marketing LLC"},{"@type":"WebSite","@id":"https://portsolace.com/#website","url":"https://portsolace.com/","name":"Port Solace","description":"Command a way station on the edge of interstellar space. Dock freighters, trade cargo, chart eight sectors and grow a galactic gate. Free, no download.","inLanguage":"en","publisher":{"@id":"https://portsolace.com/#publisher"},"alternateName":"Port Solace by Build the Ages","isPartOf":{"@type":"WebSite","name":"Build the Ages","url":"https://buildtheages.com/"}},{"@type":"VideoGame","@id":"https://portsolace.com/#game","name":"Port Solace","description":"Port Solace is a free space station builder that plays in your browser and keeps running on the clock while the tab is closed. You command a way station on the edge of interstellar space with one docking collar and 6,000 credits, dock freighters and trade their cargo, keep the power on, and send expeditions to chart eight sectors. A few weeks later the collar has grown into a galactic gate the whole reach routes through, and then you do it again around another star.","url":"https://portsolace.com/","inLanguage":"en","genre":["Space station builder","Economic simulation","Science fiction"],"keywords":"space station builder, space station game, browser city builder, free trading game, sci-fi management game","gamePlatform":"Web browser","operatingSystem":"Windows, macOS, Linux, ChromeOS, Android, iOS","applicationCategory":"Game","browserRequirements":"A current Chrome, Edge, Firefox or Safari with WebGL","playMode":"SinglePlayer","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD","availability":"https://schema.org/InStock","category":"Free to play","url":"https://portsolace.com/play/"},"author":{"@id":"https://portsolace.com/#publisher"},"publisher":{"@id":"https://portsolace.com/#publisher"},"image":["https://portsolace.com/assets/og-card.jpg","https://portsolace.com/assets/hero.jpg"],"screenshot":[{"@type":"ImageObject","url":"https://portsolace.com/assets/bridge.webp","width":1440,"height":900},{"@type":"ImageObject","url":"https://portsolace.com/assets/manual/fig-achievements.webp","width":1440,"height":900},{"@type":"ImageObject","url":"https://portsolace.com/assets/manual/fig-bank.webp","width":1440,"height":900},{"@type":"ImageObject","url":"https://portsolace.com/assets/manual/fig-bridge.webp","width":1440,"height":900},{"@type":"ImageObject","url":"https://portsolace.com/assets/manual/fig-build.webp","width":1440,"height":900},{"@type":"ImageObject","url":"https://portsolace.com/assets/manual/fig-expeditions.webp","width":1440,"height":900},{"@type":"ImageObject","url":"https://portsolace.com/assets/manual/fig-map.webp","width":1440,"height":900},{"@type":"ImageObject","url":"https://portsolace.com/assets/manual/fig-registry.webp","width":1440,"height":900},{"@type":"ImageObject","url":"https://portsolace.com/assets/manual/fig-settings.webp","width":1440,"height":900},{"@type":"ImageObject","url":"https://portsolace.com/assets/manual/fig-store.webp","width":1440,"height":900},{"@type":"ImageObject","url":"https://portsolace.com/assets/manual/fig-territory.webp","width":1440,"height":900},{"@type":"ImageObject","url":"https://portsolace.com/assets/manual/fig-title.webp","width":1440,"height":900}],"isPartOf":{"@type":"VideoGameSeries","name":"Build the Ages","url":"https://buildtheages.com/"},"gameTip":{"@type":"TechArticle","@id":"https://portsolace.com/manual/#article","name":"Port Solace manual","url":"https://portsolace.com/manual/"},"potentialAction":{"@type":"PlayAction","target":"https://portsolace.com/play/"},"alternateName":"Port Solace (Build the Ages)"},{"@type":"WebPage","@id":"https://portsolace.com/play/#webpage","url":"https://portsolace.com/play/","name":"Port Solace: play free in your browser","description":"Play Port Solace now: commission a way station on the edge of interstellar space and grow one docking collar into a galactic gate. Free to play with one free account.","inLanguage":"en","isPartOf":{"@id":"https://portsolace.com/#website"},"about":{"@id":"https://portsolace.com/#game"},"primaryImageOfPage":{"@type":"ImageObject","url":"https://portsolace.com/assets/og-card.jpg","width":1200,"height":630},"breadcrumb":{"@id":"https://portsolace.com/play/#breadcrumb"},"mainEntity":{"@id":"https://portsolace.com/#game"}},{"@type":"BreadcrumbList","@id":"https://portsolace.com/play/#breadcrumb","itemListElement":[{"@type":"ListItem","name":"Build the Ages","item":"https://buildtheages.com/","position":1},{"@type":"ListItem","position":2,"name":"Port Solace","item":"https://portsolace.com/"},{"@type":"ListItem","position":3,"name":"Play","item":"https://portsolace.com/play/"}]}]}
 </script>
