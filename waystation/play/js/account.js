@@ -590,6 +590,7 @@ const Account = (() => {
   }
   async function bootNow() {
     bindOnce();
+    if (state.available) watchCampaign();
     if (!state.available) return { status: 'none', why: NOT_CONNECTED };
     if (returned) { const r = await finishHandoff(); if (r) return r; }
     if (!loadSession()) { await quietLook(false); return { status: 'none' }; }
@@ -605,6 +606,25 @@ const Account = (() => {
   }
   function adSignup(user) {
     try { const a = typeof window !== 'undefined' && window.AdTrack; if (a && a.active && user && user.id) a.track('CompleteRegistration', {}, { eventId: `reg.${user.id}`, relay: false }); } catch (e) { /* never in the way */ }
+  }
+
+  // Which of our links brought a new player (adtrack.js campaign()): told to our account server once per city, after its first
+  // check-in (gifts.js), and kept there set-once beside where they play (players.first_campaign). Fails silently; the next visit
+  // tries again, and the server takes it only for a city first seen within a day.
+  const CAMPAIGN_KEY = 'portsolace.campaign';   // the player id whose campaign was sent
+  let campaignTimer = null;
+  function watchCampaign() {
+    if (campaignTimer || !campaignOf()) return;
+    campaignTimer = unref(setInterval(tellCampaign, 2000));
+  }
+  function campaignOf() { try { const a = typeof window !== 'undefined' && window.AdTrack; return (a && typeof a.campaign === 'function' && a.campaign()) || ''; } catch (e) { return ''; } }
+  function tellCampaign() {
+    const m = meta(), playerId = m && m.profile.playerId;
+    const seen = typeof Gifts !== 'undefined' && Gifts && Gifts.state && Gifts.state.lastOk === true;   // the city's row is there
+    if (!playerId || !seen) return;
+    clearInterval(campaignTimer);
+    if (readJson(CAMPAIGN_KEY, null) === playerId) return;
+    call('/presence/campaign', { method: 'POST', body: { playerId, campaign: campaignOf() } }).then(() => writeJson(CAMPAIGN_KEY, playerId), () => { /* next visit */ });
   }
 
   async function signup(email, password) {
