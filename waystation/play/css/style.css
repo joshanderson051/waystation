@@ -4053,7 +4053,15 @@ body[data-motion="reduced"] #panel .panel-head::after { animation: none !importa
 #goal .goal-k { font: 600 12px/1 var(--font-cond); letter-spacing: .12em; text-transform: uppercase; color: var(--amber-hi); }
 #goal .goal-t { font-size: 14px; line-height: 1.25; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }   /* release 1219: a goal reads whole on two lines (one line cut "Build a Docking Bay so ships..." short) */
 #goal .goal-p { margin-left: 4px; color: var(--ink-2); }
+#goal .goal-w { font-size: 13px; line-height: 1.25; color: var(--ink-2); }   /* release 1232: "Back in 15 min: ...", one quiet line under the goal */
+#goal#goal:has(.goal-w) { padding-top: 7px; padding-bottom: 7px; }
 #goal .goal-go { flex: none; min-width: 60px; min-height: 40px; }
+/* release 1232: the daily reward's notice stays until it is claimed or closed (hud.js keepDaily): no draining bar, a close
+   button that shows, taps of 44 px, and it steps aside for the tour, an open panel and a building in hand */
+.toast.stay .toast-drain { display: none; }
+.toast.stay .toast-close { opacity: 1; width: 44px; height: 44px; }
+.toast.stay .toast-act { min-height: 44px; }
+body[data-tour] .toast.stay, body[data-placing] .toast.rest { display: none; }
 body[data-tour] #goal { display: none !important; }
 @media (max-width: 1024px) {
   body[data-goal] #notices { display: flex; }
@@ -4063,6 +4071,7 @@ body[data-tour] #goal { display: none !important; }
   #goal { padding: 4px 4px 4px 12px; gap: 8px; }
   #goal .goal-go { min-height: 44px; }
   body[data-panel]:not([data-peek]) #goal, body[data-placing] #goal { display: none !important; }
+  body[data-panel]:not([data-peek]) .toast.rest { display: none; }
   /* the rank card is a strip the height of a notice, picture beside the words, not a card over a third of the town */
   .cele-band[data-kind="rank"] { padding: 8px 14px 9px; }
   .cele-band[data-kind="rank"] .cele-inner { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 12px; row-gap: 2px; align-items: center; justify-items: start; text-align: left; }

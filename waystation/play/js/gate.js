@@ -19,10 +19,11 @@
 //   in-page form otherwise). A guest's station is untouched: the first sign-in uploads it and pays the usual bonus.
 //   The gate comes back if the player signs out or the account is deleted.
 //
-// The question (once per account and browser; never on the first visit, UX plan 1219 item 2)
-//   Not before play: the card waits for a later visit (a new session at least 30 minutes after the last one, once the
-//   town has been on screen for a while) or the player's first rank-up, whichever comes first, and never over the title,
-//   the tour or another pop-up. Our own card leads with the player's own benefit: "Know when your builds are ready"
+// The question (once per account and browser; UX plan 1219 item 2, release 1232)
+//   Not before play: the card waits for the first long timer the player starts (a clearing or a build of 10 minutes or
+//   more: there is then something to be called back for, so this one may come in the first session), a later visit (a new
+//   session at least 30 minutes after the last one, once the town has been on screen for a while) or a rank-up, whichever
+//   comes first, and never over the title, the tour or another pop-up. Our own card leads with the player's own benefit: "Know when your builds are ready"
 //   (Notify's finished-timer notices) plus the weekly specials notice. The App Store app's bridge carries only the
 //   specials (no timers there), so its card still says only that. Inside the App Store app there is no card and no Settings switch until the
 //   app's bridge says it can notify (BTANative.push, from 1.2.0): nothing dead is shown to an older build.
@@ -312,7 +313,7 @@ const Gate = (() => {
 
   // Visits, counted per account in this browser: a new session (this tab's sessionStorage has no mark) at least VISIT_GAP
   // after the last one counted. The first visit is for playing; the card may come from the second.
-  const VISIT_GAP = 30 * 60e3, SETTLE_MS = 45e3, RANK_MS = 4000;
+  const VISIT_GAP = 30 * 60e3, SETTLE_MS = 45e3, RANK_MS = 4000, TIMER_MS = 2500, LONG_MS = 10 * 60e3;
   function visitCount(uid) {
     const all = readJson(KEYS.visits, {}) || {}, v = all[uid] && typeof all[uid] === 'object' ? all[uid] : { n: 0, at: 0 };
     let mark = null;
@@ -334,32 +335,45 @@ const Gate = (() => {
     try { if (typeof document !== 'undefined' && document.hidden) return false; } catch (e) { /* no document */ }
     return true;
   }
-  async function untilPlaying(limitMs) {
-    for (let t = 0; t < limitMs; t += 1000) { if (playing()) return true; await wait(1000); }
-    return playing();
+  async function untilPlaying(limitMs, ok = playing) {
+    for (let t = 0; t < limitMs; t += 1000) { if (ok()) return true; await wait(1000); }
+    return ok();
+  }
+  // release 1232: for the card after a timer starts, the map must be free as well: no panel, no building in hand, no
+  // celebration and no fight, so the tap meant for them never lands on the card
+  function idle() {
+    if (!playing()) return false;
+    const b = document.body;
+    return !b.hasAttribute('data-panel') && !b.hasAttribute('data-placing') && !document.querySelector('.bv, .cele-band');
   }
 
   // The unlock ladder (ladder.js, LADDER.md): the card never comes in a player's first session (the first rank-up there waits),
   // nor in a session in which the ladder has shown something new, so a session brings at most one new thing to answer.
+  // The card after the first long timer is the one exception: a notice about what the player just started, not a new system.
+  // It may come in the first session, but still not in one in which the ladder has shown something.
+  const ladderFree = () => { try { return typeof Ladder === 'undefined' || !Ladder || !Ladder.on || Ladder.quietSession(); } catch (e) { return true; } };
   const ladderQuiet = () => { try { return typeof Ladder === 'undefined' || !Ladder || !Ladder.on || (!Ladder.firstSession() && Ladder.quietSession()); } catch (e) { return true; } };
   // The card, once per account in this browser, when the device can be asked and has not refused already.
-  // reason: 'visit' (a signed-in start; only from the second visit) or 'rank' (the first rank-up, any visit).
+  // reason: 'visit' (a signed-in start; only from the second visit), 'rank' (the first rank-up, any visit) or 'timer' (the first
+  // long timer, any visit; not in the App Store app, whose card is about the specials alone).
   let asking = false;
   async function maybeAsk(reason = 'visit') {
     const a = acct();
     if (asking || !pushOn() || !a || !a.state.signedIn || !a.state.user) return;
+    const timer = reason === 'timer', quiet = () => (timer ? ladderFree() : ladderQuiet()), ready = timer ? idle : playing;
+    if (timer && nativePush()) return;
     asking = true;
     try {
       await syncOffers();
       const uid = a.state.user.id, asked = readJson(KEYS.asked, {}) || {};
       if (asked[uid] || offersOn() || !canPush() || permission() === 'denied') return;
-      if (reason !== 'rank' && visitCount(uid) < 2) return;               // the first visit is for playing
-      if (!ladderQuiet()) return;                                        // the ladder: not in a first session, nor beside something new
+      if (reason === 'visit' && visitCount(uid) < 2) return;              // the first visit is for playing
+      if (!quiet()) return;                                              // the ladder: not in a first session, nor beside something new
       // into the town first: after the title, the tour and any pop-up; then a while of play (or the rank-up banner's moment)
-      if (!(await untilPlaying(15 * 60e3))) return;
-      await wait(reason === 'rank' ? RANK_MS : SETTLE_MS);
-      if (!(await untilPlaying(5 * 60e3)) || !a.state.signedIn) return;
-      if ((readJson(KEYS.asked, {}) || {})[uid] || offersOn() || !ladderQuiet()) return;
+      if (!(await untilPlaying(timer ? 5 * 60e3 : 15 * 60e3, ready))) return;
+      await wait(timer ? TIMER_MS : reason === 'rank' ? RANK_MS : SETTLE_MS);
+      if (!(await untilPlaying(5 * 60e3, ready)) || !a.state.signedIn) return;
+      if ((readJson(KEYS.asked, {}) || {})[uid] || offersOn() || !quiet()) return;
       const got = await ask({ onAllow: () => { allowOffers().then(r => { const u = ui(); if (u && typeof u.toast === 'function') u.toast(r && r.ok ? 'Notifications are on. Settings switches them off.' : r && r.blocked ? 'Notifications are blocked for this site. Settings has the switch when you change your mind.' : 'Notifications could not be switched on just now. Settings has the switch.', r && r.ok ? 'good' : 'warn'); }); } });
       writeJson(KEYS.asked, { ...(readJson(KEYS.asked, {}) || {}), [uid]: Date.now() });
       // a no is kept on the account too, so the other games do not ask again; Settings has the switch
@@ -443,6 +457,12 @@ const Gate = (() => {
     a.on('state', () => { if (gateEl && signedIn()) check(); });
     // the first rank-up may bring the card on any visit (meta.js emits 'rank' through Sim)
     if (pushOn() && typeof Sim !== 'undefined' && Sim && typeof Sim.on === 'function') Sim.on('rank', () => { const b = acct(); if (b && b.state.signedIn) maybeAsk('rank'); });
+    // so may the first long timer: a ring being cleared, a build or an upgrade (meta.js emits both with totalMs)
+    if (pushOn() && typeof Sim !== 'undefined' && Sim && typeof Sim.on === 'function') {
+      const long = d => { const b = acct(); if (d && d.totalMs >= LONG_MS && b && b.state.signedIn) maybeAsk('timer'); };
+      Sim.on('plot', d => { if (d && d.state === 'start') long(d); });
+      Sim.on('build-start', long);
+    }
     // the App Store app hands over (or renews) its device token after the page has loaded
     if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('bta-native-push-token', () => { if (pushOn() && offersOn()) registerDevice().catch(() => {}); });
     check();
