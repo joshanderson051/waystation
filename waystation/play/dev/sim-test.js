@@ -1560,8 +1560,10 @@ function makeGiftsWorld(o = {}) {
   const ctx = vm.createContext({ console, localStorage: storage, fetch, document: doc, Meta: M, Overlays: Ov, setTimeout, clearTimeout, setInterval, clearInterval, AbortController });
   if (o.account) ctx.Account = o.account;
   if (o.priceMul) ctx.Sim = { priceMul: () => o.priceMul };    // the region's price factor (Sim.priceMul)
+  if (o.battle) ctx.Battle = o.battle;                         // a game with battles: gifts may carry medals
   ctx.window = ctx;
   vm.runInContext('Date', ctx).now = () => clock.now;
+  if (o.withPacks) for (const f of ['packs-data.js', 'packs.js']) vm.runInContext(fs.readFileSync(path.join(ROOT, f), 'utf8'), ctx, { filename: f });
   if (o.withStore) vm.runInContext(fs.readFileSync(path.join(ROOT, 'store.js'), 'utf8'), ctx, { filename: 'store.js' });   // keepsakes through Store.grantItems
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'gifts.js'), 'utf8'), ctx, { filename: 'gifts.js' });
   const Gifts = vm.runInContext('Gifts', ctx);
@@ -1583,7 +1585,7 @@ async function testGifts() {
   const p0 = W.calls[0];
   check('presence: one POST to {apiBase}/presence', r.ok && W.calls.length === 1 && p0.url === GIFTS_BASE + '/presence' && p0.method === 'POST' && /application\/json/.test(p0.headers['content-type']), W.calls.map(c => c.url));
   check('presence body: exactly playerId, summary, platform, version and accepts', p0.body && Object.keys(p0.body).sort().join() === 'accepts,platform,playerId,source,summary,version', p0.body);
-  check('presence says it applies livery tokens, titles, hours and items (reward and Treasury gifts)', JSON.stringify(p0.body.accepts) === JSON.stringify(['tokens', 'title', 'hours', 'items']), p0.body.accepts);
+  check('presence says it applies livery tokens, titles, hours, items and big gifts (reward, Treasury and portal gifts)', JSON.stringify(p0.body.accepts) === JSON.stringify(['tokens', 'title', 'hours', 'items', 'big']), p0.body.accepts);
   check('summary: name, day, level, rank, credits, am, sectors from the profile', JSON.stringify(Object.keys(p0.body.summary).sort()) === JSON.stringify(['am', 'credits', 'day', 'level', 'name', 'rank', 'sectors']) &&
     p0.body.playerId === 'p_test_player_1' && p0.body.summary.name === 'Kestrel Deep' && p0.body.summary.day === 12 && p0.body.summary.level === 4 && p0.body.summary.rank === 3 &&
     p0.body.summary.credits === 6000 && p0.body.summary.am === 20 && p0.body.summary.sectors === 2 && Object.values(p0.body.summary).slice(1).every(Number.isInteger), p0.body.summary);
@@ -1759,6 +1761,61 @@ async function testGifts() {
   const lh = W.M.profile.entitlements.history.find(h => h.grantId === 'gft_KEEPSAKEKEEPSAKEKEEP03:liveries');
   check('without store.js: items from a comma list, junk ids dropped, the six sector liveries granted', lh && Array.isArray(lh.liveries) && lh.liveries.length === 6 && !W.M.hasEntitlement('Founder') && W.M.profile.entitlements.history.filter(h => h.mode === 'keepsake').length === 1, W.M.profile.entitlements.history);
   check('without the hook a keepsake keeps the gift box and names it on a chip', W.modals.length === 1 && W.nodes.some(n => n.className === 'chips' && /Sector Liveries/.test(n.innerHTML)), W.nodes.filter(n => n.className === 'chips').map(n => n.innerHTML));
+
+  // Release 1233: gifts from the admin portal, up to 1e12 credits, 1e9 Antimatter, 1e6 medals, hours of income and packs
+  const chipsOf = X => X.nodes.filter(n => n.className === 'chips').map(n => n.innerHTML + ' ' + n.textContent).join(' ');
+  const army = () => { const b = { on: true, medals: 0, addMedals(n) { b.medals += n; return b.medals; }, word: (k, d) => d, giftArrived: () => true }; return b; };
+  let bt = army();
+  W = makeGiftsWorld({ battle: bt, respond: one({ ...gift('gft_BIGBIGBIGBIGBIGBIG0001', 1e12, 1e9, 'Enjoy'), medals: 1e6 }) });
+  r = await W.Gifts.checkNow();
+  check('presence says it applies big gifts, and medals in a game with battles', JSON.stringify(W.calls[0].body.accepts) === JSON.stringify(['tokens', 'title', 'hours', 'items', 'big', 'medals']), W.calls[0].body.accepts);
+  check('big gift: a trillion credits, a billion Antimatter and a million medals are applied in full and acked', W.M.profile.credits === 6000 + 1e12 && W.M.profile.am === 20 + 1e9 && bt.medals === 1e6 && acks(W).length === 1 && r.acked, W.M.log);
+  check('big gift: the gift box names all three amounts', W.modals.length === 1 && /1000000000000 cr/.test(chipsOf(W)) && /1000000000 AM/.test(chipsOf(W)) && /1,000,000 Medals/.test(chipsOf(W)), chipsOf(W));
+  await W.Gifts.checkNow();
+  check('big gift delivered again: nothing twice; the next check-in reports the wallet above a trillion', W.M.profile.credits === 6000 + 1e12 && bt.medals === 1e6 && W.calls.filter(c => c.url.endsWith('/presence'))[1].body.summary.credits === 6000 + 1e12);
+  bt = army();
+  W = makeGiftsWorld({ battle: bt, respond: one({ ...gift('gft_BIGBIGBIGBIGBIGBIG0002', 5e12, 5e9), medals: 5e6 }) });
+  await W.Gifts.checkNow();
+  check('above a ceiling (the worker refuses it): held to the ceiling', W.M.profile.credits === 6000 + 1e12 && W.M.profile.am === 20 + 1e9 && bt.medals === 1e6, W.M.log);
+  W = makeGiftsWorld({ rate: 1e6, respond: one({ ...gift('gft_BIGBIGBIGBIGBIGBIG0003', 0, 0), hours: 10000 }) });
+  await W.Gifts.checkNow();
+  check('10,000 hours at a million credits a minute pay 600 billion, not the old billion', W.M.profile.credits === 6000 + 6e11 && /600000000000 cr/.test(chipsOf(W)), W.M.log);
+  W = makeGiftsWorld({ rate: 1e7, respond: one({ ...gift('gft_BIGBIGBIGBIGBIGBIG0004', 1e12, 0), hours: 10000 }) });
+  await W.Gifts.checkNow();
+  check('hours pay at most a trillion, on top of the credits; the gift box shows the sum', W.M.profile.credits === 6000 + 2e12 && /2000000000000 cr/.test(chipsOf(W)), W.M.log);
+  bt = army();
+  W = makeGiftsWorld({ battle: bt, respond: one({ ...gift('gft_BIGBIGBIGBIGBIGBIG0005', 0, 0), medals: 250 }) });
+  W.Gifts.ui.arrived = () => true;
+  await W.Gifts.checkNow();
+  check('a gift of medals alone is added and shown in the gift box', bt.medals === 250 && W.modals.length === 1 && /250 Medals/.test(chipsOf(W)), chipsOf(W));
+  // packs: owned at once, named in the gift box; the owner's packs are no Treasury notice
+  const told = [], packGift = (n, note, items) => ({ ...gift('gft_PACKPACKPACKPACKPACK0' + n, 0, 0, note), items });
+  W = makeGiftsWorld({ withStore: true, withPacks: true, respond: one(packGift(1, 'For you', ['pack_ocean'])) });
+  W.Gifts.ui.arrived = info => { told.push(info); return true; };
+  r = await W.Gifts.checkNow();
+  const Pk = vm.runInContext('Packs', W.ctx), ocean = Pk.itemName('pack_ocean');
+  check('a pack gift: the pack is owned, the gift box names it and carries the note, no Treasury notice', Pk.owned('ocean') && W.modals.length === 1 && !told.length && chipsOf(W).includes(ocean) && W.nodes.some(n => n.className === 'gift-note' && n._text === 'For you') && r.acked, { ocean, chips: chipsOf(W), told });
+  const six = ['pack_ocean', 'pack_jade', 'pack_imperial', 'sector_pass', 'founder', 'liveries'];
+  W = makeGiftsWorld({ withStore: true, withPacks: true, respond: one(packGift(2, '', six)) });
+  await W.Gifts.checkNow();
+  check('six packs and keepsakes: six chips, all owned', (chipsOf(W).match(/rchip rose/g) || []).length === 6 && six.every(i => W.M.hasEntitlement(i)), chipsOf(W));
+  W = makeGiftsWorld({ withStore: true, withPacks: true, respond: one(packGift(3, 'A keepsake from your Treasury', ['pack_ocean'])) });
+  W.Gifts.ui.arrived = info => { told.push(info); return true; };
+  await W.Gifts.checkNow();
+  check('the same pack passed on by the account (its own note) is a Treasury notice, no gift box', told.length === 1 && told[0].kind === 'keepsake' && told[0].names.join() === ocean && W.modals.length === 0, told);
+  W = makeGiftsWorld({ withStore: true, withPacks: true, respond: one(packGift(4, 'For you', ['pack_ocean'])) });
+  W.M.profile.entitlements.owned.pack_ocean = true;
+  W.Gifts.ui.arrived = info => { told.push(info); return true; };
+  r = await W.Gifts.checkNow();
+  check('a gift of only packs this game already has shows nothing and is still acked', told.length === 1 && W.modals.length === 0 && r.acked);
+  W = makeGiftsWorld();
+  W.M.profile.credits = 5e15; W.M.profile.am = 3e12; W.M.profile.sectors.home.level = 1e15;
+  await W.Gifts.checkNow();
+  let sm = W.calls[0].body.summary;
+  check('the summary reports a wallet above a trillion as it is; the level still stops at 1e12', sm.credits === 5e15 && sm.am === 3e12 && sm.level === 1e12, sm);
+  W = makeGiftsWorld(); W.M.profile.credits = 9e16; W.M.profile.am = 9e16;
+  await W.Gifts.checkNow(); sm = W.calls[0].body.summary;
+  check('...and credits and Antimatter stop at 9e15', sm.credits === 9e15 && sm.am === 9e15, sm);
 
   // unconfigured, offline, no player id: no requests or silence
   W = makeGiftsWorld({ apiBase: '' });
