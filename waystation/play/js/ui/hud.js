@@ -517,12 +517,33 @@ const UI = {
   // ---------------------------------------------------------- UX-1219: the Next goal chip
   // For a new player's first ten goals (the missions, in their own order) one line under the status bar says what to do
   // next, and Go opens the place to do it: the building to place, the bank to tap, the panel that holds it. A goal whose
-  // reward is waiting says so and Claim takes it. It leaves for good once ten goals are claimed.
+  // reward is waiting says so and Claim takes it. After ten goals it goes on as "Next step" (release 1232): the next mission,
+  // then what the next station level asks, then the first row of Next up. A goal that is a running timer shows the time left;
+  // with a long timer running and nothing else to do, one quiet line says when to come back and for what (awayLine). While
+  // an achievement or an upgrade still waits, the strip names that instead, with Go (meanwhile).
   GOALS: 10,
   goal() {
+    const g = this.goalStep(); if (!g) return null;
+    const w = g.act ? '' : this.awayLine(), m = g.timer && !w ? this.meanwhile() : null;
+    if (w && g.timer) { g.line = w; g.wait = ''; } else if (m) { g.wait = m.line; g.go = m.go; } else g.wait = w;
+    return g;
+  },
+  // what the player can do while the goal is a running timer: claim an achievement, else the first upgrade the treasury can pay for
+  meanwhile() {
+    if (MetaAdapter.achievementBadge()) return { line: 'Meanwhile: an achievement is ready to claim', go: 'achievements' };
+    const at = this.upgradable() ? this._upCell : null, m = at && S().grid[at.r] && S().grid[at.r][at.c], d = m && MODULES[m.id];
+    return d ? { line: `Meanwhile: ${d.name} can be upgraded`, go: `nu:cell:${at.r},${at.c}` } : null;
+  },
+  goalStep() {
     const all = MetaAdapter.missions(); if (!all.length) return null;
-    const claimed = all.filter(m => m.claimed).length; if (claimed >= this.GOALS) return null;
-    const m = all.find(x => x.claimable) || all.find(x => x.active && !x.done); if (!m) return null;
+    const claimed = all.filter(m => m.claimed).length;
+    const ready = all.find(x => x.claimable), open = ready ? [ready] : all.filter(x => x.active && !x.done); if (!open.length) return this.levelStep();
+    if (claimed < this.GOALS || open.length === 1) return this.goalFor(open[0], claimed);
+    // past the first ten several are open at once: one the player can act on now, else a running timer, else one that only counts
+    const list = open.map(m => this.goalFor(m, claimed));
+    return list.find(g => g.act) || list.find(g => g.timer) || list[0];
+  },
+  goalFor(m, claimed) {
     // the first sentence (no lookbehind: Safari before 16.4 refuses a regex lookbehind when it reads the file, and the HUD never loads)
     const text = String(m.desc || m.title || ''), first = text.match(/^.*?\.(?=\s)/), line = first ? first[0] : text;
     let go = null, mod = null;
@@ -537,7 +558,42 @@ const UI = {
     else if (m.type === 'expedition' || m.type === 'chart' || m.type === 'discover') go = 'panel:expeditions';
     else if (m.type === 'sector') go = 'panel:map';
     else go = 'panel:missions';
-    return { id: m.id, n: claimed + 1, line: m.claimable ? `${m.title}: reward ready` : line, progress: !m.claimable && m.goal > 1 ? `${Fmt.n(m.progress)} / ${Fmt.n(m.goal)}` : '', go, claim: !!m.claimable };
+    const n = claimed < this.GOALS ? claimed + 1 : 0;
+    // the goal is a timer already running: the time left, not the instruction the player has followed
+    const pl = m.type === 'plot' && !m.claimable ? MetaAdapter.plot() : null, out = go === 'panel:expeditions' ? MetaAdapter.expeditions() : [];
+    let run = '';
+    if (pl && pl.clearing) run = `Ring ${pl.clearing.ring} ready in ${this.inTime(this.clearingLeft(pl.clearing))}`;
+    else if (out.length && out.every(x => x.status === 'out')) run = `Expedition back in ${this.inTime(Math.min(...out.map(x => x.endsAt)) - Date.now())}`;
+    if (run) return { id: m.id, n, line: run, progress: '', go: null, timer: true };
+    // act: there is something to do for it now (a building, ring or region the player can pay for, a bank to tap, an expedition
+    // to send); otherwise it is a wait
+    const act = m.claimable || (mod ? !!S() && S().credits >= Sim.costOf(mod) : go === 'bank' ? MetaAdapter.readyCells().length > 0 : go === 'plot' ? !!(pl && pl.next && pl.next.affordable)
+      : go === 'panel:map' ? MetaAdapter.sectors().some(x => x.status === 'unlockable') : go === 'panel:expeditions' || go === 'event');
+    return { id: m.id, n, line: m.claimable ? `${m.title}: reward ready` : line, progress: !m.claimable && m.goal > 1 ? `${Fmt.n(m.progress)} / ${Fmt.n(m.goal)}` : '', go, claim: !!m.claimable, act };
+  },
+  // no mission to follow: what the next level asks, else the first row of Next up (its daily row has a notice of its own)
+  levelStep() {
+    const s = S(), th = s && typeof LEVEL_THRESHOLDS !== 'undefined' && Array.isArray(LEVEL_THRESHOLDS) ? LEVEL_THRESHOLDS.find(t => t.level === s.level + 1) : null;
+    if (th) {
+      const n = Sim.totals().modules, more = n < th.modules;
+      return { id: 'level', n: 0, line: `Level ${th.level} at ${th.modules} modules and ${Number(th.rep).toFixed(1)} reputation`, progress: more ? `${Fmt.n(n)} / ${Fmt.n(th.modules)}` : '', go: more ? 'panel:build' : 'nu:rep' };
+    }
+    const i = (this._nextUp || []).find(x => x.go !== 'daily' && !x.alert);
+    return i ? { id: 'nu', n: 0, line: i.ready ? i.label : `${i.label} in ${this.inTime(i.at - Date.now())}`, progress: '', go: 'nu:' + i.go, act: !!i.ready } : null;
+  },
+  clearingLeft(cl) { return cl.remainingMs != null ? cl.remainingMs : Math.max(0, (cl.endsAt || 0) - Date.now()); },
+  inTime(ms) { return ms < 60e3 ? 'under a minute' : Fmt.dur(Math.ceil(ms / 60e3) * 60e3); },   // whole minutes, so the line changes once a minute
+  // "Back in 15 min: your clearing is done": the soonest timer with five minutes or more to go, when nothing else waits for a
+  // tap (no transmission, reward, returned expedition, full bank or upgrade the player can pay for). '' otherwise.
+  AWAY_MS: 5 * 60e3,
+  awayLine() {
+    const now = Date.now(), pl = MetaAdapter.plot(), ex = MetaAdapter.expeditions(), list = [];
+    if (pl && pl.clearing) list.push([this.clearingLeft(pl.clearing), 'your new ring is clear']);
+    for (const b of MetaAdapter.buildingCells()) { const nm = MODULES[b.id] ? MODULES[b.id].name : 'module', c = Sim.cellMeta(b.r, b.c); list.push([b.remainingMs, c && c.up ? `${nm} upgraded` : `${nm} ready`]); }
+    for (const x of ex) if (x.status === 'out') list.push([x.endsAt - now, 'your expedition is back']);
+    const t = list.filter(x => x[0] >= this.AWAY_MS).sort((a, b) => a[0] - b[0])[0]; if (!t) return '';
+    if ((S() && S().pending) || ex.some(x => x.status === 'ready') || MetaAdapter.missions().some(x => x.claimable) || MetaAdapter.achievementBadge() || MetaAdapter.readyCells().length || this.upgradable()) return '';
+    return `Back in ${this.inTime(t[0])}: ${t[1]}`;
   },
   // the building a goal names ("Build a Horreum."): the longest module name in its words
   goalModule(desc) {
@@ -548,10 +604,11 @@ const UI = {
   refreshGoal() {
     const el = $('#goal'); if (!el) return;
     const g = this.started && !this.touring() ? this.goal() : null;
-    const sig = g ? [g.id, g.line, g.progress, g.go].join('|') : '';
+    const sig = g ? [g.id, g.line, g.progress, g.go, g.wait].join('|') : '';
     if (el._sig !== sig) {
       el._sig = sig; this._goal = g;
-      el.innerHTML = g ? `<i class="spine"></i><span class="goal-ic">${icon(g.claim ? 'award' : 'missions', 18)}</span><span class="goal-main"><span class="goal-k">Next goal ${MID2} ${g.n} of ${this.GOALS}</span><span class="goal-t">${esc(g.line)}${g.progress ? ` <span class="goal-p num">${esc(g.progress)}</span>` : ''}</span></span>` +
+      el.setAttribute('aria-live', g && (g.timer || g.wait) ? 'off' : 'polite');   // a countdown is not read out every minute
+      el.innerHTML = g ? `<i class="spine"></i><span class="goal-ic">${icon(g.claim ? 'award' : g.timer ? 'clock' : 'missions', 18)}</span><span class="goal-main"><span class="goal-k">${g.n ? `Next goal ${MID2} ${g.n} of ${this.GOALS}` : 'Next step'}</span><span class="goal-t">${esc(g.line)}${g.progress ? ` <span class="goal-p num">${esc(g.progress)}</span>` : ''}</span>${g.wait ? `<span class="goal-w">${esc(g.wait)}</span>` : ''}</span>` +
         (g.go ? `<button type="button" class="btn${g.claim ? ' primary' : ''} goal-go" data-goal-go="1">${g.claim ? 'Claim' : 'Go'}</button>` : '') : '';
       el.hidden = !g;
       document.body.toggleAttribute('data-goal', !!g);
@@ -566,6 +623,8 @@ const UI = {
     if (g.go === 'bank') { const best = MetaAdapter.readyCells().sort((a, b) => b.bank - a.bank)[0] || (S() && S().hub); if (best) this.focusCell(best.r, best.c); return; }
     if (g.go === 'plot') return this.plotConfirm();
     if (g.go === 'event') return this.showEvent();
+    if (g.go === 'achievements') { this.openPanel('missions'); if (this._inst && this._inst.setTab) this._inst.setTab('achievements'); return; }
+    if (g.go.startsWith('nu:')) return this.nextUpGo(g.go.slice(3));
     if (g.go.startsWith('panel:')) return this.openPanel(g.go.slice(6));
   },
 
@@ -638,8 +697,23 @@ const UI = {
     const go = () => { if (Overlays.anyOpen() && tries++ < 60) { setTimeout(go, 500); return; } if (!Tutorial.start()) this.scheduleDaily(300); };
     setTimeout(go, 1000);
   },
-  // the daily reward waits on its button (and the Next up card); a quiet notice says it is there, nothing opens by itself
-  scheduleDaily(ms) { const d = MetaAdapter.daily(); if (d && d.claimable) setTimeout(() => { if (!(typeof Tutorial !== 'undefined' && Tutorial && Tutorial.active) && MetaAdapter.daily() && MetaAdapter.daily().claimable) this.toast('Your daily reward is ready', 'gold', { icon: 'calendar', chip: 'Daily', ms: 6000, action: { label: 'Claim', fn: () => this.openDaily() } }); }, ms); },
+  // the daily reward waits on its button (and the Next up card); a quiet notice says it is there, nothing opens by itself.
+  // Release 1232: the notice stays until the reward is claimed or the notice is closed (its x: not again that day). A newer
+  // notice shows over it; one that pushed it out hands the place back. After its first seconds it rests: an open panel or a
+  // building in hand then hides it (style.css), so it never keeps a sheet short.
+  scheduleDaily(ms) { setTimeout(() => { this._dailyOn = true; this.keepDaily(); }, ms); },
+  keepDaily() {
+    if (!this._dailyOn) return;
+    const d = MetaAdapter.daily(), day = new Date().toDateString(), t = this._dailyToast, up = !!(t && t.isConnected);
+    if (!d || !d.claimable || this._dailyOff === day) { if (up) Overlays._removeToast(t); this._dailyToast = null; return; }
+    const box = $('#toasts');
+    if (up || this.touring() || Overlays.anyOpen() || !box || box.childElementCount) return;
+    if (this._dailyToast && (this.panel || document.body.hasAttribute('data-placing'))) return;   // back once the map is free
+    const el = this._dailyToast = this.toast('Your daily reward is ready', 'gold', { icon: 'calendar', chip: 'Daily', ms: 864e5, action: { label: 'Claim', fn: () => this.openDaily() } });
+    if (!el) return;
+    el.classList.add('stay'); setTimeout(() => el.classList.add('rest'), 6000);
+    const x = el.querySelector('.toast-close'); if (x) x.addEventListener('click', () => { this._dailyOff = day; });
+  },
   onTourEnd() { Overlays.flushCelebrations(); this.scheduleDaily(600); this.refresh(); this._findsKick(4000); this._calmKick(); },
   replayTour() { if (typeof Tutorial === 'undefined' || !Tutorial) return; this.closePanel(); setTimeout(() => Tutorial.start({ replay: true }), 220); },
   tick() {
@@ -651,6 +725,7 @@ const UI = {
     this.refreshMenu();
     this.refreshCollect();
     this.refreshGoal();
+    this.keepDaily();
     if (this._inst) this._inst.update();
     const tag = $('#perf-tag');
     if (tag && !tag.hidden) { const p = EngineAdapter.perf(); const s2 = p ? `${Math.round(p.fps)} fps ${MID2} T${p.tier != null ? p.tier : 2}` : 'perf —'; if (tag.textContent !== s2) tag.textContent = s2; }
@@ -982,7 +1057,7 @@ const UI = {
   upgradable() {
     const now = performance.now(); if (this._upAt && now - this._upAt < 1000) return this._upN;
     this._upAt = now; let n = 0; const s = S();
-    if (s && has(Sim, 'cells') && !this.touring()) for (const { r, c } of Sim.cells()) { const u = MetaAdapter.upgrade(r, c); if (u && u.next && u.next.lvl <= 3 && !u.next.locked && !u.upgrading && !u.building && s.credits >= u.next.cost) n++; }
+    if (s && has(Sim, 'cells') && !this.touring()) for (const { r, c } of Sim.cells()) { const u = MetaAdapter.upgrade(r, c); if (u && u.next && u.next.lvl <= 3 && !u.next.locked && !u.upgrading && !u.building && s.credits >= u.next.cost && !n++) this._upCell = { r, c }; }
     return (this._upN = n);
   },
   // ---------------------------------------------------------- rail badges (2.4)
@@ -1027,6 +1102,7 @@ const UI = {
     if (typeof LiveOpsPanel !== 'undefined') LiveOpsPanel.nextUp(items, now);   /*lo:nextup*/ // the calendar: one row
     for (const x of this.shortages()) items.push(x);   // a shortage that leaves buildings dark or idle comes first
     items.sort((a, b) => a.at - b.at);
+    this._nextUp = items;
     const top = items.slice(0, 3);
     const sig = top.map(i => i.go + i.label + (i.ready ? 'R' : '') + (i.alert ? 'A' : '')).join('|');
     const rows = host.querySelector('.nu-rows');

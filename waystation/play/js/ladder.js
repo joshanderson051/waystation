@@ -3,7 +3,7 @@
 // The same file serves the seven worlds (platform/play/js) and Port Solace (waystation/play/js). Wording is Port Solace's;
 // each world's build rewrites it through its lexicon (tools/build-game.mjs), like panels.js.
 //
-// Every later system (Events, Look inside, the Collection, battles, colonies, the Resort, leagues...) keeps its own rule for
+// Every later system (Events, the Collection, battles, colonies, the Resort, leagues...) keeps its own rule for
 // when it may open: a commander rank, a station level, a second sector. The ladder adds, for the player:
 //   1. nothing new in a player's first session: a system whose rule is met then waits for the next session;
 //   2. at most one new system in a session: the next one waits for a later session, and arrives at its level-up or rank-up
@@ -17,6 +17,8 @@
 // The ladder paces NEW towns only. A save from before the ladder keeps everything release 1221 let it see, by 1221's own
 // rules and by what the save holds (a pass, a pack, a resort, a league), shown quietly at its first load: no card, no dot.
 // Owning any pack shows the Collection quietly whatever the rank (a pack bought or won must be findable).
+// Look inside is not a step: it is part of the base game (BASE below), open from the first building of a first session, with
+// no card, and it never takes a session's one reveal.
 // Nothing here touches the economy: a held system simply has not opened yet (economy tests run without this file).
 //
 // Save: profile.ladder = { v, n (sessions counted), at (last time the game was on screen), shown {id: ms}, fresh {id: 1},
@@ -24,7 +26,7 @@
 //       old (1: migrated from a save older than the ladder) }
 // A session: the town on screen after GAP_MS without the player's touch (away, or the page idle); the clock going back
 // past the last stamp (a device clock that was ahead) starts one too, so the count never freezes.
-// Exports (global): Ladder { on, STEPS, GAP_MS, ok(id), due(id), next(), firstSession(), quietSession(), lastShown(), recent(ms), since(), rules1221(p, w),
+// Exports (global): Ladder { on, STEPS, BASE, GAP_MS, ok(id), due(id), next(), firstSession(), quietSession(), lastShown(), recent(ms), since(), rules1221(p, w),
 //                            tick(now), seen(id), dot(panel), list(), install(ui), step(entry) }
 // ============================================================
 'use strict';
@@ -32,9 +34,9 @@
 const Ladder = (() => {
   const GAP_MS = 30 * 60e3;                    // a new session: a start (or a return to the tab) this long after the last one
   // the other files' globals are classic-script consts (not properties of window), so each is read by its own name
-  /* global LiveOps, Interiors, Packs, Battle, Puzzle, Colonies, Tourism, Specialty, Leagues, Meta, Sim, UI, Tutorial, Overlays */
+  /* global LiveOps, Packs, Battle, Puzzle, Colonies, Tourism, Specialty, Leagues, Meta, Sim, UI, Tutorial, Overlays */
   const REF = {
-    LiveOps: () => (typeof LiveOps !== 'undefined' ? LiveOps : null), Interiors: () => (typeof Interiors !== 'undefined' ? Interiors : null),
+    LiveOps: () => (typeof LiveOps !== 'undefined' ? LiveOps : null),
     Packs: () => (typeof Packs !== 'undefined' ? Packs : null), Battle: () => (typeof Battle !== 'undefined' ? Battle : null),
     Puzzle: () => (typeof Puzzle !== 'undefined' ? Puzzle : null), Colonies: () => (typeof Colonies !== 'undefined' ? Colonies : null),
     Tourism: () => (typeof Tourism !== 'undefined' ? Tourism : null), Leagues: () => (typeof Leagues !== 'undefined' ? Leagues : null),
@@ -50,14 +52,14 @@ const Ladder = (() => {
   const colW = (k, d) => { try { const C = g('Colonies'), W = C && C.words; return (W && typeof W[k] === 'string' && W[k]) || d; } catch (e) { return d; } };
   const medalWord = () => { try { const B = g('Battle'); return B && typeof B.word === 'function' ? B.word('medals', 'Medals') : 'Medals'; } catch (e) { return 'Medals'; } };
 
-  // The reveal order (ranks 2 to 10 and station levels 2 to 5 each bring one thing). at: the step (exactly one of rank, level, sectors), unique in this list. also: a further rule of the
+  // The base game: ok() is always true for these, in a new town as in an old one. They have no step, card, dot or reveal.
+  const BASE = ['interiors'];                  // Look inside (ui/interiors.js)
+  // The reveal order (ranks 2 to 10 and station levels 3 to 5 each bring one thing). at: the step (exactly one of rank, level, sectors), unique in this list. also: a further rule of the
   // system's own (colonies need station level 3 as well). needs: entries that must have been shown first. panel: where its
   // "new" dot sits until that panel is opened. has(): this game has the system at all.
   const STEPS = [
     { id: 'events', at: { rank: 2 }, panel: 'missions', has: () => fnOn(g('LiveOps')),
       title: 'Events', sub: 'A daily theme with three small tasks, and a weekly event. In Missions, under Events.' },
-    { id: 'interiors', at: { level: 2 }, has: () => has('Interiors'),
-      title: 'Look inside', sub: 'Tap a module, then Look inside to see the people at work.' },
     { id: 'collection', at: { rank: 3 }, panel: 'collection', has: () => { const P = g('Packs'); try { return !!(P && (typeof P.on === 'function' ? P.on() : P.on)); } catch (e) { return false; } },
       title: 'The Collection', sub: 'Theme packs that dress your station. Find it under More.' },
     { id: 'battles', at: { level: 3 }, panel: 'battle', own: true, has: () => { const B = g('Battle'); return !!(B && B.on === true); } },
@@ -130,7 +132,7 @@ const Ladder = (() => {
     t = t || now();
     const fresh = !(Number(p.createdAt) > 0) || t - Number(p.createdAt) < 15 * 60e3;
     const L = { v: 1, n: fresh ? 1 : 2, at: t, shown: {}, fresh: {}, rev: 0, revAt: 0, hold: 0 };
-    if (!fresh) { L.old = 1; const S = rules1221(p, where(p)); for (const id in S) if (BY[id]) L.shown[id] = t; }
+    if (!fresh) { L.old = 1; const S = rules1221(p, where(p)); for (const id in S) if (BY[id] || BASE.includes(id)) L.shown[id] = t; }
     if (packsOwned(p)) L.shown.collection = L.shown.collection || t;
     p.ladder = L;
     return L;
@@ -138,8 +140,8 @@ const Ladder = (() => {
   const dirty = () => { try { const M = meta(); if (M && typeof M._dirty === 'function') M._dirty(); } catch (e) { /* saved with the next change */ } };
 
   // ---------------------------------------------------------------- the questions every gate asks
-  // ok(id): may this system show? true for anything the ladder does not know, and when there is no save yet
-  function ok(id) { const e = BY[id]; if (!e) return true; const L = state(); return !L || !!L.shown[id]; }
+  // ok(id): may this system show? true for the base game (BASE), for anything the ladder does not know, and when there is no save yet
+  function ok(id) { const e = BY[id]; if (!e || BASE.includes(id)) return true; const L = state(); return !L || !!L.shown[id]; }
   // due(id): its own rule is met and what it needs has been shown (whether or not it has been shown itself)
   function due(id) { const e = BY[id], p = profile(); if (!e || !p) return false; const L = state(p), w = where(p); return avail(e) && meets(e.at, w) && meets(e.also, w) && (e.needs || []).every(n => !!L.shown[n] || !BY[n] || !avail(BY[n])); }
   function next() { const L = state(); if (!L) return null; const e = STEPS.find(x => !L.shown[x.id] && due(x.id)); return e ? e.id : null; }
@@ -254,5 +256,5 @@ const Ladder = (() => {
   function _showAll() { const L = state(); if (!L) return; const t = now(); for (const e of STEPS) if (avail(e) && !L.shown[e.id]) L.shown[e.id] = t; L.n = Math.max(2, L.n); dirty(); sync(); }
   function onReveal(fn) { if (typeof fn === 'function') listeners.push(fn); }
 
-  return { on: true, STEPS, GAP_MS, ok, due, next, firstSession, quietSession, lastShown, recent, since, rules1221, tick, seen, dot, list, install, step, state, onReveal, sync, _showAll };
+  return { on: true, STEPS, BASE, GAP_MS, ok, due, next, firstSession, quietSession, lastShown, recent, since, rules1221, tick, seen, dot, list, install, step, state, onReveal, sync, _showAll };
 })();

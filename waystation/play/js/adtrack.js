@@ -1,18 +1,23 @@
 // Ad measurement for Meta (Facebook and Instagram) ads: privacy page, "Meta". The same file runs on the hub
 // (hub/adtrack.js), in the seven worlds and in Port Solace; keep the copies byte for byte.
 //
-// It does nothing at all unless the visitor arrived from one of our Meta ads: the ad link carries Meta's click marker
+// Nothing goes to Meta unless the visitor arrived from one of our Meta ads: the ad link carries Meta's click marker
 // (?fbclid=...), which is kept in a first-party cookie _fbc on this site's own domain for 90 days. Only then is Meta's
 // pixel loaded. It never runs inside the store apps (App Store, Google Play, Microsoft Store), and a browser that sends
 // Global Privacy Control is left alone. Each event also goes to our account server (POST /meta/event), which passes it to
 // Meta's Conversions API under the same event id; Purchase and CompleteRegistration are sent by the servers themselves
 // (workers/shared/meta.js), so the page fires only its browser copy of those.
+//
+// For every visitor whose link carries utm words, ad or not, it also keeps which of our links brought them (campaign(): "facebook/bta_leads_us/BTA_01", from the link's utm words, or
+// "facebook" for a click marker alone) in a first-party cookie bta_from for the same 90 days; account.js tells our own account
+// server once, for the owner's count of players per ad. Nothing with Global Privacy Control. Inside a store app only a campaign
+// the app itself put on the address counts (kept apart, bta_from_app), never the browser's.
 (function () {
   'use strict';
   var PIXEL = '1885830296068106';                     // the Build the Ages dataset id from Events Manager; empty = measurement off
   var DAYS = 90;
   var w = window, d = document;
-  var noop = { active: false, track: function () { return null; }, ids: function () { return null; }, carry: function (u) { return u; }, ready: function (cb) { if (cb) cb(); } };
+  var noop = { active: false, track: function () { return null; }, ids: function () { return null; }, carry: function (u) { return u; }, ready: function (cb) { if (cb) cb(); }, flush: function () {}, campaign: campaign };
 
   function host() { return String(location.hostname || '').toLowerCase(); }
   function baseDomain() {
@@ -54,16 +59,31 @@
     d.cookie = name + '=' + encodeURIComponent(value) + '; Max-Age=' + DAYS * 86400 + '; Path=/; SameSite=Lax' +
       (location.protocol === 'https:' ? '; Secure' : '') + (dom ? '; Domain=' + dom : '');
   }
+  // the link's utm words as "source/campaign/content"; the server cleans it again (workers/account/src/portauthority.js)
+  var UTM = ['utm_source', 'utm_campaign', 'utm_content'], from = '';
+  function campaign() { return from; }
+  function noteCampaign(q, app, clicked) {
+    var name = app ? 'bta_from_app' : 'bta_from', old = cookie(name);
+    var words = UTM.map(function (k) { return String(q.get(k) || '').replace(/[^\w .\-]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60).trim(); });
+    if (words[0] || words[1] || words[2]) {
+      from = [words[0] || (clicked ? 'facebook' : 'link'), words[1] || '-', words[2] || '-'].join('/').replace(/(\/-)+$/, '');
+      if (from !== old) setCookie(name, from);
+    } else from = old || (clicked && !app ? 'facebook' : '');
+  }
   var FBC = /^fb\.[0-2]\.\d{10,14}\.[A-Za-z0-9_\-]{8,500}$/;
   var FBP = /^fb\.[0-2]\.\d{10,14}\.\d{5,25}$/;
 
   try {
-    if (!PIXEL || inStoreApp() || navigator.globalPrivacyControl === true) { w.AdTrack = noop; return; }
-    var clickId = new URLSearchParams(location.search).get('fbclid');
+    if (navigator.globalPrivacyControl === true) { w.AdTrack = noop; return; }
+    var query = new URLSearchParams(location.search), app = inStoreApp();
+    if (app) noteCampaign(query, true, false);
+    if (!PIXEL || app) { if (!app) noteCampaign(query, false, false); w.AdTrack = noop; return; }
+    var clickId = query.get('fbclid');
     if (clickId && /^[A-Za-z0-9_\-]{8,500}$/.test(clickId)) {
       var old = cookie('_fbc');
       if (!old || old.split('.').slice(3).join('.') !== clickId) setCookie('_fbc', 'fb.1.' + Date.now() + '.' + clickId);
     }
+    noteCampaign(query, false, FBC.test(cookie('_fbc')));
     if (!FBC.test(cookie('_fbc'))) { w.AdTrack = noop; return; }   // not an ad visitor: Meta's code never loads
   } catch (e) { w.AdTrack = noop; return; }
 
@@ -109,9 +129,15 @@
     var id = opts.eventId || newId(name);
     try { w.fbq('track', name, params || {}, { eventID: id }); } catch (e) { /* the pixel is optional */ }
     // the relay needs Meta's browser id (_fbp), which the pixel sets once its script has run
-    if (opts.relay !== false) ready(function () { relay(name, id, params); }, 1500);
+    if (opts.relay !== false) {
+      var job = function () { var i = unsent.indexOf(job); if (i >= 0) { unsent.splice(i, 1); relay(name, id, params); } };
+      unsent.push(job); ready(job, 1500);
+    }
     return id;
   }
+  // the server copies still waiting go now: the page is about to leave
+  var unsent = [];
+  function flush() { unsent.slice().forEach(function (job) { job(); }); }
   // cb once Meta's script has loaded (and set _fbp), or after ms at the latest
   function ready(cb, ms) {
     var done = false, go = function () { if (!done) { done = true; cb(); } };
@@ -127,10 +153,11 @@
       var mine = baseDomain(), theirs = /(^|\.)portsolace\.com$/.test(u.hostname) ? 'portsolace.com' : /(^|\.)buildtheages\.com$/.test(u.hostname) ? 'buildtheages.com' : '';
       if (!theirs || theirs === mine) return url;
       u.searchParams.set('fbclid', c.split('.').slice(3).join('.'));
+      from.split('/').forEach(function (v, i) { if (v && v !== '-') u.searchParams.set(UTM[i], v); });
       return u.href;
     } catch (e) { return url; }
   }
 
-  w.AdTrack = { active: true, track: track, ids: ids, carry: carry, ready: ready };
+  w.AdTrack = { active: true, track: track, ids: ids, carry: carry, ready: ready, flush: flush, campaign: campaign };
   track('PageView');
 })();
